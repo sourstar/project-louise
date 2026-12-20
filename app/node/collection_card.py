@@ -41,8 +41,12 @@ _gpu_speed_memo: dict = {"at": 0.0, "speeds": {}}
 _gpu_speed_lock = threading.Lock()
 
 #: THE CURRENT BENCHMARK beside the current ETA (operator, 2026-11-11: "the
-#: current benchmark in token/s or chunk/s disappeared"): chunks embedded a
-#: second, per collection, over the card record's last RATE window
+#: current benchmark in token/s or chunk/s disappeared"), per collection,
+#: over the card record's last RATE window. IN TOKENS A SECOND (operator,
+#: 2026-12-20: chunks a second "is highly misleading because the chunk is
+#: not a unit that has the same size across the collections"; "C") wherever
+#: every answer of the window stated its tokens; chunks a second only where
+#: the encoder's server states none — said as what it is, never a guess
 _CHUNK_RATE_WINDOW_S = 600
 #: the last measured card speed per collection, kept for a collection that
 #: embeds nothing now (off, on-demand): its BEST still shows (operator, the
@@ -90,18 +94,21 @@ def _gpu_speeds() -> dict[str, float]:
     from ..rage import card_record
     speeds: dict[str, float] = {}
     chunks: dict[str, float] = {}
+    tokens: dict[str, float] = {}
     try:
         got = card_record.gpu_time(card_record.read(now - _GPU_SPEED_WINDOW_S, now))
         speeds = {name: docs / sec for name, (docs, sec) in got.items()
                   if docs > 0 and sec >= _GPU_SPEED_MIN_S}
-        chunks = _chunks_a_second(card_record.read(now - _CHUNK_RATE_WINDOW_S, now), now)
+        last = list(card_record.read(now - _CHUNK_RATE_WINDOW_S, now))
+        chunks = _chunks_a_second(last, now)
+        tokens = _tokens_a_second(last, now)
     except Exception:   # noqa: BLE001 — telemetry never fails a page
         speeds = {}
     _keep_speeds(speeds, now)
     merged = {k: float(v[0]) for k, v in _kept_speeds().items()}
     merged.update(speeds)
     with _gpu_speed_lock:
-        _gpu_speed_memo.update(at=now, speeds=merged, chunks=chunks)
+        _gpu_speed_memo.update(at=now, speeds=merged, chunks=chunks, tokens=tokens)
     return merged
 
 
@@ -121,11 +128,37 @@ def _chunks_a_second(rows, now: float) -> dict[str, float]:
     return {k: v / span for k, v in total.items() if v > 0 and span}
 
 
+def _tokens_a_second(rows, now: float) -> dict[str, float]:
+    """Tokens embedded a second, per collection, over the rows given (the
+    card record's `tokens`, as the encoder's server stated them) — only
+    for a collection every answer of the rows stated them for: a part of
+    its tokens over the whole span would be a rate that reads low."""
+    from ..rage import card_record
+    told: dict[str, int] = {}
+    untold: set[str] = set()
+    first = None
+    for row in rows:
+        first = row.get("t", now) if first is None else first
+        for g in (row.get("gates") or {}).values():
+            if not isinstance(g, dict):
+                continue
+            for _model, name, (tokens, _texts, _seconds, missing) in card_record.stated_of(g):
+                told[name] = told.get(name, 0) + tokens
+                if missing:
+                    untold.add(name)
+    span = max(1.0, now - float(first)) if first is not None else 0.0
+    return {k: v / span for k, v in told.items() if v > 0 and span and k not in untold}
+
+
 def _chunk_rate(name: str) -> str | None:
-    """The current benchmark of a collection: '34.2 chunks/s', or None."""
+    """The current benchmark of a collection: '41.200 tokens/s' where its
+    encoder's server states them, '34.2 chunks/s' where it does not, or None."""
     _gpu_speeds()
     with _gpu_speed_lock:
+        t = (_gpu_speed_memo.get("tokens") or {}).get(name)
         r = (_gpu_speed_memo.get("chunks") or {}).get(name)
+    if t:
+        return f"{t:,.0f} tokens/s".replace(",", ".")
     if not r:
         return None
     return f"{r:.1f} chunks/s" if r < 100 else f"{r:,.0f} chunks/s".replace(",", ".")

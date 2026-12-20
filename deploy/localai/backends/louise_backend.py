@@ -144,6 +144,36 @@ def loaded(pb: Any, message: str) -> Any:
     return pb.Result(success=True, message=message)
 
 
+_count_failed: set[str] = set()
+
+
+def evaluated(encode: Any) -> int:
+    """The tokens the model code says its last call evaluated, for
+    `EmbeddingResult.prompt_tokens` — the field LocalAI reports as
+    `usage.prompt_tokens` (v520 server 0022) and Louise's speed is counted in
+    (app/rage/bench.py). `tokens` beside it is the SHAPE: how many vectors
+    `embeddings` packs, one where the backend pooled.
+
+    Read under the lock the call ran under: it is the LAST call's. 0 where the
+    model code keeps no count (`encode.tokens`), says none, or its count
+    fails: LocalAI then reports no usage and Louise an untold answer — an
+    unknown is never a zero, and A COUNT NEVER FAILS A VECTOR. The failure is
+    said once."""
+    tokens = getattr(encode, "tokens", None)
+    if tokens is None:
+        return 0
+    try:
+        n = tokens()
+        return int(n) if n is not None and int(n) > 0 else 0
+    except Exception as e:                              # noqa: BLE001 — see above
+        said = f"{type(e).__name__}: {e}"
+        if said not in _count_failed and len(_count_failed) < 8:
+            _count_failed.add(said)
+            print(f"the token count failed, no usage is stated: {said}",
+                  file=sys.stderr, flush=True)
+        return 0
+
+
 def refused(pb: Any, error: BaseException) -> Any:
     """A load that failed, as LocalAI shows it: the reason, never a traceback."""
     text = str(error) if isinstance(error, LoadError) else f"{type(error).__name__}: {error}"

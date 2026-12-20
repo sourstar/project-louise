@@ -67,11 +67,16 @@ class Servicer:
         try:
             with self.lock:
                 (vector,) = self.encode([request.Embeddings])
+                tokens = lb.evaluated(self.encode)      # this call's, under its lock
         except Exception as e:                          # noqa: BLE001 — the card, a text too long
             context.abort(self.status.INTERNAL, f"{type(e).__name__}: {e}")
         # FINAL: pooled here, so LocalAI passes it through and pools nothing
-        # itself (`core/backend/embeddings.go`, finishEmbeddingResult)
+        # itself (`core/backend/embeddings.go`, finishEmbeddingResult).
+        # `tokens` is the shape (one vector); `prompt_tokens` the tokens the
+        # model evaluated — the text as its tokenizer cut it at ContextSize,
+        # the specials in — or 0 where it kept no count (lb.evaluated)
         return self.pb.EmbeddingResult(embeddings=vector, dim=self.dim, tokens=1,
+                                       prompt_tokens=tokens,
                                        layout=self.pb.EMBEDDING_LAYOUT_FINAL)
 
 

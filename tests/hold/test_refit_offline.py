@@ -1699,7 +1699,7 @@ def test_an_acknowledgement_in_bare_hex_is_kept_as_licensing_reads_it(held_gb, m
     assert "hold collection ack" in refit_mod._ack_kept(root, NAME)
 
 
-def _stub_refit(monkeypatch, her, sisters):
+def _stub_refit(monkeypatch, her, sisters, sweep=None):
     """The planner stubbed: what the command prints and the Codex its
     `make` writes are under test; the refit's own run is --reliability's."""
     from app.hold import collection as col_mod
@@ -1711,10 +1711,38 @@ def _stub_refit(monkeypatch, her, sisters):
         new = make(her)
         seen["codex"] = new
         return {"from": her.collection_id, "to": new.collection_id, "codex": new, "uncut": [],
-                "kept_errors": [], "parts": [], "others": [], "others_to": {}, "sweep": {},
+                "kept_errors": [], "parts": [], "others": [], "others_to": {}, "sweep": sweep or {},
                 "effects": [], "datasets": [], "refusals": []}
     monkeypatch.setattr(refit_mod, "plan", plan)
     return seen
+
+
+def test_a_dry_run_counts_the_files_naming_the_old_id_by_what_is_done_with_each(tmp_path, monkeypatch, capsys):
+    """The plan's sweep as the command prints it: one line per thing done and
+    its reason, counting the files and naming the first three — and, under
+    `--reliability-of`, after the index's own line. The loop over those files
+    once took the reliability module's short name for its variable
+    (tests/test_names_are_bound.py holds the rule); what it prints had no
+    test."""
+    from tests.hold.test_reliability import GOLDEN, MET_SAMPLE, _entry, _sister
+    met = _sister(lambda legacy, author: [_entry(legacy, GOLDEN["units"], sample=MET_SAMPLE)])
+    rekeyed, kept = ("re-keyed", "names the old id"), ("left", "a statement of the old space")
+    sweep = {"met-described": {"state/a.json": rekeyed, "state/b.json": rekeyed, "shard/codex.json": rekeyed,
+                               "state/c.json": rekeyed, "state/runs/old.json": kept},
+             "met-notes": {"collection.toml": rekeyed}}
+    _stub_refit(monkeypatch, met, {}, sweep=sweep)
+    args = ["hold", "collection", "refit", "met-described", "--root", str(tmp_path),
+            "--reliability-of", "met-described", "--dry-run"]
+    assert louise.main(args) == 0
+    lines = capsys.readouterr().out.splitlines()
+    files = [line for line in lines if line.startswith("  files       ")]
+    assert files == [
+        "  files       1 left — a statement of the old space: met-described/state/runs/old.json",
+        "  files       4 re-keyed — names the old id: met-described/shard/codex.json, "
+        "met-described/state/a.json, met-described/state/b.json and 1 more",
+        "  files       1 re-keyed — names the old id: met-notes/collection.toml"]
+    index = next(i for i, line in enumerate(lines) if line.startswith("  index       "))
+    assert index < lines.index(files[0])
 
 
 def test_the_louvre_takes_the_index_of_her_descriptions_author_from_the_met(tmp_path, monkeypatch, capsys):

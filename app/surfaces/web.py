@@ -4465,9 +4465,13 @@ def system_gpu_fragment(request: Request):
         floor = model_evict.rule()[1]
     except Exception:   # noqa: BLE001 — the bar without its floor
         floor = None
+    # what the cards give: the whole node's tokens a second, and by how many
+    # collections were embedding at once (operator, 2026-12-20; app/rage/bench.py)
+    from ..rage import bench as rage_bench
     return TEMPLATES.TemplateResponse(request, "_fragments/gpu.html",
                                        probed
-                                       | {"governor": gpu.governor_shown(probed.get("devices")),
+                                       | {"throughput": rage_bench.shown(),
+                                          "governor": gpu.governor_shown(probed.get("devices")),
                                           "cards": cards,
                                           "paging": lambda d: gpu.paging(d, host, floor),
                                           "models": models, "model_bar": gpu_models.bar,

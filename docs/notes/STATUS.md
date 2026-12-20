@@ -20,6 +20,32 @@ measured (published figures disagree).
 
 ### 2026-12-20
 
+- **THE PYTHON BACKENDS STATE THEIR TOKENS (architecture; a candidate until built and its runs gated).**
+  LocalAI's server reports `usage.prompt_tokens` (v520 server 0022, live 13:36 UTC) only where the
+  backend's `EmbeddingResult.prompt_tokens` is set. llama.cpp's sets it; ours did not, so pubmed's
+  document encoder answered with no usage (München, through VeGa) and its speed in tokens read "untold".
+  Now three state it: medcpt-article (226a3f41, München: the attention mask's sum, until then written
+  into `tokens`, which is the SHAPE — how many vectors the answer packs); dar-legal-it (the attention
+  mask's sum over the features the model's own `tokenize` made for the batch it then ran, read as they
+  pass: `Evaluated`, no second tokenization, nothing between tokenizer and model changed); jina-v3 (the
+  TEXT's tokens within its window, `text_tokens`: the adapter's instruction and the two specials ride on
+  top of the window and VeGa refuses an answer that states more than it, so they are left out — a
+  constant a text under the true count). A count never fails a vector, and none is stated rather than a
+  wrong one (`louise_backend.evaluated`; Louise then counts the answer as untold, never as zero).
+  WHAT IS OWED BEFORE IT SERVES: the backend's tree is inside a run's identity (09 §9.3), so every model
+  the rebuilt tree serves has a NEW RUN — the gate for pubmed's article encoder (card and CPU twin),
+  dar-legal-it and jina-v3 (both adapters), and for the OpenVINO tasks the bit-exactness measured again
+  on the new tree before a model's `LOUISE_BITEXACT_MEASURED` names it (the dispatcher refuses the load
+  until then). The server swap itself made NO new run, by design: the runner is outside the run
+  (operator, 2026-10-08: no pinning), a changed load option or env is a new run by itself, and every
+  answer is bound by its receipt to its input and its vector. TRIED ON THE REAL LIBRARY, off the node
+  (sentence-transformers 5.1.0, torch 2.16 CPU, a tiny public test model; no card here): with and
+  without `Evaluated` the vectors are the same bytes, the count is the tokenizer's own under truncation
+  and never above the window, a batch is its sum, a default prompt is counted with its text. jina-v3's
+  count is one more tokenization a text under the pass's lock: 1.1 ms for a chunk that fills 1,024
+  tokens and 0.03 ms for a label, XLM-RoBERTa's fast tokenizer on one core of a cloud machine. NOT
+  MEASURED: either on the node, and the tokens a second before and after.
+
 - **THE LAYOUT OF app/ IS LIVE (architecture; operator: "A", then "Make a snapshot and deploy tonight").**
   Deploy 4e885a51 (tree ac79ed21) at 01:07 UTC, `main` = c3997c86: seven layers with the imports going
   down and the debt pinned (142 + 15), the doors' tables, one step under the six verbs that remake a
@@ -86,6 +112,34 @@ measured (published figures disagree).
   path reads 2.1 to 3.1 KiB a file (bound 10; a 16-byte leak a record reads 15 more). The test only;
   no app code. Still not named: the one-time 7.6 MiB a long test process builds near the tenth file
   (the estimator stands it; it wants a traceback from inside a gate).
+- **A LOOP'S VARIABLE TOOK THE NAME OF THE MODULE ITS FUNCTION IMPORTS (`an-imported-name-is-bound-once`).**
+  `hold collection refit` imported the reliability module under a short name, closed over it in the
+  function that makes the new Codex, and in its dry run the loop over the files naming the old id
+  took the same name for each file. Nothing read the module after that loop, so nothing failed: one
+  line more below it would have asked a file's path for the module's function. No failure found it;
+  it is the one true "import shadowed by loop variable" pyflakes reports in app/, deploy/ and tools/
+  (its other two are a module imported twice). What is kept: `tests/test_names_are_bound.py` holds
+  every scope to it — a name it imports is bound by nothing else there, by the compiler's symbol
+  table, an optional module's `X = None` aside — and the dry run's files lines have their first test.
+- **THE SPEED IS IN TOKENS A SECOND, AND THE WHOLE NODE HAS ONE (`speed-in-tokens`; the engine side
+  `an-embeddings-answer-states-its-tokens`).** The operator: chunks a second "is highly misleading
+  because the chunk is not a unit that has the same size across the collections", then "C", then "it
+  is really advisable, highly advisable to have this measure as a global throughput". The count is the
+  encoder server's own (`usage.prompt_tokens`), never a tokenizer of ours: read where the answer is
+  read, kept per server, model and collection, written each second into the card record. Shown: a
+  collection's card (tokens/s; chunks/s only where its server states none), `schedule-report --bench`
+  (tokens a second, a text, per request-second), `--throughput` and the System page (the whole node,
+  and the last day's minutes by how many collections were embedding, each level with its own swing).
+  Unknown is never zero: one answer without tokens and the window has no rate of them. **Amended:**
+  docs/07 `schedule-report` (`--throughput` added, `--bench` says tokens). **Not changed:** the RAGE
+  settings' `measured` record (09 §9.19, `chunks_per_s`) — a format, the operator's to change.
+  **On the node:** LocalAI v5.2.0 dropped the count; its own fix is server patch 0022
+  (`server-usage.series`, tree `8ed4caee`), LIVE since 13:36 UTC (München, on the operator's "A": image
+  `965ae764437b`). THE SWAP MADE NO NEW RUN AND OWED NO GATE: the runner is outside a run's identity,
+  by design (the entry above; deploy/localai/patches/v520/README.md). I had written that the gates were
+  owed after it, and the operator planned on that ("do the qualification again"): wrong, and corrected.
+  The llama.cpp encoders state their tokens; a backend that states none reads "tokens not stated". The
+  peer's Dockerfile names the node's server (`deploy/localai-desktop/Dockerfile.localai`).
 
 ### 2026-12-19
 

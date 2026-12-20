@@ -17,8 +17,9 @@
 #
 # THE SERVER IS THE NODE'S (operator, 2026-12-18: "Update localAI to the same
 # version running on the main node"): LocalAI v5.2.0 with
-# deploy/localai/patches/v520/server-groups.series 0001–0021, tree d00e3bee,
-# as München runs it (v5.2.0-21-g99227986a). As on the node, upstream's
+# deploy/localai/patches/v520/server-usage.series 0001–0022, tree 8ed4caee,
+# as München runs it since 2026-12-20 (v5.2.0-22-g912973e4e; 0022 is LocalAI's
+# own commit: an embeddings answer states its tokens). As on the node, upstream's
 # released runtime with our binary copied in — but the RUNTIME stays
 # v4.11.0's: v5.2.0's AMD image carries ROCm 10.1, and librocdxg 1.2.2, the
 # only WSL bridge, works with ROCm 7.2.x alone (10.1 segfaults on load,
@@ -30,9 +31,9 @@
 # The server binary, from a STANDALONE clone (a worktree stamps "dev"),
 # LF checkout (core.autocrlf false: a CRLF Dockerfile fails), the series
 # applied with `git am --keep-cr`, then upstream's own Dockerfile:
-#   docker build --target builder -t louise-localai-v520-builder:d00e3beeddd0 <clone>
+#   docker build --target builder -t louise-localai-v520-builder:8ed4caee48c7 <clone>
 #   docker build -f deploy/localai-desktop/Dockerfile.localai -t louise-localai:rocm deploy/localai-desktop
-ARG SERVER=louise-localai-v520-builder:d00e3beeddd0
+ARG SERVER=louise-localai-v520-builder:8ed4caee48c7
 FROM quay.io/go-skynet/local-ai:v5.2.0-gpu-hipblas@sha256:3e09c894454aa2f9c7bf17e0fb158e51e786c81e23a47de866175d320b4a27dc AS v520
 FROM ${SERVER} AS server
 
@@ -74,6 +75,6 @@ ENV HOME=/data/home \
     HEALTHCHECK_ENDPOINT=
 HEALTHCHECK --interval=1m --timeout=10s --start-period=1h --retries=3 CMD /healthcheck.sh
 ENTRYPOINT ["/entrypoint.sh"]
-LABEL org.louise.tree=d00e3beeddd05bd4f88a41a508444f4d6dea7087 \
-      org.louise.patch="v520/server-groups.series 0001-0021" \
+LABEL org.louise.tree=8ed4caee48c7d2f56ae8dace770b4407aa50599c \
+      org.louise.patch="v520/server-usage.series 0001-0022" \
       org.louise.runtime="v4.11.0-gpu-hipblas (ROCm 7.2.1) + librocdxg 1.2.2"

@@ -115,6 +115,37 @@ class Recorder:
         # characters or 4,000, so two windows of other documents compare by
         # what the encoder was sent, never by how many pieces it came in.
         self._done: dict[str, list[int]] = {}
+        # THE TOKENS THE ENCODER STATED (2026-12-20, operator: the speed is
+        # shown in tokens a second, for one collection and for the whole
+        # node). Per (server, model, collection), since the process started
+        # and never pruned: the tokens its answers stated
+        # (`usage.prompt_tokens`), the texts of those answers and the
+        # seconds those requests took — and the texts of the answers that
+        # stated none, so a reader knows whether a window's tokens are ALL
+        # of its tokens before it divides them by the window. Counted where
+        # the answer is read (app/engines/embeddings.py), at the time it
+        # came: a count is true when its answer is.
+        self._stated: dict[tuple[str, str, str], list] = {}
+
+    def record_stated(self, server: str, model: str, collection: str, *,
+                      tokens: int | None, texts: int, seconds: float) -> None:
+        """One answer of an encoder: the tokens it stated for `texts`
+        inputs, or None where it stated none."""
+        with self._lock:
+            told = self._stated.setdefault((server, model, collection), [0, 0, 0.0, 0])
+            if tokens:
+                told[0] += int(tokens)
+                told[1] += int(texts)
+                told[2] += max(0.0, float(seconds))
+            else:
+                told[3] += int(texts)
+
+    def stated(self) -> dict[tuple[str, str, str], tuple[int, int, float, int]]:
+        """(tokens, their texts, their request-seconds, the texts whose
+        answer stated no tokens) since start, per (server, model,
+        collection)."""
+        with self._lock:
+            return {key: (t[0], t[1], t[2], t[3]) for key, t in self._stated.items()}
 
     def record_embed(self, collection: str, *, seconds: float, docs: int,
                      chunks: int, chars: int) -> None:
@@ -197,6 +228,7 @@ class Recorder:
             self._in_flight.clear()
             self._backlog.clear()
             self._done.clear()
+            self._stated.clear()
 
 
 _recorder = Recorder()

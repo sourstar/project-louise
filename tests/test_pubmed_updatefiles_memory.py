@@ -125,6 +125,30 @@ def _held_by_the_path(snapshot) -> int:
     ).statistics("filename"))
 
 
+#: a step of the heap this large between two files is no per-record leak's
+#: (a record's XML kept is 1.2 MiB a file, on EVERY file): the process built
+#: something once
+ONE_TIME_BUILD = 4 << 20
+
+
+def _largest_holders(snapshot, n: int = 5) -> str:
+    """The lines that allocated most of what the traced heap holds now."""
+    stats = snapshot.filter_traces([
+        tracemalloc.Filter(False, __file__), tracemalloc.Filter(False, tracemalloc.__file__)]
+    ).statistics("lineno")[:n]
+    return "; ".join(f"{st.size:,} bytes from {st.traceback[0].filename}:{st.traceback[0].lineno}"
+                     for st in stats)
+
+
+def _one_time_build(after: list[int], snapshot) -> str | None:
+    """The last file's step of the heap, where it is one no per-record leak
+    makes, with the lines that hold most after it; None for an ordinary step."""
+    if len(after) < 2 or after[-1] - after[-2] <= ONE_TIME_BUILD:
+        return None
+    return (f"{after[-1] - after[-2]:,} bytes at update file {len(after)} of {FILES}: "
+            + _largest_holders(snapshot))
+
+
 def _drain(con, c) -> int:
     steps = 0
     while True:
@@ -151,7 +175,7 @@ def small_read_cache(monkeypatch):
 # shows a DeprecationWarning once per place, its registry keyed on the place.
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def test_the_heap_stays_flat_over_many_update_files(tmp_path, isolated_config, small_read_cache,
-                                                     monkeypatch):
+                                                     monkeypatch, capsys):
     from app.engines import unindexable
     withdrawn = [0]                     # counted, not kept: the test holds no uid
     monkeypatch.setattr(unindexable, "withdraw_many",
@@ -174,6 +198,7 @@ def test_the_heap_stays_flat_over_many_update_files(tmp_path, isolated_config, s
         tracemalloc.start(1)
         after: list[int] = []
         net: list[int] = []             # `after` less what sqlite3 holds of its cursors
+        built: list[str] = []           # a one-time build, with the lines that hold most after it
         peaks: list[int] = []
         for k in range(3, 3 + FILES):
             revised = rng.sample(held, PER_FILE // 2)  # PMIDs revised again, file after file
@@ -193,12 +218,27 @@ def test_the_heap_stays_flat_over_many_update_files(tmp_path, isolated_config, s
             assert _drain(con, c) > 0
             gc.collect()
             peaks.append(tracemalloc.get_traced_memory()[1])
-            after.append(_held_by_the_path(tracemalloc.take_snapshot()))
+            snapshot = tracemalloc.take_snapshot()
+            after.append(_held_by_the_path(snapshot))
+            step = _one_time_build(after, snapshot)
+            if step:
+                built.append(step)
+            del snapshot
             refs, connections = _cursor_refs()
             assert refs <= connections * CURSOR_REFS_MAX, \
                 f"sqlite3 holds {refs:,} bytes of cursor references on {connections} connections"
             net.append(after[-1] - refs)
         tracemalloc.stop()
+        # THE ONE-TIME BUILD NAMES ITSELF (2026-12-20). Seen twice in a long
+        # test process (2026-11-25, 2026-12-20: 7.6 to 7.7 MiB in one step
+        # near the tenth file), never alone, never reproduced on demand, and
+        # so never named: the estimators below stand it, which is why a run
+        # that meets it passes and says nothing. Said past pytest's capture
+        # (`capsys.disabled`, its own way), so that a gate's log has the line
+        # of a test that passed.
+        for line in built:
+            with capsys.disabled():
+                print(f"\n{__file__}: A ONE-TIME BUILD of {line}", flush=True)
         # twice each: before the tombstone commits and after it (discovery.py, defect 7)
         assert withdrawn[0] == 2 * FILES * (PER_FILE // 20), "every DeleteCitation withdrawn"
         pending = con.execute("SELECT COUNT(*) FROM documents WHERE error IS NULL AND "
@@ -281,6 +321,26 @@ def test_sqlite3_holds_up_to_200_dead_cursor_references_and_the_reading_takes_th
     assert high[0] - low[0] > 12_000, f"the traced heap fell with the clearing: {high} then {low}"
     assert abs((high[0] - high[1]) - (low[0] - low[1])) < 2048, \
         f"less the references it did not move: {high} then {low}"
+
+
+def test_a_one_time_build_is_named_by_the_lines_that_hold_it():
+    """What the test says on the terminal when a long process builds
+    something once under it: the step, the file it fell in, and who holds
+    the heap after it — here five MiB made inside `random`."""
+    tracemalloc.start(1)
+    try:
+        block = random.Random(1).randbytes(5 << 20)
+        snapshot = tracemalloc.take_snapshot()
+    finally:
+        tracemalloc.stop()
+    assert len(block) == 5 << 20
+    assert _one_time_build([1_157_776], snapshot) is None
+    assert _one_time_build([1_206_766, 1_216_392], snapshot) is None, "an ordinary step"
+    said = _one_time_build([1_206_766, 1_216_392, 8_855_388], snapshot)
+    assert said is not None and said.startswith(f"7,638,996 bytes at update file 3 of {FILES}: ")
+    first = said.split(": ", 1)[1].split("; ")[0]
+    assert first.endswith(tuple(f"random.py:{n}" for n in range(1, 2000))) and "bytes from" in first, said
+    assert int(first.split(" bytes")[0].replace(",", "")) >= 5 << 20, said
 
 
 def _levels(steps: list[int]) -> list[int]:

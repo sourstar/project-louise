@@ -1,0 +1,38 @@
+# AN EMBEDDINGS ANSWER STATES ITS TOKENS (2026-12-20; the operator: the speed is shown in tokens a second, "C work on
+# it"): server-groups.series (the tree after 0021, d00e3bee, the server until then, v5.2.0-21-ga3ebf6778) plus 0022.
+# LIVE ON THE NODE since 2026-12-20 13:36 UTC (München, on the operator's word: image 965ae764437b,
+# v5.2.0-22-g912973e4e, this tree). The swap made no new run and owed no gate: the runner is outside a run's
+# identity (docs/09 §9.3, "A backend engine"), and every answer is bound by its receipt.
+# 0022 is LocalAI's own commit, not ours: 1c60b399 on master (its #13671, 2026-12-08), released in v5.3.0
+# (2026-12-18), carried with `git cherry-pick -x` and unchanged — `git patch-id --stable` gives d36ceba72438a967 for
+# upstream's commit and for the one in this tree, and the mail keeps its author and its trailers. v5.2.0's backend
+# already sets `prompt_tokens` on its EmbeddingResult (VeGa's wrapper passes the sum of a batch on); the HTTP layer
+# dropped it. With 0022 `/v1/embeddings` returns it as `usage.prompt_tokens`, summed over the request's inputs, and
+# gives no `usage` where the backend counted none. It adds no tokenizer and changes no vector: the run, the receipts
+# and every space are as they were. It leaves the series at the next base, which has it.
+# core/backend, core/http/endpoints/openai (upstream's embeddings_usage_test among them), endpoints/jina and
+# endpoints/ollama pass (Go 1.26, tags nosqlite,purego_utp, the protobuf files generated as `make protogen-go` does).
+# The tree after 0022 is 8ed4caee.
+base 238b1cbdb5d3c60cb33e62f3afef347c520a6921
+v520/server/0001-feat-system-list-the-options-each-loaded-model-was-g.patch
+v520/server/0002-fix-config-tts.voice_cloning-is-honoured-for-a-backe.patch
+v520/server/0003-fix-voiceprofile-the-leases-of-a-process-that-is-gon.patch
+v520/server/0004-fix-model-a-started-backend-is-asked-whether-it-is-r.patch
+v520/server/0005-feat-model-a-model-that-can-park-is-parked-where-it-.patch
+v520/server/0006-fix-model-a-park-refused-for-the-host-s-memory-floor.patch
+v520/server/0007-feat-model-a-park-counts-the-ZFS-ARC-s-evictable-par.patch
+v520/server/0008-feat-model-every-backend-can-read-the-host-s-floor-t.patch
+v520/server/0009-feat-model-every-backend-knows-its-model-s-name-the-.patch
+v520/server/0010-fix-config-park_host_floor_bytes-is-kept-by-each-fro.patch
+v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch
+v520/server/0012-fix-xsysinfo-a-GPU-whose-driver-says-its-memory-is-i.patch
+v520/server/0013-fix-xsysinfo-an-integrated-GPU-beside-a-discrete-one.patch
+v520/server/0014-fix-xsysinfo-an-APU-s-carve-out-is-its-VRAM-its-GTT-.patch
+v520/server/0015-fix-addons-another-app-s-token-cookie-does-not-refus.patch
+v520/server/0016-feat-config-llama-cpp-answers-speaker-diarization-Ne.patch
+v520/server/0017-feat-config-llama-cpp-answers-speaker-recognition-fo.patch
+v520/server/0018-feat-config-llama-cpp-answers-VAD-for-a-Silero-VAD-m.patch
+v520/server/0019-feat-model-a-load-waits-until-no-other-model-is-comp.patch
+v520/server/0020-fix-model-one-model-of-a-concurrency-group-is-loaded.patch
+v520/server/0021-fix-model-a-model-that-finishes-its-load-is-tracked-.patch
+v520/server/0022-fix-embeddings-rerank-report-embedding-usage-and-tol.patch

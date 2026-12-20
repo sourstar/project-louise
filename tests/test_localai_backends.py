@@ -116,6 +116,32 @@ def test_options_are_typed_and_a_misspelt_one_is_refused_not_defaulted():
             lb.options(bad, known, {})
 
 
+def _counting(n):
+    """An `encode` whose model code keeps a count: `n`, or what `n()` gives."""
+    def encode(*_):
+        return None
+    encode.tokens = n if callable(n) else (lambda: n)
+    return encode
+
+
+def test_the_tokens_a_backend_states_are_the_model_codes_count_or_none(capsys):
+    """`prompt_tokens` is what LocalAI reports as usage (v520 server 0022) and
+    Louise's speed is counted in. An unknown is never a zero that reads as a
+    count: 0 is the protocol's "not stated" — and a count never fails a vector."""
+    assert lb.evaluated(_counting(412)) == 412
+    assert lb.evaluated(lambda *_: None) == 0, "model code that keeps no count: none stated"
+    for unknown in (None, 0, -3):
+        assert lb.evaluated(_counting(unknown)) == 0
+
+    def broken():
+        raise RuntimeError("Already borrowed")
+    assert lb.evaluated(_counting(broken)) == 0, "the vector still goes out"
+    assert lb.evaluated(_counting(broken)) == 0
+    said = capsys.readouterr().err
+    assert said.count("the token count failed") == 1 and "Already borrowed" in said, \
+        "said once, never a line a text"
+
+
 def test_weights_that_are_not_on_disk_are_an_error_never_a_download(tmp_path):
     with pytest.raises(lb.LoadError, match="Nothing is fetched"):
         lb.weights(str(tmp_path / "absent"))
@@ -266,7 +292,9 @@ def test_the_platform_reads_localais_rerank_of_it_as_jina(tmp_path):
 
 # ---- DAR-legal-it: Embedding -------------------------------------------------------------
 
-def _dar(seen=None):
+def _dar(seen=None, tokens=None):
+    """`tokens`: the count the model code keeps for its last batch (a number,
+    or a function); None, model code that keeps none."""
     seen = [] if seen is None else seen
 
     def build(model_dir, device, max_seq):
@@ -275,6 +303,8 @@ def _dar(seen=None):
         def encode(batch):
             seen.append(("encode", list(batch)))
             return [[float(len(t)), 0.5] for t in batch]
+        if tokens is not None:
+            encode.tokens = tokens if callable(tokens) else (lambda: tokens)
         return encode, 2
     return dar_backend.Servicer(PB, STATUS, build=build)
 
@@ -299,6 +329,111 @@ def test_dar_legal_it_embeds_one_text_as_sent_and_declares_it_pooled(tmp_path):
     assert seen[-1] == ("encode", ["query: art. 2043 c.c."]), "the text, untouched"
     assert out.embeddings == [21.0, 0.5] and out.dim == 2 and out.tokens == 1
     assert out.layout == PB.EMBEDDING_LAYOUT_FINAL, "LocalAI then pools nothing itself"
+
+
+def test_dar_legal_it_states_the_tokens_its_model_evaluated(tmp_path):
+    """`tokens` is the shape — one pooled vector — and `prompt_tokens` the
+    count (backend.proto's EmbeddingResult); a backend that states none is an
+    untold answer to Louise, never a zero."""
+    s = _dar(tokens=9)
+    s.LoadModel(load_call(tmp_path, context_size=8192), None)
+    out = s.Embedding(SimpleNamespace(Embeddings="query: art. 2043 c.c."), Context())
+    assert (out.tokens, out.prompt_tokens) == (1, 9)
+    assert out.embeddings == [21.0, 0.5], "the vector is the one it was"
+    for silent in (_dar(), _dar(tokens=lambda: 1 / 0)):
+        silent.LoadModel(load_call(tmp_path, context_size=8192), None)
+        out = silent.Embedding(SimpleNamespace(Embeddings="ab"), Context())
+        assert (out.embeddings, out.tokens, out.prompt_tokens) == ([2.0, 0.5], 1, 0), \
+            "no count, or a count that fails: the vector goes out and none is stated"
+
+
+def _fake_sentence_transformers(monkeypatch, made: list, *, prompt=None, tokenizes=True):
+    """torch and sentence-transformers as `build_encoder` uses them. The model's
+    `encode` tokenizes as 5.1.0's does: a default prompt's length first, where
+    there is one, then its batch — through `self.tokenize`, cut at
+    `max_seq_length`, one token a character and two specials."""
+    import types
+
+    import numpy as np
+
+    class Model:
+        def __init__(self, path, **kw):
+            self.path, self.kw, self.max_seq_length = path, kw, None
+            self.features: list = []
+            made.append(self)
+
+        def tokenize(self, texts, **kwargs):
+            rows = [min(len(t) + 2, self.max_seq_length) for t in texts]
+            width = max(rows)
+            mask = np.array([[1] * n + [0] * (width - n) for n in rows])
+            self.features.append({"input_ids": mask * 7, "attention_mask": mask})
+            return self.features[-1]
+
+        def encode(self, batch, **kw):
+            if not tokenizes:
+                return np.array([[1.0, 0.0] for _ in batch])
+            if prompt is not None:
+                self.tokenize([prompt])
+            given = self.tokenize(list(batch))
+            assert given is self.features[-1], "the features go on untouched"
+            return np.array([[float(row.sum()), 0.0] for row in given["attention_mask"]])
+
+        def get_sentence_embedding_dimension(self):
+            return 2
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.use_deterministic_algorithms = lambda flag: None
+    fake_st = types.ModuleType("sentence_transformers")
+    fake_st.SentenceTransformer = Model
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_st)
+
+
+def test_dar_legal_it_counts_what_its_own_tokenizer_gave_the_model(tmp_path, monkeypatch):
+    """The count is READ from the features the model's own `tokenize` made for
+    the batch it then ran — the specials in, the cut applied — not computed
+    again beside it: no second tokenization, and nothing between the tokenizer
+    and the model is changed."""
+    server = dar_backend.dar_legal_it
+    made: list = []
+    _fake_sentence_transformers(monkeypatch, made)
+    encode, dim = server.build_encoder(str(tmp_path), "cpu", 16)
+    assert dim == 2 and made[0].max_seq_length == 16
+    assert encode.tokens() is None, "before any text: no count"
+    assert encode(["abcde"]) == [[7.0, 0.0]] and encode.tokens() == 7, "5 and the two specials"
+    assert len(made[0].features) == 1, "one tokenization a text, as before"
+    assert encode(["a text far longer than the window"]) == [[16.0, 0.0]]
+    assert encode.tokens() == 16, "cut at the window: never above it, VeGa refuses more"
+    assert encode(["ab", "abcd"]) == [[4.0, 0.0], [6.0, 0.0]] and encode.tokens() == 10, \
+        "a batch: the sum, the padding left out"
+
+
+def test_dar_legal_it_counts_the_batch_not_a_prompts_length(tmp_path, monkeypatch):
+    """5.1.0's `encode` asks a default prompt's length before it tokenizes its
+    batch: the batch is the last answer, and the count is the last answer's."""
+    made: list = []
+    _fake_sentence_transformers(monkeypatch, made, prompt="query: ")
+    encode, _ = dar_backend.dar_legal_it.build_encoder(str(tmp_path), "cpu", 64)
+    encode(["abc"])
+    assert len(made[0].features) == 2 and encode.tokens() == 5
+
+
+def test_dar_legal_it_states_no_count_rather_than_a_stale_or_wrong_one(tmp_path, monkeypatch):
+    """A library whose `encode` tokenized by another door would leave nothing
+    to read: the last call's count is then none — never the call before's."""
+    server = dar_backend.dar_legal_it
+    made: list = []
+    _fake_sentence_transformers(monkeypatch, made)
+    encode, _ = server.build_encoder(str(tmp_path), "cpu", 64)
+    encode(["abc"])
+    assert encode.tokens() == 5
+    np = __import__("numpy")
+    made[0].encode = lambda batch, **kw: np.array([[1.0, 0.0]])     # tokenizes by another door
+    assert encode(["abcdef"]) == [[1.0, 0.0]] and encode.tokens() is None
+    # features with no mask to read: none, and they still go on as they are
+    maskless = SimpleNamespace(tokenize=lambda texts, **kw: {"input_ids": [[1, 2]]})
+    read = server.Evaluated(maskless)
+    assert maskless.tokenize(["x"]) == {"input_ids": [[1, 2]]} and read.tokens is None
 
 
 def test_dar_legal_it_refuses_rather_than_embedding_nothing(tmp_path):
@@ -504,7 +639,9 @@ def test_a_marked_string_is_encoded_as_a_true_pair(tmp_path):
     out = s.Embedding(SimpleNamespace(Embeddings=marked), Context())
     assert seen["encoded"][-1] == [("Aspirin.", "An abstract\n\nin two parts.")], \
         "the tokenizer gets the pair, never one joined text"
-    assert out.embeddings == [8.0, 26.0, 2.0] and out.dim == 3 and out.tokens == 5
+    assert out.embeddings == [8.0, 26.0, 2.0] and out.dim == 3
+    assert out.tokens == 1, "backend.proto: tokens is the shape, one pooled vector"
+    assert out.prompt_tokens == 5, "the attention mask's tokens: LocalAI's usage.prompt_tokens"
     assert out.layout == PB.EMBEDDING_LAYOUT_FINAL, "[CLS] pooled here; LocalAI pools nothing"
 
 
@@ -513,7 +650,7 @@ def test_a_plain_string_is_one_text(tmp_path):
     s = _loaded_article(tmp_path, seen)
     out = s.Embedding(SimpleNamespace(Embeddings="title\n\nabstract"), Context())
     assert seen["encoded"][-1] == ["title\n\nabstract"]
-    assert out.embeddings == [15.0, 0.0, 0.0] and out.tokens == 3
+    assert out.embeddings == [15.0, 0.0, 0.0] and out.tokens == 1 and out.prompt_tokens == 3
 
 
 @pytest.mark.parametrize("text,code", [
@@ -682,6 +819,7 @@ def test_madlad_and_the_article_encoder_answer_through_it_as_before(tmp_path):
     out = a.Embedding(SimpleNamespace(Embeddings=lb.PAIR_MARK + json.dumps(["ab", "cde"])),
                       Context())
     assert out.embeddings == [2.0, 3.0, 2.0], "a true pair: its second segment is segment 1"
+    assert (out.tokens, out.prompt_tokens) == (1, 5), "the count travels through the task"
 
 
 def test_run_sh_runs_the_portable_python_wherever_it_is_unpacked(tmp_path):
@@ -925,7 +1063,7 @@ def _jina_task():
 jina_task = _jina_task()
 
 
-def _jina(seen=None):
+def _jina(seen=None, tokens=None):
     seen = [] if seen is None else seen
 
     def build(model_dir, device, adapter, dim, max_tokens):
@@ -934,6 +1072,8 @@ def _jina(seen=None):
         def encode(text):
             seen.append(("encode", text))
             return [1.0] + [0.0] * (dim - 1)
+        if tokens is not None:
+            encode.tokens = tokens if callable(tokens) else (lambda: tokens)
         return encode, dim
     return jina_task.Servicer(PB, STATUS, build=build)
 
@@ -973,6 +1113,35 @@ def test_jina_v3_embeds_one_text_as_sent_and_declares_it_final(tmp_path):
                                        Context()))[0] == "INVALID_ARGUMENT"
 
 
+def test_jina_v3_states_the_texts_tokens(tmp_path):
+    s = _jina(tokens=6)
+    s.LoadModel(load_call(tmp_path, options=["dim:512"], context_size=1024), None)
+    out = s.Embedding(SimpleNamespace(Embeddings="Gdańsk, city in Poland"), Context())
+    assert (out.tokens, out.prompt_tokens) == (1, 6), "the shape, and the count"
+    for silent in (_jina(), _jina(tokens=lambda: 1 / 0)):
+        silent.LoadModel(load_call(tmp_path, options=["dim:512"], context_size=1024), None)
+        out = silent.Embedding(SimpleNamespace(Embeddings="x"), Context())
+        assert len(out.embeddings) == 512 and (out.tokens, out.prompt_tokens) == (1, 0)
+
+
+def test_jina_v3_counts_the_text_within_its_window_never_above_it():
+    """VeGa refuses an answer that states more tokens than its input's window
+    (vega_wrapper `_one`), and for this model the window is the TEXT's: the
+    instruction and the two specials ride on top of it. So the count is the
+    text's own tokens, capped at the window — a chunk that fills it states
+    exactly the window."""
+    server = jina_task.jina_v3
+    asked: list = []
+
+    def tokenizer(text, add_special_tokens=True):
+        asked.append((text, add_special_tokens))
+        return {"input_ids": list(range(len(text.split())))}
+    assert server.text_tokens(tokenizer, "city in Poland", 1024) == 3
+    assert asked == [("city in Poland", False)], "as the instruction is counted: no specials"
+    assert server.text_tokens(tokenizer, "a " * 1024, 1024) == 1024, "a chunk that fills it"
+    assert server.text_tokens(tokenizer, "a " * 5000, 1024) == 1024, "never above the window"
+
+
 def test_jina_v3_reads_its_remote_code_from_inside_the_weights(tmp_path):
     """The weights digest (09 §9.3) must cover the code that computes the vector."""
     server = jina_task.jina_v3
@@ -986,10 +1155,20 @@ def test_jina_v3_reads_its_remote_code_from_inside_the_weights(tmp_path):
 
 
 def test_jina_v3_through_the_dispatcher(tmp_path):
-    s = _combined(task_jina_v3=lambda pb, st: _jina())
+    s = _combined(task_jina_v3=lambda pb, st: _jina(tokens=4))
     assert s.LoadModel(load_call(tmp_path, options=["task:jina-v3", "dim:512"],
                                  context_size=8192), None).success
-    assert len(s.Embedding(SimpleNamespace(Embeddings="x"), Context()).embeddings) == 512
+    out = s.Embedding(SimpleNamespace(Embeddings="x"), Context())
+    assert len(out.embeddings) == 512
+    assert (out.tokens, out.prompt_tokens) == (1, 4), "the count travels through the task"
+
+
+def test_dar_legal_it_through_the_dispatcher_states_its_tokens(tmp_path):
+    s = _combined(task_dar_legal_it=lambda pb, st: _dar(tokens=11))
+    assert s.LoadModel(load_call(tmp_path, options=["task:dar-legal-it", "device:cpu"],
+                                 context_size=8192), None).success
+    out = s.Embedding(SimpleNamespace(Embeddings="art. 2043"), Context())
+    assert (out.tokens, out.prompt_tokens) == (1, 11)
 
 
 def test_the_cross_device_check_changes_only_the_model():
@@ -1154,7 +1333,9 @@ def test_jina_v3_loads_the_remote_code_from_the_folders_cache_whatever_the_env_s
                                       "retrieval.query": "Represent the query for retrieving evidence documents: "}
 
     def tokenizer(text, add_special_tokens=True):
-        seen["tokenized"] = (text, add_special_tokens)
+        seen.setdefault("tokenized", []).append((text, add_special_tokens))
+        if text == "a text the tokenizer chokes on":
+            raise RuntimeError("Already borrowed")
         return {"input_ids": [1] * 7}           # the instruction's tokens, no specials
     fake_transformers.AutoTokenizer = SimpleNamespace(from_pretrained=lambda path: tokenizer)
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
@@ -1165,11 +1346,17 @@ def test_jina_v3_loads_the_remote_code_from_the_folders_cache_whatever_the_env_s
     assert seen["kw"] == {"trust_remote_code": True, "cache_dir": str(tmp_path / "hf-cache")}
     assert os.environ["TRANSFORMERS_CACHE"] == "/models", "LocalAI's env is left as it is"
     assert os.environ["HF_HUB_CACHE"] == str(tmp_path / "hf-cache") and os.environ["HF_HUB_OFFLINE"] == "1"
+    assert encode.tokens() is None, "before any text: no count"
     assert dim == 512 and encode("a text")[:2] == [0.6, 0.8]
+    # the text's tokens, counted after the pass with the tokenizer loaded for the
+    # instruction — the model's own path is not touched
+    assert seen["tokenized"][-1] == ("a text", False) and encode.tokens() == 7
+    assert encode("a text the tokenizer chokes on")[:2] == [0.6, 0.8], "a count never fails a text"
+    assert encode.tokens() is None, "and the count before it is not this text's"
     # the TEXT's window is the load's context_size (the space's ctx); the
     # adapter's instruction (7 tokens here) and the two specials ride on top,
     # so a window-filling chunk keeps its tail (München, 2026-10-20)
-    assert seen["tokenized"] == ("Represent the document for retrieval: ", False)
+    assert seen["tokenized"][0] == ("Represent the document for retrieval: ", False)
     assert seen["encode"] == {"task": "retrieval.passage", "truncate_dim": 512, "max_length": 1024 + 7 + 2}
     assert "det" not in seen, "determinism stays off unless the model's env asks"
     with pytest.raises(ValueError, match="adapter"):

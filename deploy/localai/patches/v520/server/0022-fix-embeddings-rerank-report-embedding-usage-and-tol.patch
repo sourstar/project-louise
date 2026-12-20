@@ -1,0 +1,499 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: appleguy <appleguy@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 10:17:33 -0800
+Subject: [PATCH] fix(embeddings,rerank): report embedding usage and tolerate
+ missing rerank usage
+
+Embeddings: ModelEmbedding now also returns the prompt-token count the
+backend reported. The OpenAI endpoint sums it over the request's inputs,
+returns it in usage, and stamps it for billing. A backend that reports
+no count keeps the old zero stamp, so the request is still recorded in
+localai_billed_requests_total.
+
+Rerank: read usage through the generated getters. A backend that
+returns no Usage message no longer panics.
+
+No tokenizer is added; the counts come from the backend.
+
+Assisted-by: OpenCode:deepseek-v4.1-flash
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: appleguy <appleguy@users.noreply.github.com>
+(cherry picked from commit e64d2e30bff9e3e0e8686dddd5619005be52b5c2)
+Signed-off-by: Ettore Di Giacinto <mudler@localai.io>
+(cherry picked from commit 1c60b3994888185f30959d0726ab2520d2b4cf6f)
+---
+ core/backend/embeddings.go                    |  48 +++++----
+ core/backend/priority_test.go                 |   2 +-
+ core/http/endpoints/jina/jina_suite_test.go   |  13 +++
+ core/http/endpoints/jina/rerank.go            |   4 +-
+ core/http/endpoints/jina/rerank_usage_test.go |  92 ++++++++++++++++
+ core/http/endpoints/ollama/embed.go           |   2 +-
+ core/http/endpoints/openai/embeddings.go      |  23 ++--
+ .../endpoints/openai/embeddings_usage_test.go | 100 ++++++++++++++++++
+ 8 files changed, 251 insertions(+), 33 deletions(-)
+ create mode 100644 core/http/endpoints/jina/jina_suite_test.go
+ create mode 100644 core/http/endpoints/jina/rerank_usage_test.go
+ create mode 100644 core/http/endpoints/openai/embeddings_usage_test.go
+
+diff --git a/core/backend/embeddings.go b/core/backend/embeddings.go
+index e927fe67c..8fef00191 100644
+--- a/core/backend/embeddings.go
++++ b/core/backend/embeddings.go
+@@ -74,6 +74,13 @@ func finishEmbeddingResult(res *proto.EmbeddingResult, modelConfig config.ModelC
+ 		embdNormalizeFromOptions(modelConfig.Options))
+ }
+ 
++// finishEmbeddingResultWithUsage also returns the prompt tokens the backend
++// reported for the call. It is 0 when the backend does not report a count.
++func finishEmbeddingResultWithUsage(res *proto.EmbeddingResult, modelConfig config.ModelConfig) ([]float32, int, error) {
++	embeds, err := finishEmbeddingResult(res, modelConfig)
++	return embeds, int(res.GetPromptTokens()), err
++}
++
+ // mapEmbeddingGRPCError turns a gRPC ResourceExhausted — the per-token
+ // payload of a very long conversation exceeding the 50MB message cap —
+ // into an actionable message; everything else passes through unchanged.
+@@ -111,10 +118,13 @@ func (e *modelEmbedder) Embed(ctx context.Context, text string) ([]float32, erro
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return fn()
++	embeds, _, err := fn()
++	return embeds, err
+ }
+ 
+-func ModelEmbedding(ctx context.Context, s string, tokens []int, loader *model.ModelLoader, modelConfig config.ModelConfig, appConfig *config.ApplicationConfig) (func() ([]float32, error), error) {
++// ModelEmbedding returns a function that computes the embedding and reports
++// the prompt tokens the backend evaluated. The count is 0 if it reports none.
++func ModelEmbedding(ctx context.Context, s string, tokens []int, loader *model.ModelLoader, modelConfig config.ModelConfig, appConfig *config.ApplicationConfig) (func() ([]float32, int, error), error) {
+ 
+ 	// model.WithContext(ctx) overrides the app-context default set in
+ 	// ModelOptions so distributed routing decisions reach the request's
+@@ -127,10 +137,10 @@ func ModelEmbedding(ctx context.Context, s string, tokens []int, loader *model.M
+ 		return nil, err
+ 	}
+ 
+-	var fn func() ([]float32, error)
++	var fn func() ([]float32, int, error)
+ 	switch model := inferenceModel.(type) {
+ 	case grpc.Backend:
+-		fn = func() ([]float32, error) {
++		fn = func() ([]float32, int, error) {
+ 			predictOptions := gRPCPredictOpts(modelConfig, loader.ModelPath)
+ 			withRequestPriority(ctx, predictOptions)
+ 			if len(tokens) > 0 {
+@@ -143,34 +153,34 @@ func ModelEmbedding(ctx context.Context, s string, tokens []int, loader *model.M
+ 
+ 				res, err := model.Embeddings(appConfig.Context, predictOptions)
+ 				if err != nil {
+-					return nil, mapEmbeddingGRPCError(err)
++					return nil, 0, mapEmbeddingGRPCError(err)
+ 				}
+ 
+-				return finishEmbeddingResult(res, modelConfig)
++				return finishEmbeddingResultWithUsage(res, modelConfig)
+ 			}
+ 			predictOptions.Embeddings = s
+ 
+ 			res, err := model.Embeddings(appConfig.Context, predictOptions)
+ 			if err != nil {
+-				return nil, mapEmbeddingGRPCError(err)
++				return nil, 0, mapEmbeddingGRPCError(err)
+ 			}
+ 
+-			return finishEmbeddingResult(res, modelConfig)
++			return finishEmbeddingResultWithUsage(res, modelConfig)
+ 		}
+ 	default:
+-		fn = func() ([]float32, error) {
+-			return nil, fmt.Errorf("embeddings not supported by the backend")
++		fn = func() ([]float32, int, error) {
++			return nil, 0, fmt.Errorf("embeddings not supported by the backend")
+ 		}
+ 	}
+ 
+-	wrappedFn := func() ([]float32, error) {
+-		embeds, err := fn()
++	wrappedFn := func() ([]float32, int, error) {
++		embeds, promptTokens, err := fn()
+ 		if err != nil {
+-			return embeds, err
++			return embeds, promptTokens, err
+ 		}
+ 		// Return embeddings as-is to preserve full dimensionality
+ 		// Trailing zeros may be valid values in some embedding models
+-		return embeds, nil
++		return embeds, promptTokens, nil
+ 	}
+ 
+ 	if appConfig.EnableTracing {
+@@ -191,11 +201,11 @@ func ModelEmbedding(ctx context.Context, s string, tokens []int, loader *model.M
+ 			summary = fmt.Sprintf("tokens[%d]", len(tokens))
+ 		}
+ 		originalFn := wrappedFn
+-		wrappedFn = func() ([]float32, error) {
++		wrappedFn = func() ([]float32, int, error) {
+ 			startTime := time.Now()
+ 			traceID := trace.BeginBackendTraceFor(ctx, trace.BackendTrace{Timestamp: startTime, Type: trace.BackendTraceEmbedding, ModelName: modelConfig.Name, Backend: modelConfig.Backend, Summary: summary})
+ 			defer trace.CancelBackendTrace(traceID)
+-			result, err := originalFn()
++			result, promptTokens, err := originalFn()
+ 			duration := time.Since(startTime)
+ 
+ 			traceData["embedding_dimensions"] = len(result)
+@@ -217,14 +227,14 @@ func ModelEmbedding(ctx context.Context, s string, tokens []int, loader *model.M
+ 				Data:      traceData,
+ 			})
+ 
+-			return result, err
++			return result, promptTokens, err
+ 		}
+ 	}
+ 	originalFn := wrappedFn
+-	wrappedFn = func() ([]float32, error) {
++	wrappedFn = func() ([]float32, int, error) {
+ 		release, err := AcquireGlobalBackendSlot()
+ 		if err != nil {
+-			return nil, err
++			return nil, 0, err
+ 		}
+ 		defer release()
+ 		return originalFn()
+diff --git a/core/backend/priority_test.go b/core/backend/priority_test.go
+index be13a041a..b6cd13285 100644
+--- a/core/backend/priority_test.go
++++ b/core/backend/priority_test.go
+@@ -70,7 +70,7 @@ var _ = Describe("request priority reaches the backend", func() {
+ 	embed := func(ctx context.Context) *pb.PredictOptions {
+ 		fn, err := backend.ModelEmbedding(ctx, "hi", nil, loader, cfg, appCfg)
+ 		Expect(err).ToNot(HaveOccurred())
+-		_, err = fn()
++		_, _, err = fn()
+ 		Expect(err).ToNot(HaveOccurred())
+ 		Expect(rec.embeddings).ToNot(BeNil())
+ 		return rec.embeddings
+diff --git a/core/http/endpoints/jina/jina_suite_test.go b/core/http/endpoints/jina/jina_suite_test.go
+new file mode 100644
+index 000000000..5a39bd61f
+--- /dev/null
++++ b/core/http/endpoints/jina/jina_suite_test.go
+@@ -0,0 +1,13 @@
++package jina
++
++import (
++	"testing"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++func TestJina(t *testing.T) {
++	RegisterFailHandler(Fail)
++	RunSpecs(t, "Jina Endpoints Suite")
++}
+diff --git a/core/http/endpoints/jina/rerank.go b/core/http/endpoints/jina/rerank.go
+index 348446b28..de67b8e6f 100644
+--- a/core/http/endpoints/jina/rerank.go
++++ b/core/http/endpoints/jina/rerank.go
+@@ -69,8 +69,8 @@ func JINARerankEndpoint(cl *config.ModelConfigLoader, ml *model.ModelLoader, app
+ 			})
+ 		}
+ 
+-		response.Usage.TotalTokens = int(results.Usage.TotalTokens)
+-		response.Usage.PromptTokens = int(results.Usage.PromptTokens)
++		response.Usage.TotalTokens = int(results.GetUsage().GetTotalTokens())
++		response.Usage.PromptTokens = int(results.GetUsage().GetPromptTokens())
+ 
+ 		return c.JSON(http.StatusOK, response)
+ 	}
+diff --git a/core/http/endpoints/jina/rerank_usage_test.go b/core/http/endpoints/jina/rerank_usage_test.go
+new file mode 100644
+index 000000000..87940dbe7
+--- /dev/null
++++ b/core/http/endpoints/jina/rerank_usage_test.go
+@@ -0,0 +1,92 @@
++package jina
++
++import (
++	"context"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++
++	"github.com/labstack/echo/v4"
++	"github.com/mudler/LocalAI/core/config"
++	"github.com/mudler/LocalAI/core/http/middleware"
++	"github.com/mudler/LocalAI/core/schema"
++	grpcPkg "github.com/mudler/LocalAI/pkg/grpc"
++	pb "github.com/mudler/LocalAI/pkg/grpc/proto"
++	"github.com/mudler/LocalAI/pkg/model"
++	"github.com/mudler/LocalAI/pkg/system"
++	ggrpc "google.golang.org/grpc"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++type rerankUsageBackend struct {
++	grpcPkg.Backend
++	result *pb.RerankResult
++}
++
++func (b *rerankUsageBackend) HealthCheck(context.Context) (bool, error) { return true, nil }
++func (b *rerankUsageBackend) IsBusy() bool                              { return false }
++func (b *rerankUsageBackend) Rerank(context.Context, *pb.RerankRequest, ...ggrpc.CallOption) (*pb.RerankResult, error) {
++	return b.result, nil
++}
++
++var _ = Describe("Rerank endpoint usage", func() {
++	serve := func(usage *pb.Usage) (echo.Context, *httptest.ResponseRecorder) {
++		fake := &rerankUsageBackend{result: &pb.RerankResult{
++			Usage: usage,
++			Results: []*pb.DocumentResult{
++				{Index: 0, Text: "first", RelevanceScore: 0.9},
++			},
++		}}
++		loader := model.NewModelLoader(&system.SystemState{})
++		loader.SetModelRouter(func(_ context.Context, id string, _, _, _, _ string, _ *pb.ModelOptions, _ bool) (*model.Model, error) {
++			return model.NewModelWithClient(id, "test://usage", fake), nil
++		})
++
++		threads := 1
++		cfg := &config.ModelConfig{
++			Name:    "reranker-usage",
++			Backend: "test",
++			Threads: &threads,
++		}
++		cfg.SetDefaults()
++		cfg.Name = "reranker-usage"
++		cfg.Model = "reranker.gguf"
++
++		e := echo.New()
++		req := httptest.NewRequest(http.MethodPost, "/v1/rerank", nil)
++		rec := httptest.NewRecorder()
++		c := e.NewContext(req, rec)
++		input := &schema.JINARerankRequest{
++			Query:     "query",
++			Documents: []string{"first", "second"},
++		}
++		input.Model = "reranker-usage"
++		c.Set(middleware.CONTEXT_LOCALS_KEY_LOCALAI_REQUEST, input)
++		c.Set(middleware.CONTEXT_LOCALS_KEY_MODEL_CONFIG, cfg)
++
++		appCfg := config.NewApplicationConfig(config.WithSystemState(&system.SystemState{}))
++		Expect(JINARerankEndpoint(nil, loader, appCfg)(c)).To(Succeed())
++		Expect(rec.Code).To(Equal(http.StatusOK))
++		return c, rec
++	}
++
++	It("returns the prompt tokens the backend reported", func() {
++		_, rec := serve(&pb.Usage{PromptTokens: 42, TotalTokens: 42})
++
++		var resp schema.JINARerankResponse
++		Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).To(Succeed())
++		Expect(resp.Usage.PromptTokens).To(Equal(42))
++		Expect(resp.Usage.TotalTokens).To(Equal(42))
++	})
++
++	It("returns zero usage when the backend omits the usage message", func() {
++		_, rec := serve(nil)
++
++		var resp schema.JINARerankResponse
++		Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).To(Succeed())
++		Expect(resp.Usage.PromptTokens).To(BeZero())
++		Expect(resp.Usage.TotalTokens).To(BeZero())
++	})
++})
+diff --git a/core/http/endpoints/ollama/embed.go b/core/http/endpoints/ollama/embed.go
+index 2d7428b5b..84339da6c 100644
+--- a/core/http/endpoints/ollama/embed.go
++++ b/core/http/endpoints/ollama/embed.go
+@@ -42,7 +42,7 @@ func EmbedEndpoint(cl *config.ModelConfigLoader, ml *model.ModelLoader, appConfi
+ 				return ollamaError(c, 500, fmt.Sprintf("embedding failed: %v", err))
+ 			}
+ 
+-			embeddings, err := embedFn()
++			embeddings, _, err := embedFn()
+ 			if err != nil {
+ 				xlog.Error("Ollama embed computation failed", "error", err)
+ 				return ollamaError(c, 500, fmt.Sprintf("embedding computation failed: %v", err))
+diff --git a/core/http/endpoints/openai/embeddings.go b/core/http/endpoints/openai/embeddings.go
+index 9026d52f3..5b7edfa4b 100644
+--- a/core/http/endpoints/openai/embeddings.go
++++ b/core/http/endpoints/openai/embeddings.go
+@@ -91,6 +91,9 @@ func EmbeddingsEndpoint(cl *config.ModelConfigLoader, ml *model.ModelLoader, eva
+ 
+ 		xlog.Debug("Parameter Config", "config", modelConfig)
+ 		items := []schema.Item{}
++		// Each input is a separate backend call and tokenization, so usage is
++		// the sum of the counts.
++		promptTokens := 0
+ 
+ 		for i, s := range modelConfig.InputToken {
+ 			// get the model function to call for the result
+@@ -99,13 +102,14 @@ func EmbeddingsEndpoint(cl *config.ModelConfigLoader, ml *model.ModelLoader, eva
+ 				return err
+ 			}
+ 
+-			embeddings, err := embedFn()
++			embeddings, tokens, err := embedFn()
+ 			if err != nil {
+ 				if backend.IsEmbeddingPoolingCompatibilityError(err) {
+ 					return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+ 				}
+ 				return err
+ 			}
++			promptTokens += tokens
+ 			items = append(items, embeddingItem(embeddings, i, input.EncodingFormat))
+ 		}
+ 
+@@ -116,13 +120,14 @@ func EmbeddingsEndpoint(cl *config.ModelConfigLoader, ml *model.ModelLoader, eva
+ 				return err
+ 			}
+ 
+-			embeddings, err := embedFn()
++			embeddings, tokens, err := embedFn()
+ 			if err != nil {
+ 				if backend.IsEmbeddingPoolingCompatibilityError(err) {
+ 					return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+ 				}
+ 				return err
+ 			}
++			promptTokens += tokens
+ 			items = append(items, embeddingItem(embeddings, i, input.EncodingFormat))
+ 		}
+ 
+@@ -135,18 +140,16 @@ func EmbeddingsEndpoint(cl *config.ModelConfigLoader, ml *model.ModelLoader, eva
+ 			Data:    items,
+ 			Object:  "list",
+ 		}
++		if promptTokens > 0 {
++			resp.Usage = &schema.OpenAIUsage{PromptTokens: promptTokens, TotalTokens: promptTokens}
++		}
+ 
+ 		jsonResult, _ := json.Marshal(resp)
+ 		xlog.Debug("Response", "response", string(jsonResult))
+ 
+-		// LocalAI's embeddings endpoint does not currently track per-call
+-		// token counts (the gRPC Embedding RPC returns a vector, not a
+-		// usage block), so we stamp with zeros. The point of stamping is
+-		// that the billing pipeline still sees the request and emits the
+-		// localai_billed_requests_total counter; without this the call
+-		// would be silently dropped by the unrecorded-counter path. When
+-		// embeddings learn to report usage, swap the zeros for real counts.
+-		middleware.StampUsage(c, input.Model, 0, 0)
++		// Stamp the count, or zero. A zero stamp still records the request in
++		// localai_billed_requests_total; embeddings have no completion tokens.
++		middleware.StampUsage(c, input.Model, promptTokens, 0)
+ 
+ 		// Return the prediction in the response body
+ 		return c.JSON(200, resp)
+diff --git a/core/http/endpoints/openai/embeddings_usage_test.go b/core/http/endpoints/openai/embeddings_usage_test.go
+new file mode 100644
+index 000000000..23f9d638a
+--- /dev/null
++++ b/core/http/endpoints/openai/embeddings_usage_test.go
+@@ -0,0 +1,100 @@
++package openai
++
++import (
++	"context"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++
++	"github.com/labstack/echo/v4"
++	"github.com/mudler/LocalAI/core/config"
++	"github.com/mudler/LocalAI/core/http/middleware"
++	"github.com/mudler/LocalAI/core/schema"
++	grpcPkg "github.com/mudler/LocalAI/pkg/grpc"
++	pb "github.com/mudler/LocalAI/pkg/grpc/proto"
++	"github.com/mudler/LocalAI/pkg/model"
++	"github.com/mudler/LocalAI/pkg/system"
++	ggrpc "google.golang.org/grpc"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++type embeddingUsageOpenAIBackend struct {
++	grpcPkg.Backend
++	result *pb.EmbeddingResult
++}
++
++func (b *embeddingUsageOpenAIBackend) HealthCheck(context.Context) (bool, error) { return true, nil }
++func (b *embeddingUsageOpenAIBackend) IsBusy() bool                              { return false }
++func (b *embeddingUsageOpenAIBackend) Embeddings(context.Context, *pb.PredictOptions, ...ggrpc.CallOption) (*pb.EmbeddingResult, error) {
++	return b.result, nil
++}
++
++var _ = Describe("Embeddings endpoint usage", func() {
++	serve := func(promptTokens int32) (echo.Context, *httptest.ResponseRecorder) {
++		fake := &embeddingUsageOpenAIBackend{result: &pb.EmbeddingResult{
++			Embeddings:   []float32{1, 2},
++			PromptTokens: promptTokens,
++			Layout:       pb.EmbeddingLayout_EMBEDDING_LAYOUT_FINAL,
++		}}
++		loader := model.NewModelLoader(&system.SystemState{})
++		loader.SetModelRouter(func(_ context.Context, id string, _, _, _, _ string, _ *pb.ModelOptions, _ bool) (*model.Model, error) {
++			return model.NewModelWithClient(id, "test://usage", fake), nil
++		})
++
++		threads := 1
++		cfg := &config.ModelConfig{
++			Name:         "bge-usage",
++			Backend:      "test",
++			Threads:      &threads,
++			InputStrings: []string{"hello", "world"},
++		}
++		cfg.SetDefaults()
++		cfg.Name = "bge-usage"
++		cfg.Model = "bge.gguf"
++
++		e := echo.New()
++		req := httptest.NewRequest(http.MethodPost, "/v1/embeddings", nil)
++		rec := httptest.NewRecorder()
++		c := e.NewContext(req, rec)
++		input := &schema.OpenAIRequest{Context: context.Background()}
++		input.Model = "bge-usage"
++		c.Set(middleware.CONTEXT_LOCALS_KEY_LOCALAI_REQUEST, input)
++		c.Set(middleware.CONTEXT_LOCALS_KEY_MODEL_CONFIG, cfg)
++
++		appCfg := config.NewApplicationConfig(config.WithSystemState(&system.SystemState{}))
++		Expect(EmbeddingsEndpoint(nil, loader, nil, appCfg)(c)).To(Succeed())
++		Expect(rec.Code).To(Equal(http.StatusOK))
++		return c, rec
++	}
++
++	It("sums prompt tokens over inputs and returns them in usage", func() {
++		c, rec := serve(7)
++
++		var resp schema.OpenAIResponse
++		Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).To(Succeed())
++		Expect(resp.Data).To(HaveLen(2))
++		Expect(resp.Usage).NotTo(BeNil())
++		Expect(resp.Usage.PromptTokens).To(Equal(14))
++		Expect(resp.Usage.TotalTokens).To(Equal(14))
++
++		prompt, ok := c.Get(middleware.ContextKeyPromptTokens).(int64)
++		Expect(ok).To(BeTrue())
++		Expect(prompt).To(Equal(int64(14)))
++	})
++
++	It("leaves usage out and stamps zero when the backend reports no count", func() {
++		c, rec := serve(0)
++
++		var resp schema.OpenAIResponse
++		Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).To(Succeed())
++		Expect(resp.Data).To(HaveLen(2))
++		Expect(resp.Usage).To(BeNil())
++
++		prompt, ok := c.Get(middleware.ContextKeyPromptTokens).(int64)
++		Expect(ok).To(BeTrue())
++		Expect(prompt).To(BeZero())
++		Expect(c.Get(middleware.ContextKeyResponseModel)).To(Equal("bge-usage"))
++	})
++})
+-- 
+2.43.0
+

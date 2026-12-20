@@ -645,7 +645,14 @@ louise dev                                                             operator 
   schedule-report      what the worker spent its rounds on; --gpu [--minutes N]: the card's busy, gaps and who held it, per minute;
                        --bench <collection> [--since T] [--until T] [--json]: one collection's row for a window — busy, chunks/s,
                        lost and gaps per minute, alone or not, the characters its chunks carried (a second, a chunk, per
-                       request-second: what two windows are compared by) — and the `hold rage-settings record` command when it ran alone ≥ 10 min
+                       request-second: what two windows are compared by) and the TOKENS its encoder's server stated (a second,
+                       a text, per request-second; a rate only where every answer of the window stated them) — and the
+                       `hold rage-settings record` command when it ran alone ≥ 10 min;
+                       --throughput [--since T] [--until T | --minutes N] [--json]: the WHOLE NODE's tokens a second for a
+                       window, every collection on every encoder, its encoders and collections by share; then the window's
+                       minutes by how many collections were embedding at once, each level with the tenth, the median and the
+                       ninetieth of its minutes, and the minutes left out (a query, a short record, a dry feed, an answer
+                       stating no tokens) counted (added 2026-12-20, operator: the speed in tokens, and "as a global throughput")
   embedder-profile     the concurrency an endpoint sustains
   migrate schema [<collection>] [--no-backup]                          apply pending schema changes to a state database; a .bak copy first unless --no-backup; writes; never runs on its own
   refs-sync            reference tables from their origins; writes. A source that reads a plugin's corpus (normattiva, legi, neuris,

@@ -1182,8 +1182,8 @@ def cmd_collection_refit(a) -> int:
               + " (re-keyed to the new id)")
         for n, table in pl["sweep"].items():       # every file naming an old id, by what is done with it
             kinds: dict = {}
-            for rel, (what, said) in sorted(table.items()):
-                kinds.setdefault((what, said), []).append(f"{n}/{rel}")
+            for file, (what, said) in sorted(table.items()):
+                kinds.setdefault((what, said), []).append(f"{n}/{file}")
             for (what, said), rels in sorted(kinds.items()):
                 print(f"  files       {len(rels)} {what} — {said}: {', '.join(rels[:3])}"
                       + (f" and {len(rels) - 3} more" if len(rels) > 3 else ""))

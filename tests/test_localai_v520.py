@@ -951,3 +951,51 @@ def test_0021_tracks_a_model_again_once_its_load_answers():
     # the live sequence is replayed by a spec: a member's stop times out while it loads, then the next member loads
     assert "pkg/model/watchdog_load_tracking_internal_test.go" in text
     assert "is tracked again once its load answers" in text
+
+
+# An embeddings answer states its tokens (the operator, 2026-12-20: the speed in tokens a second): the groups server
+# plus 0022, which is LocalAI's own commit (1c60b399, its #13671, in v5.3.0), carried and not changed. Live on the
+# node since 2026-12-20; its swap made no new run (the runner is outside a run's identity) and the README says so.
+SERVER_USAGE = PATCHES / "v520" / "server-usage.series"
+SERVER_0022 = "v520/server/0022-fix-embeddings-rerank-report-embedding-usage-and-tol.patch"
+UPSTREAM_USAGE = "1c60b3994888185f30959d0726ab2520d2b4cf6f"
+
+
+def test_the_usage_server_is_the_groups_server_plus_localai_s_own_commit():
+    groups, usage = _lines(SERVER_GROUPS), _lines(SERVER_USAGE)
+    assert usage[0] == groups[0] == BASE
+    assert usage[1] == groups[1] + [SERVER_0022]
+    header = " ".join(SERVER_USAGE.read_text(encoding="utf-8").replace("\n# ", " ").split())
+    assert "LIVE ON THE NODE since 2026-12-20 13:36 UTC" in header
+    assert "The swap made no new run and owed no gate" in header
+    assert "THE SWAP MADE NO NEW RUN, AND OWED NO GATE." in README
+    assert "The tree after 0022 is 8ed4caee." in header and "d36ceba72438a967" in header
+    assert "| P1 + 21 | `8ed4caee` (`d00e3bee` before 0022) |" in README
+    text = (PATCHES / SERVER_0022).read_text(encoding="utf-8")
+    assert text.startswith("From 0000000000000000000000000000000000000000 ")
+    message = text[:text.index("\n---\n")]
+    # upstream's mail as upstream wrote it: its author, its trailers, and the commit it is. No trailer is ours:
+    # the sign-offs are the humans' who wrote and merged it (LocalAI's policy asks that of every commit)
+    assert "\nFrom: appleguy <appleguy@users.noreply.github.com>\n" in message
+    assert message.rstrip().endswith(f"(cherry picked from commit {UPSTREAM_USAGE})")
+    assert "Claude Code" not in message and "noreply@anthropic.com" not in message
+    assert not re.search(r"^Co-Authored-By:", message, re.MULTILINE | re.IGNORECASE)
+
+
+def test_0022_returns_the_backend_s_count_as_usage_and_adds_no_tokenizer():
+    """`/v1/embeddings` gives `usage.prompt_tokens`, the backend's own count summed over the inputs, and no `usage`
+    where the backend counted none: what app/engines/embeddings.py `stated_tokens` reads, zero being none stated."""
+    code = _added_code(PATCHES / SERVER_0022)
+    for said in ("return embeds, int(res.GetPromptTokens()), err",
+                 "promptTokens += tokens",
+                 "if promptTokens > 0 {",
+                 "resp.Usage = &schema.OpenAIUsage{PromptTokens: promptTokens, TotalTokens: promptTokens}",
+                 "middleware.StampUsage(c, input.Model, promptTokens, 0)"):
+        assert said in code, said
+    text = (PATCHES / SERVER_0022).read_text(encoding="utf-8")
+    # it brings its own specs, and touches no backend, no proto and no model file: no vector changes
+    assert "core/http/endpoints/openai/embeddings_usage_test.go" in text
+    touched = set(re.findall(r"(?m)^diff --git a/(\S+) b/", text))
+    assert touched and all(f.startswith("core/") and f.endswith(".go") for f in touched), touched
+    assert "No tokenizer is added; the counts come from the backend." in text
+

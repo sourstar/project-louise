@@ -27,6 +27,43 @@
 {% endif %}
 </div>
 {% endmacro %}
+{# WHAT THE CARDS GIVE, FIRST (operator, 2026-12-20: "it is really advisable,
+   highly advisable to have this measure as a global throughput, because in
+   the end that's what matters. If I have one collection embedding or 10
+   collections embedding, what I also want to see is the overall throughput,
+   if it stays somehow stable, or I have drops when I add more collection, or
+   vice versa"): the whole node's tokens a second now, and the last day's
+   minutes by how many collections were embedding in them, each level with
+   the swing of its own minutes (app/rage/bench.py `shown`). Tokens are the
+   unit: a chunk's size is its collection's. UNKNOWN IS NEVER ZERO: a server
+   that states no tokens gives no rate, and the line says what would. #}
+{% if throughput is defined and throughput %}{% set t = throughput %}{% set w = t.now %}
+<div class="gpu-card" id="throughput">
+  <div><b>Embedding throughput</b> <span class="note">the whole node · last {{ t.now_minutes }} min</span></div>
+  {% if w.tokens_known %}
+  <div><b>{{ w.tokens_per_s|round|num }} tokens/s</b> · {{ t.embedding }} collection{{ '' if t.embedding == 1 else 's' }} embedding{% if w.busy is not none %} · card {{ '%.0f'|format(w.busy * 100) }} % busy{% endif %} · {{ w.tokens_per_text|round|num }} tokens a text</div>
+  {% if w.models|length > 1 %}<div class="note" title="a token of one encoder is not the work of a token of another">{% for m, n in w.models|dictsort(by='value', reverse=true) %}{{ m }} {{ '%.0f'|format(100 * n / w.tokens) }} %{{ '' if loop.last else ' · ' }}{% endfor %}</div>{% endif %}
+  {% elif w.texts %}
+  <div class="note">tokens stated for {{ w.texts|num }} of {{ (w.texts + w.untold)|num }} texts: no rate for the whole node</div>
+  {% elif w.untold %}
+  <div class="note">{{ t.embedding }} collection{{ '' if t.embedding == 1 else 's' }} embedding; the encoder's server states no tokens (LocalAI states them from 5.3.0)</div>
+  {% else %}
+  <div class="note">nothing embedded</div>
+  {% endif %}
+  {% if t.levels %}
+  <details class="more" id="throughput-levels" data-keep-open><summary>by collections embedding at once · last {{ t.levels_hours }} h</summary>
+  <table><tr><th>collections</th><th>minutes</th><th>tokens/s</th><th title="a tenth of the level's minutes ran under the first figure, half under the second, a tenth over the third: a difference between two levels smaller than this swing is not one">its minutes</th><th>card busy</th><th>tokens a text</th></tr>
+    {% for lv in t.levels %}{% set sp = lv.spread %}
+    <tr title="{% for n, m in lv.names|dictsort(by='value', reverse=true) %}{{ n }} {{ m }} min{{ '' if loop.last else ', ' }}{% endfor %}"><td>{{ lv.collections }}</td><td>{{ lv.minutes|num }}</td><td><b>{{ lv.tokens_per_s|round|num }}</b></td>
+      <td class="note">{% if sp %}{{ sp[0]|round|num }} · {{ sp[1]|round|num }} · {{ sp[2]|round|num }}{% else %}too few{% endif %}</td>
+      <td>{% if lv.busy is not none %}{{ '%.0f'|format(lv.busy * 100) }} %{% endif %}</td><td>{% if lv.tokens_per_text is not none %}{{ lv.tokens_per_text|round|num }}{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  <div class="note">minutes with work waiting all through, no query, every answer stating its tokens{% if t.left %}; left out: {% for n, why in t.left %}{{ n|num }} min {{ why }}{{ '' if loop.last else '; ' }}{% endfor %}{% endif %}</div>
+  </details>
+  {% endif %}
+</div>
+{% endif %}
 {% if state == "unset" %}
 <div class="note">GPU_PROBE_URL is unset: no probe (the <code>gpu-probe</code> service).</div>
 {% elif state == "unreachable" %}

@@ -75,8 +75,13 @@ class Servicer:
         try:
             with self.lock:
                 vector = self.encode(request.Embeddings)
+                tokens = lb.evaluated(self.encode)      # this call's, under its lock
         except Exception as e:                          # noqa: BLE001 — the card, a text too long
             context.abort(self.status.INTERNAL, f"{type(e).__name__}: {e}")
-        # FINAL: pooled and normalised here, so LocalAI pools nothing itself
+        # FINAL: pooled and normalised here, so LocalAI pools nothing itself.
+        # `tokens` is the shape (one vector); `prompt_tokens` the TEXT's tokens
+        # within its window — the instruction and the specials left out, and
+        # why: jina_v3.text_tokens — or 0 where there is no count
         return self.pb.EmbeddingResult(embeddings=vector, dim=self.dim, tokens=1,
+                                       prompt_tokens=tokens,
                                        layout=self.pb.EMBEDDING_LAYOUT_FINAL)
