@@ -103,8 +103,13 @@ class Servicer:
         except Exception as e:                          # noqa: BLE001 — the card
             context.abort(self.status.INTERNAL, f"{type(e).__name__}: {e}")
         # FINAL: pooled here ([CLS]), so LocalAI passes it through and pools
-        # nothing itself (`core/backend/embeddings.go`, finishEmbeddingResult)
-        return self.pb.EmbeddingResult(embeddings=vector, dim=self.dim, tokens=tokens,
+        # nothing itself (`core/backend/embeddings.go`, finishEmbeddingResult).
+        # backend.proto's EmbeddingResult: `tokens` is the SHAPE (how many
+        # vectors `embeddings` packs: one, pooled), `prompt_tokens` the tokens
+        # the model evaluated, which LocalAI reports as usage.prompt_tokens
+        # (v520 server 0022). The count went into `tokens` until 2026-12-20.
+        return self.pb.EmbeddingResult(embeddings=vector, dim=self.dim, tokens=1,
+                                       prompt_tokens=tokens,
                                        layout=self.pb.EMBEDDING_LAYOUT_FINAL)
 
 
