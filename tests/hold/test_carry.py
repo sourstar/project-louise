@@ -68,8 +68,9 @@ def _seeded(root):
 # ---- G3: the SHARD seeded from identical parts ------------------------------
 
 def test_the_parts_are_the_sources_copied_and_the_snapshot_names_the_same_parts(pair):
-    """Copied, never hard-linked (operator, 2026-11-27, app/format/file_copy.py):
-    each SHARD holds its own file of the same bytes."""
+    """Never hard-linked (operator, 2026-11-27, app/format/file_copy.py), and
+    held ONCE (operator, 2026-12-20, choice A; app/hold/part_store.py): both
+    SHARDs name the one stored file by a symbolic link."""
     root, old, new = pair
     out, snap = _seeded(root)
     src = sn.load(root / "old" / "shard" / "snapshots" / "2026-08.json")
@@ -80,13 +81,16 @@ def test_the_parts_are_the_sources_copied_and_the_snapshot_names_the_same_parts(
     for s in snap.shards:
         a, b = root / "old" / "shard" / s.path, root / "new" / "shard" / s.path
         assert a.read_bytes() == b.read_bytes()
-        assert os.stat(a).st_ino != os.stat(b).st_ino and os.stat(a).st_nlink == os.stat(b).st_nlink == 1
+        assert a.is_symlink() and b.is_symlink() and os.path.samefile(a, b)
+        assert os.stat(a).st_nlink == os.stat(b).st_nlink == 1
     claim = json.loads((root / "new" / "state" / "build" / rec.STAGING_CLAIM).read_text())
     assert claim["collection_id"] == new.collection_id
 
 
 def test_a_seed_that_does_not_fit_copies_nothing(pair, monkeypatch):
     from app.format import file_copy
+    from app.hold import part_store
+    monkeypatch.setattr(part_store, "shares_store", lambda a, b: False)   # two filesystems: a copy
     root, _old, _new = pair
     monkeypatch.setattr(file_copy, "free_bytes", lambda where: 1)
     with pytest.raises(file_copy.NoRoom, match="nothing was copied"):
@@ -2390,7 +2394,8 @@ def test_a_held_figures_container_no_snapshot_lists_is_carried_byte_for_byte(pai
     assert seed.unlisted_figures(root / "old" / "shard", src) == [(path, held.stat().st_size)]
     out, _snap = _seeded(root)
     got = root / "new" / "shard" / path
-    assert got.read_bytes() == held.read_bytes() and not os.path.samefile(got, held)
+    assert got.read_bytes() == held.read_bytes() and os.path.samefile(got, held) and got.is_symlink(), \
+        "held once (app/hold/part_store.py)"
     assert out["parts"]["copied"] == len(seed.parts_of(src)) + 1
     again = seed.seed_shards(root, "new", "old", log=quiet)        # a rerun finds it in place
     assert again["parts"]["copied"] == 0
@@ -2430,7 +2435,8 @@ def test_a_holder_also_takes_the_held_containers_its_snapshot_does_not_list(pair
     err = capsys.readouterr().err
     assert "holds 2026-08 already" in err and "1 held figures container(s)" in err, err
     got = root / "new" / "shard" / path
-    assert got.read_bytes() == held.read_bytes() and not os.path.samefile(got, held)
+    assert got.read_bytes() == held.read_bytes() and os.path.samefile(got, held) and got.is_symlink(), \
+        "held once (app/hold/part_store.py)"
     assert louise.main(["hold", "snapshot", "create", "new", "--root", str(root),
                         "--shards-from", f"old:{snap.snapshot_id}"]) == 0
     assert "held figures container" in capsys.readouterr().err, "a rerun finds it in place, and says so"

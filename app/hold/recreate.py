@@ -676,13 +676,16 @@ def to_copy(root: Path, pred_name: str, name: str, *, index_by_path: bool = Fals
 def _seed_bytes(root: Path, pred_name: str, name: str) -> int:
     """The bytes the seed copies (`seed_parts`): every part her sister's
     latest snapshot names that her SHARD does not hold yet (a resumed seed
-    counts only what is left)."""
-    from . import collection as col, seed
+    counts only what is left) — none where her SHARD and her sister's share
+    a store (B1, app/hold/part_store.py): each part is then a link."""
+    from . import collection as col, part_store, seed
     try:
         snap = seed.latest_snapshot(root, pred_name)
     except CodexError:
         return 0
     dst = col.shard_dir_of(Path(root), name)
+    if part_store.shares_store(col.shard_dir_of(Path(root), pred_name), dst):
+        return 0
     return sum(int(b) for path, b, _r in seed.parts_of(snap) if not (dst / path).is_file())
 
 

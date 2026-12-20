@@ -724,7 +724,8 @@ def keep_superseded(target: Path, shard_dir: Path | None, new_root: str, *,
 
 
 def promote(src: Path, target: Path, *, shard_dir: Path | None = None,
-            new_root: str | None = None, until_next_snapshot: bool = False) -> None:
+            new_root: str | None = None, until_next_snapshot: bool = False,
+            root_verified: bool = False) -> None:
     """Move one finished file into the SHARD; `target` only ever appears
     whole. With `shard_dir`, a different version already at `target` that a
     held snapshot lists is kept under its superseded name first
@@ -735,12 +736,22 @@ def promote(src: Path, target: Path, *, shard_dir: Path | None = None,
     are (07 §7.8), while a build stages under `state/` — a rename cannot
     cross, so the bytes are copied to a hidden name beside `target`, synced,
     and renamed over it: the same all-or-nothing, as one sequential write.
-    A failed copy removes its temporary and leaves `src` where it was."""
+    A failed copy removes its temporary and leaves `src` where it was.
+
+    HELD ONCE (B1, app/hold/part_store.py): with `root_verified` — `new_root`
+    computed by the caller from these very bytes (a fetched part,
+    `holdings.promote`) — the part goes through the node's store: a link to
+    the bytes a sister holds already, or the file renamed into the store
+    where it is on its filesystem. A path is always REPLACED, never written
+    through: a stored file behind a link never changes."""
     if shard_dir is not None and Path(target).is_file():
         keep_superseded(Path(target), Path(shard_dir),
                         new_root if new_root is not None else pieces_root_of(Path(src)),
                         until_next_snapshot=until_next_snapshot)
-    _move(src, target)
+    from . import part_store
+    if not (shard_dir is not None and new_root and root_verified
+            and part_store.place_new(Path(src), Path(target), Path(shard_dir), new_root)):
+        _move(src, target)
     # A PEER's promotion under `history-until-baseline`: the record part's
     # versions of a period the origin no longer keeps go now. The producer's
     # build keeps them until its snapshot is frozen (`until_next_snapshot`:

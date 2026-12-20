@@ -52,8 +52,9 @@ def test_libtorrent_hashes_the_file_through_the_link(tmp_path):
 
 def test_a_share_tree_of_a_seeded_sister_survives_her_sister_s_forget(tmp_path, isolated_config, corpus_dir):
     """Finding 3 of the read of 534b9d48, checked again with copies (choice
-    B): `_place` links to the file it is given, resolved — her own copy, not
-    her sister's — so her share tree reads on after her sister is forgotten."""
+    B), and with the part held once (choice A, 2026-12-20): `_place` links
+    to the file it is given, resolved — the stored part, not her sister's
+    path — so her share tree reads on after her sister is forgotten."""
     from app.hold import collection as col, forget as forget_mod, seed, snapshot as sn
     from tests.hold.test_carry import _create, _old, quiet
     from app.hold import records as rec
@@ -66,7 +67,10 @@ def test_a_share_tree_of_a_seeded_sister_survives_her_sister_s_forget(tmp_path, 
     snap = sn.create(root, "new", snapshot_id=out["snapshot_id"], log=quiet)
     mine = col.shard_dir_of(root, "new")
     rel = snap.shards[0].path
-    assert not (mine / rel).is_symlink() and (mine / rel).stat().st_nlink == 1, "her own copy"
+    # held once since 2026-12-20 (B1, choice A; app/hold/part_store.py): her
+    # own link to the stored part, which her sister's forget leaves in place
+    from app.hold import part_store
+    assert part_store.stored_target(mine / rel) is not None and (mine / rel).stat().st_nlink == 1
     member_dir = seeder._place(root / "new" / "state" / "share", snap.snapshot_id, "records-x", rel, mine / rel)
     placed = member_dir / rel
     data = placed.read_bytes()
