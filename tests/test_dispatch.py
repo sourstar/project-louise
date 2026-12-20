@@ -481,7 +481,10 @@ def test_a_question_holds_the_claim_between_its_calls_and_lingers_after(tmp_path
     hooks = []
     monkeypatch.setattr(dispatch, "_aside_hooks", [])
     dispatch.on_stand_aside(lambda: hooks.append(1))
-    monkeypatch.setattr(dispatch, "QUESTION_LINGER_S", 0.3)
+    # 2 s, not 0.3: under the deploy gate's load more than 0.3 s passed between
+    # the question's end and the check below (deploy f5d31a3, 2026-12-20);
+    # the wait that follows still ends it within its 5 s
+    monkeypatch.setattr(dispatch, "QUESTION_LINGER_S", 2.0)
     with dispatch.question():
         with dispatch.interactive(Level.QUERY):
             pass
