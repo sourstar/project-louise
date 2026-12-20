@@ -31,7 +31,9 @@ WORK: dict[str, tuple[str, str]] = {
     "acquire": (SHARED, "app/hold/recreate.py share_origin; app/engines/collections.py _one_acquirer"),
     "derived": (SHARED, "app/store/derived.py: keyed on the origin's resolved path"),
     "scan": (TWICE, "W1: each sister walks and hashes the same origin"),
-    "embed-chunks": (TWICE, "W2: text loaded and chunks cut per sister"),
+    "embed-chunks": (SHARED, "app/hold/chunk_text.py take (a document her writer's table holds whole "
+                             "for the same record is taken from there, not cut again; its text stays "
+                             "there, B2: app/engines/chunk_text.py resolve)"),
     "update-run": (TWICE, "W6: each acquiring sister parses changed units"),
     "describe": (TWICE, "W7: step-sisters of one method read the same figures"),
     # -- the index maintainer (app/node/worker_maintain.py _maintain_one) ------

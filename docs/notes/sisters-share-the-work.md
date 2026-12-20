@@ -26,7 +26,7 @@ sister also holds must appear here, either SHARED or OWN with its reason.
 | # | Work | Where | Same-work key | Fix |
 |---|---|---|---|---|
 | W1 | Discovery scan: each sister walks and hashes the same origin | `worker_scan._scan_worker`, `discovery.sync_collection` | the origin path; per file (path, mtime, size), then `txt_hash` | a reader takes her sister's scan: the hashes come from the writer's rows, for the same file |
-| W2 | Embed-time text loading and chunk cutting; parses the origin for rows newer than her snapshot | `worker_embed._load_chunks`, `record_source.title_sections_and_source` | the layer's content key, uid, `content_hash` | chunks cut once, kept as derived data under `LOUISE_CACHE_DIR` and read by every sister with the same layer key |
+| W2 **done** (app/hold/chunk_text.py `take`) | Embed-time text loading and chunk cutting; parses the origin for rows newer than her snapshot | `worker_embed._load_chunks`, `record_source.title_sections_and_source` | the chunk key (plugin, cleaning, layers), uid, `content_hash` | a reader takes a document's chunks from her writer's table where it holds them whole for the same `content_hash`: no record read, no cut; her own cut otherwise |
 | W3 **done** (app/hold/parse_share.py) | The parse where the index is not shared: other layers, update or slices; and every collection that declares validity | `copies_parse` needs a placement and no validity | the parse lineage alone (plugin, origin, platform image, parser, cleaning, run) | a parse share on its own identity, not the index's; validity statements copied with the parse |
 | W4 | Maintainers per manifest: validity re-chaining and amendments, facets and edges per snapshot, content_hash fill, `_verify_cited`, `_refresh_anchor`, `_heal_origin_missing`, work_kind backfill | `worker_maintain` | uid, `content_hash`, the pass's version | each pass copies what its sister computed for the same key, where its result is not keyed on her own rowids |
 | W5 | Record reader caches and the one-in-1000 sampled re-parse | `record_source`, `pack.records.cached_index`, `ask/part_cache` | the part's `pieces_root` | caches keyed on `pieces_root`, not on her SHARD path |
@@ -38,7 +38,7 @@ sister also holds must appear here, either SHARED or OWN with its reason.
 | # | Bytes | Where | Note |
 |---|---|---|---|
 | B1 | SHARD parts and figures containers, copied per sister | `seed.seed_shards`, `seed.parts_of` | the earlier "choice B" of sister-shared-index.md; content-addressed storage (keyed on `pieces_root`) is a storage-format change, so the operator decides |
-| B2 | Chunk text stored again in each sister's vector table | `held_chunks` reads `text` | the Lance table's schema; a change is a format change |
+| B2 **done** (app/engines/chunk_text.py, app/hold/chunk_text.py) | Chunk text stored again in each sister's vector table | `held_chunks` reads `text` | a reader's text is NULL where her writer holds the same id and `source_hash`; every read resolves it there (strict for reuse and checks, lenient for what is shown); `migrate` rewrites a held reader, `restore` gives the texts back; 09 §9.6 amended |
 
 ## Her own, by rule (not duplicates)
 

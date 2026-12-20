@@ -1359,6 +1359,17 @@ vectors source-hashes` adds it, 07 §7.3). A table of Lance's legacy file
 format stores a NULL of it as 16 zero bytes, which read as NULL. Labels are computed by the
 importer against the centres it holds, never read from a bundle.
 
+*Amended 2026-12-20* (operator: sisters share everything they can, choice A;
+docs/notes/sisters-share-the-work.md B2). Sisters whose layers cut a record
+alike hold the same text under the same chunk id, so the text rests ONCE: in
+the writing sister's table, which keeps it. A reading sister's row of such a
+chunk has a NULL `text`, written only where her writer's table holds that id
+with the same `source_hash`; her `state/chunk-text.json` names the writer, and
+every read of the column takes the text from the writer's row by chunk id
+(app/engines/chunk_text.py). This is the rest form only: nothing hashed,
+signed or moved changes, and a bundle or a SHARD reads and carries every text
+as before.
+
 **The figures table** (*amended 2026-12-13*, the operator's figure
 embeddings; docs/notes/figure-embeddings.md D3). A space that declares
 `figures` (§9.3) rests its figure vectors in a second table of the same
