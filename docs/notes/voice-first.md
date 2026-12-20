@@ -346,20 +346,25 @@ their question; the five slow ones had 3–5, so other loads were deciding room 
 **10.1 A DEFECT: a question unloads a model it uses again later in the same chain.** 12-17
 19:52:32: "unloaded louise-chat-qwen3.6-35b-a3b (last used 0 min ago, 23,796 MiB) for
 louise-translate-madlad — 8,005 MiB needed, 3,516 free". The next answer paid ~40 s.
-- Why, in the code: `question_chain.protected()` keeps only the RUNNING stage's models, the NEXT
-  stage's, and a model used both before and after `at`. A question's own load pre-empts
-  (`preempt=True`): it unloads a busy model outside that set rather than page or wait. The 35B
-  belongs to the chat stage, two stages after translation, and in a voice conversation it is also
-  the previous turn's model. So it was outside the set, and it was the one victim big enough.
-- **Fix B3 (app, `model_evict` + `question_chain`).** A model that any live chain uses LATER, or
-  that the previous turn of the same conversation used, is never UNLOADED for that chain's load.
-  It is parked where its file admits it, paged otherwise. Unloading takes only models no live chain
-  uses, in Belady's order over `next_use`, as already written.
-  - *Pro:* the 40 s reloads inside one question disappear. *Con:* when nothing is unloadable the
-    load pages, on a fuller card — the paging hazard of §1b. With G1 and `park: true` on the 35B
-    and MADLAD (a YAML change, the operator's word), that page becomes a park.
-  - *Test:* a chain of translation → chat; MADLAD's load with the card short leaves the 35B loaded
-    (parked or paged) and unloads only a model outside every chain.
+- **Why: NOT YET KNOWN. My first reading was wrong.** The chain (`app/ask/question_chain.py`,
+  on main since 12-16) already says that a later stage's model "gives way … parked where
+  admitted, else paged; stopped only where the host's floor refuses the page, or the mode
+  unloads". Chat, used to read the language before translation and again for the answer, is
+  protected as "used before and again later". So an unload of the 35B comes from one of these:
+  1. a load that was NO question's: the keeper's query-mode preload of MADLAD over the card
+     (12-08), or the chain's end reload. Such a load protects only the live chains' running and
+     next stages, and otherwise unloads the oldest use, here "0 min ago";
+  2. the host floor (`page_floor_gib` 12) refused to page 23.8 GB, so the chain's rule stopped it;
+  3. no chain was live for that question.
+  The room decision record at 19:52:32 says which (its `question` flag, its kept list, the page
+  refusal and MemAvailable). It has been asked of München. **The fix is written only after that.**
+  Whatever the branch, the rule it must reach is the same, and it is stated now:
+  **B3. A model used within the last turn of a live conversation, or that a live chain uses later,
+  is never UNLOADED for a load that is not that conversation's own.** It is parked where its file
+  admits it, paged otherwise. A preload never unloads a model used in the last minutes.
+  - *Pro:* no 40 s reload inside a conversation. *Con:* such a load then pages on a fuller card
+    (§1b's hazard) or waits. With G1 and `park: true` on the 35B and MADLAD (a YAML change, the
+    operator's word), that page becomes a park.
 
 **10.2 VAD timed out four times on 12-17**, beside other loads ("unloaded MADLAD, the reranker …
 for omnivoice" at 19:51:32). Each time the whole clip went to the STT, which took ~12 s against the
