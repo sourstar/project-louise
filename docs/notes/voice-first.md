@@ -330,3 +330,42 @@ operator.
 
 **9.4** The reranker is met paged 198 times of 283 (2.9 s against 1.7 s resident). MADLAD is met
 paged 179 times of 256 (no timing recorded). Both are as the page rule intends.
+
+## 10. What unloaded each cold model (München's readings, admin traces 12-11..20, 251 cold uses)
+
+- ~60: the model was already gone when the question began. TTS alone 18 times.
+- ~45: no victim was found and the load went in cold.
+- ~35: the app's eviction, including the 35B for MADLAD and for the TTS, and MADLAD for the 35B.
+- ~25: the keeper's budget ("not preloaded").
+- ~12: gone. 4: after a restart.
+- **None**: LocalAI's idle watchdog. The fault is the APP's room-making, not the server.
+
+The parked-return proxy agrees with §9.1. bge-m3's two fast parked returns had 2 room decisions in
+their question; the five slow ones had 3–5, so other loads were deciding room at the same moment.
+
+**10.1 A DEFECT: a question unloads a model it uses again later in the same chain.** 12-17
+19:52:32: "unloaded louise-chat-qwen3.6-35b-a3b (last used 0 min ago, 23,796 MiB) for
+louise-translate-madlad — 8,005 MiB needed, 3,516 free". The next answer paid ~40 s.
+- Why, in the code: `question_chain.protected()` keeps only the RUNNING stage's models, the NEXT
+  stage's, and a model used both before and after `at`. A question's own load pre-empts
+  (`preempt=True`): it unloads a busy model outside that set rather than page or wait. The 35B
+  belongs to the chat stage, two stages after translation, and in a voice conversation it is also
+  the previous turn's model. So it was outside the set, and it was the one victim big enough.
+- **Fix B3 (app, `model_evict` + `question_chain`).** A model that any live chain uses LATER, or
+  that the previous turn of the same conversation used, is never UNLOADED for that chain's load.
+  It is parked where its file admits it, paged otherwise. Unloading takes only models no live chain
+  uses, in Belady's order over `next_use`, as already written.
+  - *Pro:* the 40 s reloads inside one question disappear. *Con:* when nothing is unloadable the
+    load pages, on a fuller card — the paging hazard of §1b. With G1 and `park: true` on the 35B
+    and MADLAD (a YAML change, the operator's word), that page becomes a park.
+  - *Test:* a chain of translation → chat; MADLAD's load with the card short leaves the 35B loaded
+    (parked or paged) and unloads only a model outside every chain.
+
+**10.2 VAD timed out four times on 12-17**, beside other loads ("unloaded MADLAD, the reranker …
+for omnivoice" at 19:51:32). Each time the whole clip went to the STT, which took ~12 s against the
+fraction a VAD-cut clip takes. G1 (a request no longer queues behind a load that fits) and B1 (the
+VAD loaded and protected from the moment the microphone opens) are the fixes. B1's protection must
+also hold against the TTS's load, which §4 did not say: it does now.
+
+**10.3 TTS met cold 18 times at a question's start.** It is tier 1 in query mode (B2), so once B2 is
+in it stays loaded, or parked, between questions, and is no longer the first thing to go.
