@@ -24,6 +24,23 @@ requirements-dev.txt and would replace `unbound` and `unbound_in_annotations`
 below with one call; it would pay the day a second kind of static fault
 (an unused import, a redefinition) is worth a test.
 
+AND A NAME A SCOPE IMPORTS IS BOUND BY NOTHING ELSE THERE (the same day).
+`cmd_collection_refit` imported the reliability module under a short name,
+closed over it in the function that makes the new Codex, and further down a
+loop over a table of files took the same name for its variable. Nothing
+read the module after that loop, so nothing failed; one line more below it
+would have called a method of a file's path. pyflakes reports the loop's
+case ("import shadowed by loop variable", flake8's F402); the compiler's
+symbol table says it of any binding (`is_imported() and is_assigned()`), so
+`rebound_imports` is that one question. Importing a name twice is not
+asked about (it binds the same thing), and neither is `X = None` where the
+import of X found no module — that is how an optional module is said.
+
+That is the second kind of static fault the paragraph above names, and it
+was again a few lines on what Python ships. pyflakes's other reports on
+this tree were read by hand the same day and are not faults: a name set to
+None and then defined in a branch, a module imported again in a function.
+
 NOT COVERED, and said: tools/measure/ — measurement scripts run with names
 prepended to them (`K`, `OUT`, `DATA`), not product code.
 """
@@ -146,6 +163,44 @@ def unbound_in_annotations(source: str) -> list[tuple[int, str]]:
                    if n not in have})
 
 
+#: what the import of a module that is not there raises
+ABSENT = ("ImportError", "ModuleNotFoundError")
+
+
+def _less_the_absent_modules_none(source: str) -> str:
+    """The source without `X = None` where the import of X was tried and
+    found no module: the way an optional module is said, not a second
+    meaning of the name."""
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Try):
+            continue
+        tried = {(a.asname or a.name).split(".")[0] for stmt in node.body
+                 if isinstance(stmt, (ast.Import, ast.ImportFrom)) for a in stmt.names}
+        for handler in node.handlers:
+            kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+            if not any(isinstance(k, ast.Name) and k.id in ABSENT for k in kinds):
+                continue
+            handler.body = [
+                ast.Pass() if (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+                               and isinstance(stmt.targets[0], ast.Name)
+                               and stmt.targets[0].id in tried
+                               and isinstance(stmt.value, ast.Constant) and stmt.value.value is None)
+                else stmt for stmt in handler.body]
+    return ast.unparse(tree)
+
+
+def rebound_imports(source: str, name: str = "<module>") -> list[tuple[str, str]]:
+    """(scope, name) of every name a scope imports and binds by something
+    else too — an assignment, a loop, a `with`, an `except ... as`, a `def`.
+    What a function nested in that scope reads under the name depends on
+    which of the two ran last."""
+    top = symtable.symtable(_less_the_absent_modules_none(source), name, "exec")
+    return sorted({(table.get_name(), s.get_name())
+                   for table in _tables(top) for s in table.get_symbols()
+                   if s.is_imported() and (s.is_assigned() or s.is_namespace() or s.is_parameter())})
+
+
 # ---- the tree
 
 def test_no_module_takes_names_by_a_star():
@@ -167,6 +222,12 @@ def test_every_name_an_annotation_reads_is_bound():
     found = {p.relative_to(ROOT).as_posix(): names for p in modules()
              if (names := unbound_in_annotations(p.read_text()))}
     assert found == {}, f"named by an annotation and bound nowhere in the module: {found}"
+
+
+def test_a_name_a_scope_imports_is_bound_by_nothing_else_there():
+    found = {p.relative_to(ROOT).as_posix(): names for p in modules()
+             if (names := rebound_imports(p.read_text(), str(p)))}
+    assert found == {}, f"imported and bound again in the same scope: {found}"
 
 
 def test_the_tree_is_read():
@@ -238,6 +299,42 @@ def test_an_annotations_unbound_name_is_found(source, names):
 ])
 def test_an_annotations_bound_name_is_not_reported(source):
     assert unbound_in_annotations(source) == []
+
+
+@pytest.mark.parametrize("source, found", [
+    # the case itself: the module's short name taken by a loop further down
+    ("def refit(table):\n    from hold import reliability as rel\n    make = lambda c: rel.index(c)\n"
+     "    for rel, what in table:\n        print(rel)\n    return make\n", [("refit", "rel")]),
+    ("import json\njson = {}\n", [("top", "json")]),
+    ("def f(path):\n    import io\n    with open(path) as io:\n        return io.read()\n", [("f", "io")]),
+    ("def f():\n    import errno\n    try:\n        pass\n    except OSError as errno:\n        pass\n",
+     [("f", "errno")]),
+    ("def f():\n    from a import run\n    def run():\n        pass\n    return run\n", [("f", "run")]),
+    ("def f(json):\n    import json\n    return json\n", [("f", "json")]),
+    # None for a module that IS there is a second meaning, not an absence
+    ("import fast\ntry:\n    fast.check()\nexcept ValueError:\n    fast = None\n", [("top", "fast")]),
+    # ... and so is anything but None where it is absent
+    ("try:\n    import fast\nexcept ImportError:\n    fast = object()\n", [("top", "fast")]),
+])
+def test_an_imported_name_bound_again_is_found(source, found):
+    assert rebound_imports(source) == found
+
+
+@pytest.mark.parametrize("source", [
+    "import json\ndef f(rows):\n    for row in rows:\n        yield json.dumps(row)\n",
+    # an optional module, said the usual way — at module level and in a function
+    "try:\n    import fast\nexcept ImportError:\n    fast = None\n",
+    "try:\n    import fast as _fast\nexcept (ImportError, OSError):\n    _fast = None\n",
+    "def load(text):\n    try:\n        import yaml\n    except ModuleNotFoundError:\n        yaml = None\n    return yaml\n",
+    # the same name imported twice binds the same thing
+    "def f(a):\n    if a:\n        from x import cov\n        return cov.one()\n    from x import cov\n    return cov.two()\n",
+    # a function's own local of a name the MODULE imports is another scope's name
+    "import json\ndef f():\n    json = {}\n    return json\n",
+    # a comprehension's variable is its own scope's
+    "def f(rows):\n    import os\n    return [os for os in rows]\n",
+])
+def test_a_name_bound_once_is_not_reported(source):
+    assert rebound_imports(source) == []
 
 
 # ---- the fault that was found
