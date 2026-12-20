@@ -389,3 +389,39 @@ also hold against the TTS's load, which §4 did not say: it does now.
 
 **10.3 TTS met cold 18 times at a question's start.** It is tier 1 in query mode (B2), so once B2 is
 in it stays loaded, or parked, between questions, and is no longer the first thing to go.
+
+## 11. No useless idle time (operator, 2026-12-20, relayed by München, verbatim: "And of course, any useless idle time must be removed.")
+
+Every wait München listed was read in the code, `app/node/worker_models._mode_models` and the
+modules it calls. Most of them already END ON THEIR CONDITION; their figures are bounds, not
+waits. What is spent for nothing:
+
+| Wait | What it does | Idle spent for nothing | Fix |
+|---|---|---|---|
+| The answer wait, 120 s | Polls once a second while a call runs anywhere on the node | ≤ 1 s per switch | W1 |
+| The room, 240 s | Polls every 5 s while a call runs, a load is in flight, or the room was refused | **≤ 5 s per poll**, after the condition is already met | W1 |
+| The settle after the unload, ≤ 10 s | Polls every 0.5 s until the card shows the memory back | ≤ 0.5 s | none |
+| Embed mode's late load, +120 s | A bound on a question's wait beside embedding, polled every 1 s (operator 12-17: "a late load … shall be absolutely tolerated") | ≤ 1 s | none |
+| **The claim linger, 300 s** | Corpus work stays aside for 5 min after a question's last step, page ping included (operator 11-09, spec 6) | **Up to 5 min of corpus work per question when the reader has already closed the page** | W2 |
+| **The card gate, 5 min** | A load waits until no request runs on any model. It is a bound, but a call that never returns (12-20: MADLAD's hung copy job) holds a unit until the bound | **Up to 5 min per load beside a hung call**, and parked returns wait behind every running call (§9.1) | A2 + G1 |
+
+- **W1, WAKE ON THE CONDITION, NOT ON THE CLOCK.** The switch runs in the worker, and the calls it
+  waits on run in the web process, so an in-process event cannot see them end. The claims are
+  rows in `state/node.sqlite`.
+  - Fix: the polls read the claim every 0.25 s, a SQLite read of microseconds. The room is still
+    remade at most every 5 s, because `make_room_for` reads `/system`. The 5 s figure is then the
+    pace of making room, not of noticing that a call has ended.
+  - *Pro:* ≤ 0.25 s of idle instead of ≤ 5 s. *Con:* ~20 more SQLite reads a second during a switch.
+  - Standard not adopted: SQLite has no cross-process notify. A Unix socket from the web process
+    would push the end of a call; not worth its code for a few seconds a switch.
+- **W2, A PAGE THAT CLOSES ENDS ITS READER'S LINGER.** The Ask page sends
+  `navigator.sendBeacon('/ask/left')` on `pagehide` (the W3C Beacon API: delivered while the page
+  is unloading). The linger is then held PER READER, not as one maximum for the whole node: one
+  reader leaving never shortens another's. Corpus work resumes when no reader's linger is left. A
+  page that does not say it left (a crash, a lost network) keeps the 300 s, as today.
+  - *Pro:* the corpus is no longer idle for 5 min after a reader has left. *Con:* the linger moves
+    from one value to one per reader, which touches `dispatch` (claims, `question_held`) and their
+    tests. A reader who closes the page and opens it again at once finds the corpus back at work:
+    their first request makes it stand aside again, as it does today after five minutes.
+- **The gate:** A2 (a stop cancels its model's calls; a call with no answer within the watchdog's
+  busy bound is cancelled and named) and G1 (§9.1) remove its idle. Nothing else is added.
