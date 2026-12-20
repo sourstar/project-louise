@@ -2383,10 +2383,18 @@ min). Here, on the same tree, the whole suite: 18,237 passed, 42 skipped,
   of the landing is shown, and these rows could not show one either way:**
   a row with two collections on the card is "not a setting's measurement"
   by the bench's own rule, and chunks a second does not compare two
-  windows of other documents. What closes it: six hours of the pair on the
-  layout beside the 76 minutes before (asked of München), and a bench that
-  counts what a request carries — the characters sent, the tokens where
-  the answer states them (its own branch).
+  windows of other documents. *Six hours of the pair on the layout since*
+  (01:10 to 07:10 UTC, 21,249 s; batch 16, concurrency 4, the card 80.2 %
+  busy, no query; München): eurlex5 134,283 chunks of 6,705 documents in
+  41,598 request-seconds, 3.23 a request-second; gutenberg 135,710 chunks
+  of 1,031 documents in 41,213, 3.29; the pair 12.7 chunks a second,
+  against 13.3 over the 76 minutes before. Both stand inside what the tree
+  before gave the same evening (eurlex5 1.29 to 3.77, gutenberg 2.26 to
+  3.26). **Closed, as far as these rows read:** a difference smaller than
+  that swing they do not see — eurlex5's 3.23 against 3.77 is one, over
+  other documents. What reads it is the bench that counts the characters
+  sent (`bench-counts-characters`), from the deploy that carries it; the
+  tokens the node's answers do not state (docs/notes/measuring.md §14).
 - *What the AFTER found that is not the layout's.* `schedule-report
   --rates` printed nothing: it summed `documents` whole, twice, on every
   manifest, before its first line, and divided by the seconds asked for
