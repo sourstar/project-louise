@@ -1044,3 +1044,52 @@ def test_in_embed_mode_a_question_s_deferral_and_load_bound_say_the_late_wait(em
     model_load.ensure_loaded(S, "louise-chat", lambda bound: bounds.append(bound), caller="worker")
     base = model_load.load_timeout_s("louise-chat")
     assert bounds == [base + model_evict.EMBED_MODE_LATE_S, base], "a question's load only"
+
+
+# ---- B3: A CONVERSATION'S MODELS ARE NOT UNLOADED FOR A LOAD THAT IS NOT A QUESTION'S ----------------
+# (docs/notes/voice-first.md §10.1; 2026-12-17 19:52:32: a translation load that was no question's,
+# the host's floor refusing the page, unloaded the 35B "last used 0 min ago")
+
+def _conversation(query) -> Runner:
+    """A full card in query mode: the chat model used a minute ago, an
+    encoder used two hours ago; the host under its floor, so nothing pages."""
+    r = query({"louise-chat-35b": 21_000, "vega-qwen3-embedding-4b": 5_000}, extra_mib=1_250)
+    _used(louise_chat_35b=1 / 60, vega_qwen3_embedding_4b=2)
+    query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + 1_000 * MIB
+    return r
+
+
+def test_a_load_that_is_no_questions_never_unloads_a_model_the_conversation_used(query):
+    r = _conversation(query)
+    out = model_evict.make_room(S, need=8_000 * MIB, horizon=time.time(), for_what="louise-translate-madlad",
+                                exclude=("louise-translate-madlad",))
+    assert "louise-chat-35b" not in r.unloaded, "used a minute ago: the conversation's"
+    assert r.unloaded == ["vega-qwen3-embedding-4b"] or not out.fits
+
+
+def test_what_the_conversation_used_alone_cannot_give_way_and_the_load_is_not_made(query):
+    r = query({"louise-chat-35b": 26_000}, extra_mib=1_250)
+    _used(louise_chat_35b=1 / 60)
+    query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + 1_000 * MIB
+    out = model_evict.make_room(S, need=8_000 * MIB, horizon=time.time(), for_what="louise-translate-madlad",
+                                exclude=("louise-translate-madlad",))
+    assert not out.fits and r.unloaded == [] and r.calls["shutdown"] == 0
+
+
+def test_past_the_conversation_the_oldest_real_use_goes_as_before(query):
+    r = query({"louise-chat-35b": 26_000}, extra_mib=1_250)
+    _used(louise_chat_35b=(model_evict.CONVERSATION_S + 60) / H)
+    query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + 1_000 * MIB
+    out = model_evict.make_room(S, need=8_000 * MIB, horizon=time.time(), for_what="louise-translate-madlad",
+                                exclude=("louise-translate-madlad",))
+    assert out.fits and r.unloaded == ["louise-chat-35b"]
+    said = [s for s in query.said if "card: unloaded louise-chat-35b" in s]
+    assert len(said) == 1 and "asked by work outside a question" in said[0] and "thread " in said[0], \
+        "every unload names who asked for the room"
+
+
+def test_in_embed_mode_the_conversation_rule_does_not_apply(card):
+    r = card({"louise-chat-35b": 26_000}, extra_mib=1_250)
+    _used(louise_chat_35b=1 / 60)
+    out = model_evict.make_room(S, need=8_000 * MIB, horizon=time.time(), for_what="m", exclude=("m",))
+    assert out.fits and r.unloaded == ["louise-chat-35b"], "custom mode: the 2026-11-16 rule, unchanged"

@@ -131,6 +131,14 @@ def _request(messages: list[dict], *, stream: bool, temperature: float | None,
     if config.CHAT_API == "openai":
         body: dict = {"model": config.CHAT_MODEL, "messages": messages, "stream": stream,
                       "chat_template_kwargs": {"enable_thinking": False}}
+        if stream:
+            # THE SERVER'S OWN COUNT OF A STREAMED ANSWER COMES ONLY WHEN ASKED (OpenAI's
+            # `stream_options.include_usage`, the standard; LocalAI v5.x follows it,
+            # core/http/endpoints/openai/chat.go: "emit only when the caller opted in").
+            # Not asked, every trace of 12-11..20 held no prompt or answer tokens
+            # (München, 2026-12-20): `Extra-Usage` adds the times, to a trailer that
+            # never came. The trailer is a chunk with no choices and the `usage`
+            body["stream_options"] = {"include_usage": True}
         if temperature is not None:
             body["temperature"] = temperature
         if max_tokens is not None:

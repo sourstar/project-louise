@@ -681,6 +681,25 @@ def test_a_switch_asks_no_room_beside_a_call_running_and_never_stops_for_one(pla
     assert asked == ["chat-35b"] and got["loaded"] is True, "asked once the call ended, and loaded"
 
 
+def test_a_switch_notices_a_call_s_end_within_a_quarter_second(platform, monkeypatch):
+    """No useless idle (operator, 2026-12-20; the 0.25 s check agreed): a switch
+    that waits beside a call checks again every MODE_WAKE_S, and asks for the
+    room at the first check that finds the call ended — not at the next 5 s."""
+    platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
+    _Runner(monkeypatch)
+    node_mode.switch("query", by="test")
+    clock = _Clock()
+    ends_at = 7.1                                        # the call ends 7.1 s into the wait
+    asked_at = []
+    from app.engines import model_evict
+    monkeypatch.setattr(model_evict, "make_room_for",
+                        lambda *a, **k: (asked_at.append(clock.t), model_evict.Outcome(True))[1])
+    got = worker_models._mode_models("embed", "query", question=lambda: clock.t < ends_at, sleep=clock.sleep,
+                                     clock=clock, busy=lambda: clock.t < ends_at)
+    assert worker_models.MODE_WAKE_S == 0.25 and got["loaded"] is True
+    assert len(asked_at) == 1 and ends_at <= asked_at[0] < ends_at + worker_models.MODE_WAKE_S + 1e-9, asked_at
+
+
 def test_a_call_that_holds_the_card_for_the_whole_wait_leaves_the_load_to_the_first_question(
         platform, monkeypatch, capsys):
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
@@ -803,7 +822,7 @@ def test_a_switch_waits_for_a_load_of_the_old_model_before_it_unloads_it(platfor
     monkeypatch.setattr(model_load, "in_flight", in_flight)
     slept = []
     worker_models._mode_models("query", "embed", question=lambda: False, sleep=slept.append, busy=lambda: False)
-    assert loading[0] == 0 and slept[:3] == [1.0, 1.0, 1.0], "waited for the load to end"
+    assert loading[0] == 0 and slept[:3] == [worker_models.MODE_WAKE_S] * 3, "waited for the load to end"
     assert runner.calls[0] == ("unload", "chat-35b"), "then unloaded it"
 
 

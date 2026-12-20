@@ -470,6 +470,18 @@ def host_available() -> int | None:
 #: the load waits, as before
 RECENT_S = 30 * 60.0
 
+#: A CONVERSATION'S MODELS ARE NOT UNLOADED FOR A LOAD THAT IS NOT A
+#: QUESTION'S (docs/notes/voice-first.md §10.1, B3). 2026-12-17 19:52:32, in
+#: query mode: a load of the translation model that was no question's (none was
+#: running; the previous one had ended 35 s before) found the host's floor too
+#: low to page, and unloaded the 35B chat model "last used 0 min ago". The next
+#: question paid its ~40 s cold load. In query mode a load that is not a
+#: person's question's — the keeper's, a chain's end reload, work outside a
+#: question — never takes a model used in the last CONVERSATION_S: it pages,
+#: or it waits and is deferred (deferral is not failure). A person's question
+#: still pre-empts as before.
+CONVERSATION_S = 5 * 60.0
+
 
 def embed_mode() -> bool:
     """Whether the node is in EMBED mode (app/store/node_mode.py); unreadable: not."""
@@ -879,6 +891,8 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
     except Exception as e:   # noqa: BLE001 — nothing known: the load goes as before
         return Outcome(None, need, why=f"{type(e).__name__}: {str(e)[:200]}")
     now = time.time()
+    if horizon is not None and not question and not preempt and query_mode():
+        horizon = min(horizon, now - CONVERSATION_S)       # B3: the conversation's models stay
     if preempt and not embed and horizon is not None:
         # A QUESTION PRE-EMPTS AS OF THE MOMENT IT DECIDES (#228, 2026-12-15): its horizon, "now" when it
         # was called, came before the card's reads, and a model work stamped in between ("used more
@@ -1011,7 +1025,8 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
                      f"back in the time of a copy (operator, 2026-11-25: \"Do parking.\")")
     if gone:
         _say("info", f"card: unloaded {', '.join(f'{v.model} ({_ago(now, v.last_used)}, {v.size // MIB:,} MiB' + (', it was parked: what its process still held' if v.parked else '') + (', its file says it parks and its run is not admitted to (not gated with its park cycles, not yet bound to this process, or a collection file not read): stopped' if v.unadmitted else '') + ')' for v in gone)} "
-                     f"for {for_what} — {said}; the oldest real use goes first (operator, 2026-11-16)")
+                     f"for {for_what} — {said}; the oldest real use goes first (operator, 2026-11-16); "
+                     f"asked by {_asked_by(question)}")
     if paged_now is not None:
         return Outcome(True, need, free, tuple(v.model for v in gone), why="paged",
                        parked=tuple(v.model for v, _ in away_now), paged=paged_now.paged)
@@ -1661,6 +1676,19 @@ def make_room_for(server: str, model: str, *, horizon: float | None,
         return Outcome(True, 0)
     return make_room(server, need=need, horizon=horizon, for_what=model, protect=protect,
                      exclude=(model,), **kw)
+
+
+def _asked_by(question: bool) -> str:
+    """WHO ASKED FOR THE ROOM, named on every unload line (voice-first.md
+    §10.1: the 12-17 unload of the 35B could not be traced to its caller once
+    the worker's log was gone). Never raises."""
+    try:
+        from app.engines import model_use
+        who = ("a person's question" if question else
+               "work outside a question" if model_use.counts() else "Louise's own load (a preload, a chain's end, a gate)")
+    except Exception:   # noqa: BLE001 — unread: the thread alone
+        who = "an unknown caller"
+    return f"{who}, thread {threading.current_thread().name}, pid {os.getpid()}"
 
 
 def horizon_for(server: str, model: str) -> float | None:
