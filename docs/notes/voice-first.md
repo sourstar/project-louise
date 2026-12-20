@@ -741,3 +741,41 @@ The operator's question (2026-12-20 ~17:55Z): what does "the driver brings it ba
 - R1's cost table gains one term per dense model: the expected uses before the next eviction × its GTT slowdown, set against the reload cost. A dense model that will be used soon is brought back by a park round trip when room exists. Until that is measured, the existing rule stands.
 
 Standardised alternative: `DRM_XE_VM_MADVISE` preferred-location for BOs, if upstream extends it. Adopting it would take an engine patch plus a kernel that has it; it would pay once it promotes on rebind.
+
+## 18. What the future holds, and the other vendors (operator via München, 2026-12-20 ~18:15Z)
+
+Sources are read where marked **src**. The rest are web reports gathered by a helper, unverified.
+
+**xe, beyond 6.18.**
+- **src v7.4-rc7:** `ttm_resource_compatible` and `ttm_bo_validate` are unchanged. A BO in its fallback is still never promoted by evicting others. madvise `preferred_loc` still skips BO VMAs (`/*TODO: Extend attributes to bo based vmas */`, xe_vm_madvise.c).
+- **src:** `DRM_XE_VM_BIND_OP_PREFETCH` on a BO VMA calls `xe_bo_migrate(bo, VRAM)` with a single place and no fallback, so it MAY evict others. That is the "swap", and userspace can ask for it today.
+- **Web:** no series extends preferred_loc to BOs, or promotes on rebind. A July 2026 reviewer said it "needs a design call first". Purgeable-BO madvise is merged (7.1). A BO-prefetch fix to CONSULT_MEM_ADVISE_PREF_LOC was merged mid-2026.
+
+**compute-runtime, src at 7c5c11f (2026-12-20).**
+- `zeCommandListAppendMemoryPrefetch` reaches `setVmPrefetch` (the bind prefetch) only for SHARED USM allocations, and only when `hasKmdMigrationSupport()`. That is off unless the debug key `UseKmdMigration=1`.
+- Device allocations, which hold our weights, are never prefetched.
+- Web: issue #1047 (B70 device allocations accepted beyond VRAM) is open and unanswered. Deferred backing (`EnableDeferBacking`) is described in #968.
+
+**This node.** TrueNAS 27.0.1 (15 Dec 2026) ships 6.18.67, as the node runs now. TrueNAS releases once a year, and no date is announced for the next. A newer xe will not reach this node in 2027 unless TrueNAS changes kernel within 27.x.
+
+**AMD (amdgpu/KFD).**
+- **src v7.4-rc7:** a KFD VRAM allocation (`hipMalloc`) is REFUSED with ENOMEM beyond the device's available VRAM, accounted over every KFD process (`amdgpu_amdkfd_reserve_mem_limit`). So compute processes never overcommit one another, unlike xe.
+- **src:** evictions happen anyway (graphics, TTM). The restore worker then validates to VRAM ONLY, which may evict others: the swap. If that fails, the BO falls back to GTT until the next restore.
+- Managed memory has `hipMemPrefetchAsync`/`hipMemAdvise`. Fault-driven migration needs XNACK, which consumer RDNA cards do not offer (not verified for the RX 9060 XT).
+
+**NVIDIA.** I cannot read the closed driver; this is from its documentation, as München stated it. `cudaMalloc` is never oversubscribed, so a full card gives OOM. Paging, prefetch and preferred location exist only for managed memory.
+
+**llama.cpp.**
+- CUDA and HIP use `cudaMalloc`/`hipMalloc`, unless `GGML_CUDA_ENABLE_UNIFIED_MEMORY=1` (managed memory).
+- SYCL uses device allocations, so on xe the weights can be paged and are never prefetched.
+
+**So: on NVIDIA and AMD a full card refuses the load.** Louise must already make room (park, page-free move, unload) before loading there. The B70's silent overcommit is the exception, not the rule.
+
+| Path | Pros | Cons |
+|---|---|---|
+| **A. Louise-side re-homing, vendor-neutral** (free VRAM, then park/un-park or reload a dense model found in GTT; read GTT residency from fdinfo) | Works on every vendor and kernel; the same R1 cost table; Louise already owns park/unload; needs no driver or kernel change | A reload costs seconds; needs fdinfo per vendor to see where a model sits; xe-only benefit today |
+| B. Engine patch: weights as shared USM + `UseKmdMigration=1` + prefetch (xe) | Uses the driver's own swap (bind prefetch), per buffer, no reload | Debug-key path, unsupported for production; shared USM may change kernel speed and invariant-12 bytes; xe only; must be measured |
+| C. Wait for upstream | No work | Nothing is pending; this node's kernel is fixed through 2027 |
+| D. Status quo (leave dense models in GTT) | No work | Dense models stay 5–10× slower until something evicts them again |
+
+**Recommendation: A, vendor-neutral.** Louise has no vendor in config, API or run identity, and must not gain one here. The only vendor-specific piece is how residency is READ (DRM fdinfo `drm-resident-vram0`/`drm-total-gtt`, which is a kernel standard for xe and amdgpu, and NVML for NVIDIA). That reading is behind one function. B stays a measured experiment, never a default.
