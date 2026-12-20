@@ -14,6 +14,7 @@ from app.engines import collections as collections_mod, parallel, sched
 from app.store import catalog, config, db, fetch_switches, node_state
 from app.node import origin_missing
 from app.node import worker_shared
+from app.hold import update as update_mod
 
 
 _vindex_last: dict[str, float] = {}     # lance dir -> last maintenance attempt
@@ -224,8 +225,9 @@ def _claim_index_keeper() -> None:
             worker_shared._stop.wait(1.0)
 
 
-#: the pauses this worker's update keeper made, by name ("by" of the pause)
-UPDATE_PAUSE_BY = "the update pass (worker)"
+#: the pauses this worker's update keeper made, by name ("by" of the pause):
+#: app/hold/update.py's, which the update's sisters read too (parse_share)
+UPDATE_PAUSE_BY = update_mod.KEEPER_PAUSE_BY
 
 
 def _update_keeper() -> None:

@@ -32,7 +32,8 @@ WORK: dict[str, tuple[str, str]] = {
     "derived": (SHARED, "app/store/derived.py: keyed on the origin's resolved path"),
     "scan": (TWICE, "W1: each sister walks and hashes the same origin"),
     "embed-chunks": (TWICE, "W2: text loaded and chunks cut per sister"),
-    "update-run": (TWICE, "W6: each acquiring sister parses changed units"),
+    "update-run": (SHARED, "app/hold/update.py _records_from; app/hold/parse_share.py update_group "
+                           "(the writer builds the run's records once, her sisters take them)"),
     "describe": (TWICE, "W7: step-sisters of one method read the same figures"),
     # -- the index maintainer (app/node/worker_maintain.py _maintain_one) ------
     "_maintain_vector_index": (OWN, "her vector table's index, in her own space"),
