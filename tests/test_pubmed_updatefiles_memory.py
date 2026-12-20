@@ -15,7 +15,10 @@ from __future__ import annotations
 
 import gc
 import random
+import sqlite3
+import sys
 import tracemalloc
+import weakref
 
 import pytest
 
@@ -37,8 +40,63 @@ WARM = 3
 #: grow with the records in it: 4.1-6.1 KiB a file at 960 records and
 #: 4.2-5.6 at 480, the same (`_slope` over 9 runs, 3 of them after other test
 #: files in the same process, 2026-12-12). The bound sits between the two:
-#: 4 KiB over the highest reading, 10 under a 16-byte leak's
+#: 4 KiB over the highest reading, 10 under a 16-byte leak's.
+#: Since 2026-12-20 the slope is read less `_cursor_refs` (below), which was
+#: most of those readings and of their spread: 2.1, 2.6 and 3.1 KiB a file
+#: over three runs alone, 2.6 after twenty other test files in the process
+#: (830 tests). The bound stays: now three times the reading, and 7 KiB
+#: under a 16-byte leak's
 SLOPE_MAX = 10 << 10
+#: sqlite3 drops its dead cursor references at about every 200th cursor of
+#: a connection (CPython, Modules/_sqlite/connection.c); a reference is 80
+#: bytes with its header on a 64-bit build, the list's slot 8, and a list
+#: over-allocates by an eighth: what one connection may hold of them
+CURSOR_REFS_MAX = 200 * (80 + 8) * 9 // 8 + 512
+
+
+def _cursor_refs() -> tuple[int, int]:
+    """(bytes, connections): what sqlite3 holds of its own cursors.
+
+    THE NOISE OF THIS TEST, FOUND 2026-12-20. A `sqlite3.Connection` keeps a
+    weak reference to every cursor it makes — `con.execute` makes one — in a
+    list it clears of the dead ones at every 200th cursor. Between two
+    clearings the list holds up to 200 dead references: 16 KiB a
+    connection, and where in that saw a snapshot falls is the number of
+    statements run so far, modulo 200. The path here runs some thousands a
+    file on three connections, so the heap read after a file moved by 8 to
+    13 KiB up or down with nothing kept ([-135, 11096, 13020, 8993, 8657,
+    -8268, 10928, 8350, 8721, -10366, -9497] over eleven files; the drops
+    are the clearings: 6,240 bytes at each of two `con.execute` lines, 78
+    references of 80 bytes; 16,448 on the reference store's connection, its
+    200th statement). Less these the same run reads [.., 2913, 2705, 2820,
+    5040, 2270, 2641, 1682, 2295].
+
+    That saw is what the estimators of 2026-11-12, 11-25 and 12-12 were
+    each tuned around ("the heap steps in a period of two files"), and what
+    stopped a deploy on 2026-12-20 (München's gate): a run of 344 test files
+    where no clearing fell in six files, and the one-time build after them —
+    10,267 bytes a file against a bound of 10,240. It is the standard
+    library's, bounded by its own constant, and no part of what this path
+    keeps — a cursor someone HOLDS stays in the reading, with its row and
+    its statement.
+
+    Read from the objects: the lists a connection refers to (`gc`), their
+    weak references and the lists' own size. The saw's phase cannot be set
+    from here (the count is the connection's), so it is taken out."""
+    total = connections = 0
+    for o in gc.get_objects():
+        if isinstance(o, sqlite3.Connection):
+            connections += 1
+            total += _refs_of(o)
+    return total, connections
+
+
+def _refs_of(connection: sqlite3.Connection) -> int:
+    """One connection's part of `_cursor_refs`: its lists of weak references
+    (to its cursors, to its blobs), the references and the lists themselves."""
+    return sum(sys.getsizeof(held) + sum(sys.getsizeof(r) for r in held)
+               for held in gc.get_referents(connection)
+               if type(held) is list and all(type(r) is weakref.ReferenceType for r in held))
 
 
 def _slope(after: list[int]) -> float:
@@ -115,6 +173,7 @@ def test_the_heap_stays_flat_over_many_update_files(tmp_path, isolated_config, s
         gc.collect()
         tracemalloc.start(1)
         after: list[int] = []
+        net: list[int] = []             # `after` less what sqlite3 holds of its cursors
         peaks: list[int] = []
         for k in range(3, 3 + FILES):
             revised = rng.sample(held, PER_FILE // 2)  # PMIDs revised again, file after file
@@ -135,6 +194,10 @@ def test_the_heap_stays_flat_over_many_update_files(tmp_path, isolated_config, s
             gc.collect()
             peaks.append(tracemalloc.get_traced_memory()[1])
             after.append(_held_by_the_path(tracemalloc.take_snapshot()))
+            refs, connections = _cursor_refs()
+            assert refs <= connections * CURSOR_REFS_MAX, \
+                f"sqlite3 holds {refs:,} bytes of cursor references on {connections} connections"
+            net.append(after[-1] - refs)
         tracemalloc.stop()
         # twice each: before the tombstone commits and after it (discovery.py, defect 7)
         assert withdrawn[0] == 2 * FILES * (PER_FILE // 20), "every DeleteCitation withdrawn"
@@ -159,9 +222,10 @@ def test_the_heap_stays_flat_over_many_update_files(tmp_path, isolated_config, s
     # single step into "1,154,845 bytes a file". A per-record leak moves EVERY
     # file — 16 bytes a record is +15 KiB on each — and `_slope` reads exactly
     # that, whatever one step holds.
-    slope = _slope(after[WARM:])
+    slope = _slope(net[WARM:])
     assert slope < SLOPE_MAX, \
-        f"the path's heap grows {slope:,.0f} bytes a file ({PER_FILE} records each): {after}"
+        f"the path's heap grows {slope:,.0f} bytes a file ({PER_FILE} records each): {net} " \
+        f"(with sqlite3's cursor references: {after})"
     # THE PER-FILE WORKING MEMORY — a file's peak over what was held before
     # it — and its SECOND highest, since 2026-11-25: the same one-time build
     # sits in the peak of the file it falls in ([.., 2482303, 10189761,
@@ -172,6 +236,51 @@ def test_the_heap_stays_flat_over_many_update_files(tmp_path, isolated_config, s
     work = [peak - after[i - 1] for i, peak in enumerate(peaks) if i]
     assert sorted(work[WARM - 1:])[-2] < 1.25 * max(work[:WARM - 1]), \
         f"the per-file working memory grows: {work} (peaks {peaks}, held {after})"
+
+
+def _traced_here() -> int:
+    """Bytes traced that this file allocated: the cursors' references are
+    made at its `con.execute` — whatever other threads of a long test
+    process do meanwhile is not in it."""
+    return sum(st.size for st in tracemalloc.take_snapshot().filter_traces(
+        [tracemalloc.Filter(True, __file__)]).statistics("filename"))
+
+
+def test_sqlite3_holds_up_to_200_dead_cursor_references_and_the_reading_takes_them_out():
+    """The saw itself, on one connection: the references add up statement
+    after statement, fall at about the 200th, and never pass what
+    `CURSOR_REFS_MAX` allows a connection. The traced heap moves with them;
+    less them it does not."""
+    con = sqlite3.connect(":memory:")
+    try:
+        gc.collect()
+        base, scanned = _refs_of(con), _cursor_refs()[0]
+        tracemalloc.start(1)
+        peak = prev = 0
+        falls: list[int] = []
+        high = low = None               # (traced here, references) near the top of the saw, and after its fall
+        for i in range(1, 451):
+            con.execute("SELECT 1").fetchone()
+            refs = _refs_of(con) - base
+            if high is None and refs >= 190 * 80:
+                high = (_traced_here(), refs)
+            if refs < prev - 100 * 80:
+                falls.append(i)
+                if low is None:
+                    low = (_traced_here(), refs)
+            peak, prev = max(peak, refs), refs
+        tracemalloc.stop()
+        assert _cursor_refs()[0] - scanned == _refs_of(con) - base, "the scan of every connection reads this one"
+    finally:
+        con.close()
+    assert peak > 190 * 80, "sqlite3 keeps a reference a cursor"
+    assert peak <= CURSOR_REFS_MAX, "and no more than its 200"
+    # CPython counts `created_cursors++ < 200`: the clearing falls with the 201st
+    assert len(falls) == 2 and falls[1] - falls[0] in (200, 201), f"cleared about every 200th cursor: {falls}"
+    assert high is not None and low is not None
+    assert high[0] - low[0] > 12_000, f"the traced heap fell with the clearing: {high} then {low}"
+    assert abs((high[0] - high[1]) - (low[0] - low[1])) < 2048, \
+        f"less the references it did not move: {high} then {low}"
 
 
 def _levels(steps: list[int]) -> list[int]:

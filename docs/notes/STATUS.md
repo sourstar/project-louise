@@ -72,6 +72,20 @@ measured (published figures disagree).
   state/node.sqlite since 2026-11-28. The third reader that move left behind (`node show` and a
   question's trace: 2026-12-18), and the one with no test. Not the layout's. Now `db.node_lines`,
   and a test that nothing in app/ or tools/ asks a table of events for a node stage by its own SQL.
+- **A DEPLOY'S GATE WAS STOPPED BY sqlite3'S OWN LIST OF ITS CURSORS (`the-heap-less-sqlites-cursor-refs`).**
+  `tests/test_pubmed_updatefiles_memory.py` read "the heap grows 10,267 bytes a file" against a bound
+  of 10,240, in the gate of the two branches above (344 test files in one process); alone it passed,
+  and no line of the diff is on that path. Not a leak. A `sqlite3.Connection` keeps a weak reference
+  to every cursor it makes and clears the dead ones at about every 200th: up to 16 KiB a connection,
+  and where a snapshot falls in that saw is the count of statements run. The reading moved 8 to
+  13 KiB a file with nothing kept; in the gate no clearing fell in six files. WHAT COST TIME: this
+  test had been tuned three times (11-12, 11-25, 12-12) around a noise nobody had named — "a period
+  of two files" was this saw — and each tuning held until the next process. Found in an hour by
+  asking which objects the bytes were, not which estimator would pass: the drops are 78 references
+  of 80 bytes, twice, and 16,448 on the reference store's connection. Taken out of the reading, the
+  path reads 2.1 to 3.1 KiB a file (bound 10; a 16-byte leak a record reads 15 more). The test only;
+  no app code. Still not named: the one-time 7.6 MiB a long test process builds near the tenth file
+  (the estimator stands it; it wants a traceback from inside a gate).
 
 ### 2026-12-19
 
