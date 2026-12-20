@@ -51,6 +51,12 @@ measured (published figures disagree).
   layout's move of the worker's stages. What is kept: `tests/test_names_are_bound.py` holds every
   module of app/, deploy/ and tools/ (tools/measure/ aside) to it, by the compiler's symbol tables
   and the syntax tree; pyflakes is the standard tool and is named there with what adopting it takes.
+- **`schedule-report --shares` READS THE NODE'S OWN LOG (`shares-read-the-nodes-lines`).** It said
+  "nothing logged yet" the night of the landing, on a node that publishes its shares every ten
+  minutes: it read each collection's manifest for the `sched` lines the worker has written to
+  state/node.sqlite since 2026-11-28. The third reader that move left behind (`node show` and a
+  question's trace: 2026-12-18), and the one with no test. Not the layout's. Now `db.node_lines`,
+  and a test that nothing in app/ or tools/ asks a table of events for a node stage by its own SQL.
 
 ### 2026-12-19
 

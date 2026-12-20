@@ -1166,7 +1166,9 @@ without a redeploy.
 The worker logs each resource's accounting every `SHARES_LOG_INTERVAL_S`
 (stage `sched`), from the stats thread — telemetry is never published by
 the thread doing the work. `python -m tools.sched_report --shares` prints
-the recent lines. Without this the fair share is an assertion; with it, a
+the recent lines, read where they are written: the node's own log
+(state/node.sqlite, since 2026-11-28; the report read the manifests until
+2026-12-20 and said "nothing logged yet"). Without this the fair share is an assertion; with it, a
 change can be judged on the general picture. **The figures are CUMULATIVE since the worker start** — turns, units and
 seconds add up across rounds, and the line says "(since start)" since
 2026-10-28, when `pubmed: 99% in 36 turns (1102s, 1 units, units cost
