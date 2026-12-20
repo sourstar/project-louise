@@ -87,3 +87,26 @@ with their text, and a part keeps its pieces root.
   - What B2 saves on ssd4 is therefore **~43 GB now, ~120 GB at wikipedia-nemo's completion**.
   - Only readers with the same layer content key are eligible. The migration's dry run computes the key from each Codex and lists the ones that differ as OWN. Row counts cannot decide it: a reader may be partly embedded, and eurlex5-nemo-1024 has 2.94 M rows against EUR-Lex5's 0.13 M.
 - **Verdict: go on both.** The space saved is 298 GB on tank and up to 120 GB on ssd4, against a peak extra under 45 GB on ssd4 during B2. Neither is close to a pool's free space.
+
+## Sisters not aligned (2026-12-20)
+
+Two sisters need not hold the same state. One may be behind or ahead on her run, hold slices the other does not, or be paused.
+
+The rule is the one build systems use for shared caches: **work is keyed on its input, not on who is the writer**.
+- **Memoization by input digest.** Bazel's action cache and remote cache key an action on the digest of its inputs. Nix's store keys a build on its derivation's hash. Mokhov, Mitchell & Peyton Jones, "Build systems à la carte" (ICFP 2018), call these constructive traces.
+- **In-flight deduplication.** A second asker of a key that is being computed waits for it: a lease (Nishtala et al., "Scaling Memcache at Facebook", NSDI 2013 §3.2.1), or Go's `singleflight`.
+
+What it gives here, per item:
+
+| Item | Key | Misaligned case |
+|---|---|---|
+| parse (W3) | uid + record version (`same_record`) | A version **no sister holds** is hers to parse, once (`text_index.parse_split`, her own-parse queue). The same version pending at a sister is in flight and waited for. Fixed 2026-12-20: before, a copier waited forever on a slice her writer did not hold. |
+| text index (fts) | the index identity, slices, update and run included | Sisters that are not aligned are withheld and index on their own (unchanged). |
+| scan (W1) | resolved file + settled stamp | A file that differs is hashed by her. |
+| embed chunks (W2) | chunk id + `content_hash` | A version the writer does not hold is cut by her, and she keeps its text. |
+| update (W6) | the run, and `record_differences` empty | Another run: she builds her own. |
+| amendments (W4) | record version | Not the same record: her own parse states them. |
+| facets, edges, parts, caches (W4, W5, B1) | pieces root | Content-addressed: nothing to align. |
+| readings (W7) | `read_key` + author | Another key: read by her. |
+
+A sister that later reaches a version another already parsed copies it: each member's copy round runs before her own parse.

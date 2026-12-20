@@ -203,6 +203,18 @@ def _reads_shared(collection) -> bool:
         return False
 
 
+def _scanned_rows(collection) -> None:
+    """A scan added or changed documents: a sister that copies the parse walks
+    her pending parse again, so what no sister holds in that version is found
+    as hers to parse (`text_index.parse_split`; a sister pushes only what she
+    parses herself). A walk is windowed: bounded per round."""
+    try:
+        if text_index.copies_parse(collection):
+            text_index.walk_parse_again(collection)
+    except Exception:   # noqa: BLE001 — a push lost is a walk at the next start
+        pass
+
+
 def _copies_parse(collection) -> bool:
     """A sister whose rdf stage copies her writer's parse
     (`text_index.copies_parse`): never selected for rdf here."""

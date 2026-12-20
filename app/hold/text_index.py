@@ -698,6 +698,94 @@ def parse_pending_rows(con, collection) -> tuple[list, bool]:
     return list(rows), True
 
 
+def parse_split(sources: Iterable[Path], rows: list) -> tuple[list[tuple[Any, Any, Path]], list[str]]:
+    """`(plan, orphans)`: the plan as `parse_plan`'s, and the uids of the rows
+    NO sister holds in the same record version — not parsed, not pending, not
+    failed: absent from her manifest (a slice she does not hold), or held as
+    another version (a sister behind or ahead on her run). SISTERS ARE NOT
+    ALIGNED: what no sister will parse for this version is hers to parse,
+    once (02 §2.7) — the work is keyed on its input (the record version), not
+    on who is the writer, as a content-addressed build cache keys an action on
+    its inputs' digest (Bazel's action cache, Nix's store). A same version
+    still pending at a sister is IN FLIGHT and waited for (the single-flight
+    of a lease, Nishtala et al., NSDI 2013 §3.2.1): never parsed twice."""
+    sources = [Path(p) for p in sources if p is not None]
+    if not rows:
+        return [], []
+    if not sources:
+        return [], [r["uid"] for r in rows]
+    cons = []
+    for p in sources:
+        try:
+            cons.append((p, writer_connection(p)))
+        except sqlite3.Error:
+            continue
+    if not cons:
+        return [], []                  # nobody readable: a doubt waits, never parses twice
+    plan, orphans = [], []
+    for row in rows:
+        took, held = None, False
+        for p, wcon in cons:
+            w = wcon.execute(_W_PARSE, (row["uid"],)).fetchone()
+            if w is None or not same_record(row, w):
+                continue
+            held = True
+            if w["rdf_done"] and w["error"] is None:
+                took = (row, w, p)
+                break
+        if took is not None:
+            plan.append(took)
+        elif not held:
+            orphans.append(row["uid"])
+    return plan, orphans
+
+
+def _own_queue_of(manifest_path) -> _Queue:
+    return queue_of(f"{manifest_path}#own-parse")
+
+
+def own_parse(collection, uids: Iterable[str]) -> None:
+    """These documents no sister holds in the same version: hers to parse."""
+    q = _own_queue_of(collection.manifest_path)
+    q.push(list(uids))
+    with q.lock:
+        over, q.walk_due = q.walk_due, False
+    if over:
+        walk_parse_again(collection)   # the queue overflowed: the walk finds them again
+
+
+_OWN_ROW = ("SELECT * FROM documents WHERE uid=? AND in_scope=1 AND rdf_done=0 AND error IS NULL "
+            "AND retries<?")
+
+
+def own_parse_rows(con, collection, n: int, retries: int) -> list:
+    """Up to `n` of her own-parse rows still pending (a copying sister's rdf
+    selection: only what no sister will parse)."""
+    q = _own_queue_of(collection.manifest_path)
+    out: list = []
+    while len(out) < n:
+        uids = q.take(n - len(out))
+        if not uids:
+            break
+        for u in uids:
+            r = con.execute(_OWN_ROW, (u, retries)).fetchone()
+            if r is not None:
+                out.append(r)
+    return out
+
+
+def has_own_parse(collection) -> bool:
+    q = _own_queue_of(collection.manifest_path)
+    with q.lock:
+        return bool(q.uids)
+
+
+def own_parse_unget(collection, rows: list) -> None:
+    """Rows taken for a selection that did not parse them: back in the queue."""
+    if rows:
+        _own_queue_of(collection.manifest_path).push([r["uid"] for r in rows])
+
+
 def parse_plan(sources: Iterable[Path], rows: list) -> list[tuple[Any, Any, Path]]:
     """`(her row, the source's row, the source's manifest)` for each row a
     sister holds parsed, without error, as the same record version — the

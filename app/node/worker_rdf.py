@@ -98,7 +98,12 @@ def stage_rdf(con, row, collection) -> None:
     t0 = time.monotonic()
     peers = []
     want = batch_docs(collection, "rdf", config.RDF_BATCH_DOCS)
-    if want > 1:
+    from app.hold import text_index
+    if want > 1 and worker_shared._copies_parse(collection):
+        # a copying sister parses only what no sister will (her own queue)
+        peers = [p for p in text_index.own_parse_rows(con, collection, want - 1, config.MAX_RETRIES)
+                 if p["uid"] != row["uid"]]
+    elif want > 1:
         peers = con.execute(
             _RDF_BATCH_PEERS,
             (config.MAX_RETRIES, row["uid"], want - 1)).fetchall()
@@ -218,9 +223,13 @@ def copy_round(con, collection) -> bool:
     if not rows:
         return False
     t0 = time.monotonic()
-    plan = text_index.parse_plan(g.sources, rows)        # the sisters' reads, outside the lock
+    plan, orphans = text_index.parse_split(g.sources, rows)   # the sisters' reads, outside the lock
+    if orphans:
+        # NO SISTER HOLDS THESE IN THE SAME VERSION (a slice only she holds, a
+        # sister behind or ahead on her run): hers to parse, once
+        text_index.own_parse(collection, orphans)
     if not plan:
-        return False
+        return False           # queued is not progress: her rdf selection takes them
     plugin = collection.plugin_instance()
     checked = plugin_io.metadata_checks(plugin)
     by_source: dict = {}

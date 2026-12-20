@@ -825,8 +825,15 @@ def _next_book(con, scope, embed_allowed=True, collection=None):
             return "fts", fts_row
     # A SISTER THAT COPIES HER WRITER'S PARSE selects no rdf work either
     # (`worker_rdf.copy_round`; operator, 2026-12-20: one parse per corpus)
-    r = (None if worker_shared._copies_parse(collection)
-         else con.execute(worker_shared._RDF_PENDING, (config.MAX_RETRIES,)).fetchone())
+    # — but for what NO sister holds in the same version, hers to parse once
+    # (`text_index.parse_split`: sisters are not aligned)
+    if worker_shared._copies_parse(collection):
+        from app.hold import text_index
+        own = text_index.own_parse_rows(con, collection, 1, config.MAX_RETRIES)
+        text_index.own_parse_unget(collection, own)     # a selection only: parsed, it leaves by itself
+        r = own[0] if own else None
+    else:
+        r = con.execute(worker_shared._RDF_PENDING, (config.MAX_RETRIES,)).fetchone()
     if r:
         return "rdf", r
     # rdf is exhausted, so drain whatever the tail holds even if it is short

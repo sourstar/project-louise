@@ -36,6 +36,10 @@ def _ingest_pending(con, collection=None) -> bool:
     if not worker_shared._copies_parse(collection) and \
             con.execute(worker_shared._RDF_PENDING, (config.MAX_RETRIES,)).fetchone() is not None:
         return True
+    if worker_shared._copies_parse(collection):
+        from app.hold import text_index
+        if text_index.has_own_parse(collection):
+            return True
     if worker_shared._reads_shared(collection):
         return False
     return con.execute(worker_shared._FTS_FRESH, (config.MAX_RETRIES,)).fetchone() is not None
@@ -798,6 +802,7 @@ def _finish_completed_acquires(cons, all_collections, last_discover,
                 # a sister's scan holds the folder (app/engines/scan_share.py): owed
                 _owe_scan(collection.name, f"deferred: {stats['busy']}"[:200])
             if stats.get("added") or stats.get("changed"):
+                worker_shared._scanned_rows(collection)
                 db.log_event(cons[collection.name], "info", "discover",
                              f"picked up {stats.get('added', 0)} new, "
                              f"{stats.get('changed', 0)} changed books")
@@ -1213,6 +1218,8 @@ def _scan_only(con, collection, reason: str, stop=None) -> None:
         held = worker_shared._AnyStop(stop, worker_shared._parse_held, frozen) if stop is not None else worker_shared._AnyStop(worker_shared._parse_held, frozen)
         db.log_event(con, "info", "discover", f"corpus scan ({reason})")
         stats = discovery.sync_collection(con, collection, stop=held)
+        if stats.get("added") or stats.get("changed"):
+            worker_shared._scanned_rows(collection)
         if stats.get("busy") and stats.get("interrupted"):
             # A SISTER SCANS THE SAME ORIGIN FOLDER (app/engines/scan_share.py):
             # not waited for here, owed — deferral, never an error

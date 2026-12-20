@@ -68,6 +68,15 @@ def _parse_all(con, c):
         assert worker._execute_step(con, c, "rdf", r) is True
 
 
+def _select_and_parse(con, c):
+    """As the worker's rounds do: her rdf selection, then the step."""
+    while True:
+        stage, row = worker_embed._next_book(con, db.get_scope(con), embed_allowed=False, collection=c)
+        if stage != "rdf":
+            return
+        assert worker._execute_step(con, c, "rdf", row) is True
+
+
 def _parsed(con):
     return {r["uid"]: tuple(r[k] for k in PARSED) for r in con.execute("SELECT * FROM documents")}
 
@@ -119,6 +128,10 @@ def test_a_different_record_version_is_never_copied(tmp_path):
     assert worker_rdf.copy_round(bcon, b) is False
     assert bcon.execute("SELECT COUNT(*) FROM documents WHERE rdf_done=1").fetchone()[0] == 0
     assert bcon.execute("SELECT COUNT(*) FROM documents WHERE error IS NOT NULL").fetchone()[0] == 0
+    # SISTERS ARE NOT ALIGNED: a version no sister holds is hers to parse, once
+    assert worker_embed._next_book(bcon, db.get_scope(bcon), embed_allowed=False, collection=b)[0] == "rdf"
+    _select_and_parse(bcon, b)
+    assert bcon.execute("SELECT COUNT(*) FROM documents WHERE rdf_done=0").fetchone()[0] == 0
 
 
 def test_a_parse_the_writer_failed_is_not_copied_and_her_error_stays_hers(tmp_path):
@@ -305,3 +318,48 @@ def test_a_collection_that_declares_validity_copies_its_statements_with_the_pars
                 con.execute("SELECT * FROM validity_amendments ORDER BY target").fetchall())
     assert [tuple(r) for part in held(bcon) for r in part] == [tuple(r) for part in held(acon) for r in part]
     assert bcon.execute("SELECT COUNT(*) FROM validity WHERE uid=?", (second,)).fetchone()[0] == 0
+
+
+# ---- sisters not aligned: what no sister holds in that version is hers -----
+
+def test_a_document_only_she_holds_is_hers_to_parse_and_nothing_else(tmp_path, monkeypatch):
+    root, [(a, acon), (b, bcon)] = _unplaced(tmp_path, monkeypatch)
+    uids = [r[0] for r in acon.execute("SELECT uid FROM documents ORDER BY uid")]
+    mine = uids[0]
+    acon.execute("DELETE FROM documents WHERE uid=?", (mine,))          # a slice alpha does not hold
+    acon.commit()
+    calls = []
+    from app.engines import parallel
+    real = parallel.metadata_for_rows
+
+    def counting(collection, rows):
+        calls.append((collection.name, [r["uid"] for r in rows]))
+        return real(collection, rows)
+    monkeypatch.setattr(parallel, "metadata_for_rows", counting)
+    text_index.walk_parse_again(b)
+    assert worker_rdf.copy_round(bcon, b) is False            # nothing to copy yet; hers is queued
+    assert worker_embed._next_book(bcon, db.get_scope(bcon), embed_allowed=False, collection=b)[0] == "rdf"
+    _select_and_parse(bcon, b)
+    assert [u for n, us in calls if n == "beta" for u in us] == [mine]     # only hers parsed by her
+    _parse_all(acon, a)
+    assert worker_rdf.copy_round(bcon, b) is True                         # the rest, copied
+    assert bcon.execute("SELECT COUNT(*) FROM documents WHERE rdf_done=0").fetchone()[0] == 0
+    assert [u for n, us in calls if n == "beta" for u in us] == [mine]
+
+
+def test_a_version_pending_at_her_sister_is_in_flight_and_waited_for(tmp_path, monkeypatch):
+    root, [(a, acon), (b, bcon)] = _unplaced(tmp_path, monkeypatch)
+    text_index.walk_parse_again(b)
+    assert worker_rdf.copy_round(bcon, b) is False
+    assert not text_index.has_own_parse(b)
+    assert worker_embed._next_book(bcon, db.get_scope(bcon), embed_allowed=False, collection=b)[0] is None
+
+
+def test_a_scan_that_adds_documents_walks_her_pending_parse_again(tmp_path, monkeypatch):
+    root, [(a, acon), (b, bcon)] = _unplaced(tmp_path, monkeypatch)
+    q = text_index._parse_queue_of(b.manifest_path)
+    with q.lock:
+        q.walk_due = False
+    worker_shared._scanned_rows(b)
+    with q.lock:
+        assert q.walk_due and q.cursor == 0
