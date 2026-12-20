@@ -662,3 +662,18 @@ definitely yes, because at some point I will use MATLAB [MADLAD] in query mode."
   (`page_only`) and never past the host floor, so "where it cannot page it stays unloaded until it
   can". It is kept as is. Under R1 it may also be PARKED where its run is admitted.
 - The 12-17 unload of the 35B was not this path (§10.1).
+
+## 15. The architecture's assessment of the seven rules (asked by the operator, 2026-12-20 ~17:30Z)
+
+| # | Rule | Holds? | Amendment proposed | Pros | Cons |
+|---|---|---|---|---|---|
+| 1 | Mic on: VAD + STT load at once, any mode | Yes | State that in embed mode it overrides 12-17's "the embedders have the priority" for these two models only. Under R1 the embedders are parked or paged, not stopped. | Ends an ambiguity between two operator rules | An embed batch may slow for ~1 s while its encoder is paged |
+| 2 | Query mode: the question first | Yes | None beyond the pending reranker wait (default 3 s) | — | — |
+| 3 | No CPU unless the file says so | Yes, for whole models | For ops inside a card run: "exactly the measured set", not zero (N2). The token table stays on the host by design. | A rule that can be enforced | ~30 models to measure once |
+| 4 | R1: cheapest to bring back; park/page before unload; 35B last | Yes | **Bound paging over the card in query mode too.** Today query mode's only bound is the host floor (11-25). The 12-20 copy-engine hang was paging on a full card (§1b). Embed mode is bounded at 3 GiB over, as measured; query mode should get a measured bound as well. | Removes the hang family that stopped the card today | More parks and unloads when the card is very full; one measurement to set the bound |
+| 5 | Lookahead: what the live question will not use goes first | Yes | None. It is Bélády's rule on a known future; after an answer the next question is unknown, and the chain's first model (the voice, or chat) is what is kept. | — | — |
+| 6 | Clean switch, no useless idle | Yes | Make "clean" checkable: S1, the System page says "switched cleanly" or names what is left | Verified, not assumed | One check per switch |
+| 7 | MADLAD over a full card if the host can page or park it | Yes, conditionally | Same as 4: within the measured bound over the card. MADLAD is the model whose paging copy hung on 12-20. | Keeps its preload where it is safe | Where the bound is reached, MADLAD loads at its first Quality question, as before 12-08 |
+
+**One conflict across the rules:** a `park: true` model's load cannot page others (§12.6). Rules 1
+and 4 together therefore ask for the speech model's park to be dropped (§13 choice A).
