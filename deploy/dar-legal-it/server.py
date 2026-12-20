@@ -88,7 +88,43 @@ def determinism(torch_mod, environ=None) -> bool:
     return True
 
 
+class Evaluated:
+    """`tokens`: what the model was last given, in tokens — the attention
+    mask's sum over the features its own `tokenize` made for the batch it then
+    ran, read as they pass. So the count is of what was EVALUATED (the
+    specials in, the cut at `max_seq_length` applied, never above it), it
+    costs no second tokenization, and the features go on untouched: the
+    vector's path is the one it was.
+
+    `SentenceTransformer.encode` tokenizes its batch LAST (5.1.0: a default
+    prompt's length, where a model declares one, is asked before the batch),
+    so the last answer is the batch's. A version that tokenized by another
+    door would leave None here, and the backend then states no count — never
+    a wrong one.
+
+    Not done: counting with a second `model.tokenize([text])` after the pass.
+    It reads the same number while the library's `encode` stays as 5.1.0's,
+    costs a tokenization a text, and would go on answering — wrongly — the
+    day `encode` put anything else before a text."""
+
+    def __init__(self, model) -> None:
+        self.tokens: int | None = None
+        inner = model.tokenize
+
+        def tokenize(texts, **kwargs):
+            features = inner(texts, **kwargs)
+            try:
+                self.tokens = int(features["attention_mask"].sum())
+            except Exception:               # noqa: BLE001 — a count never fails a text
+                self.tokens = None
+            return features
+
+        model.tokenize = tokenize
+
+
 def build_encoder(model_dir: str, device: str, max_seq: int):
+    """(encode(batch) -> vectors, dim). `encode.tokens()` is the tokens of the
+    last batch as the model evaluated it (`Evaluated`), None where unknown."""
     import torch
     from sentence_transformers import SentenceTransformer
 
@@ -99,12 +135,15 @@ def build_encoder(model_dir: str, device: str, max_seq: int):
         config_kwargs={"use_memory_efficient_attention": False,
                        "unpad_inputs": False})
     model.max_seq_length = max_seq
+    evaluated = Evaluated(model)
 
     def encode(batch: list[str]) -> list[list[float]]:
+        evaluated.tokens = None             # this call's count, or none
         vectors = model.encode(batch, batch_size=len(batch),
                                convert_to_numpy=True)
         out = [v.astype("float32").tolist() for v in vectors]
         release(torch, device)
         return out
 
+    encode.tokens = lambda: evaluated.tokens
     return encode, int(model.get_sentence_embedding_dimension())

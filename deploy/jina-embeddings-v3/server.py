@@ -136,8 +136,24 @@ def instruction_tokens(tokenizer, instruction: str) -> int:
     return len(tokenizer(instruction, add_special_tokens=False)["input_ids"])
 
 
+def text_tokens(tokenizer, text: str, max_tokens: int) -> int:
+    """The TEXT's tokens within its window, counted as `instruction_tokens`
+    counts the instruction: the model's own tokenizer, without the specials.
+
+    This is the count the backend states, and it is NOT everything the model
+    evaluated: the adapter's instruction and the two specials ride on top of
+    the window (`build_encoder`) and are left out — a constant a text, under
+    the true count. They must be: VeGa refuses an answer that states more
+    tokens than its input's window (deploy/vega/vega_wrapper.py `_one`), the
+    window is the text's, and a chunk that fills it is this space's common
+    case. Never above `max_tokens`, whatever the text."""
+    return min(len(tokenizer(text, add_special_tokens=False)["input_ids"]), max_tokens)
+
+
 def build_encoder(model_dir: str, device: str, adapter: str, dim: int, max_tokens: int):
-    """(encode(text) -> unit vector of `dim`, dim).
+    """(encode(text) -> unit vector of `dim`, dim). `encode.tokens()` is the
+    last text's tokens within its window (`text_tokens`), None where the
+    count failed.
 
     `max_tokens` is the TEXT's window — the space's `ctx`, which the
     platform's chunker already cut every text to and which VeGa requires as
@@ -179,10 +195,21 @@ def build_encoder(model_dir: str, device: str, adapter: str, dim: int, max_token
     instruction = (getattr(model.config, "task_instructions", None) or {}).get(adapter, "")
     max_length = max_tokens + instruction_tokens(tokenizer, instruction) + SPECIALS
 
+    counted: list[int | None] = [None]
+
     def encode(text: str) -> list[float]:
+        counted[0] = None                   # this call's count, or none
         with torch.no_grad():
             (v,) = model.encode([text], task=adapter, truncate_dim=dim, max_length=max_length)
         release(torch, device)
+        # after the pass, with the tokenizer loaded above for the instruction —
+        # not the one the model's own code tokenizes with — so nothing in the
+        # vector's path is touched; one tokenization a text is its cost
+        try:
+            counted[0] = text_tokens(tokenizer, text, max_tokens)
+        except Exception:                   # noqa: BLE001 — a count never fails a text
+            counted[0] = None
         return normalised(v)
 
+    encode.tokens = lambda: counted[0]
     return encode, dim
