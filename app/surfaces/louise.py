@@ -61,6 +61,7 @@ import sys
 import threading
 import tomllib
 from pathlib import Path
+from typing import Any
 
 from app.hold import codex as cx, collection as col, default_space, template as tpl
 from app.hold.codex import CodexError, Defect, Origin, Update, Work

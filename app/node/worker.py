@@ -340,7 +340,7 @@ STAGES = {"rdf": worker_rdf.stage_rdf, "fts": worker_fts.stage_fts, "embed": wor
 _NO_OUTER_TRANSACTION = ("embed", "fts", "rdf")
 
 
-def _intake_stop(name: str) -> "_AnyStop":
+def _intake_stop(name: str) -> "worker_shared._AnyStop":
     """THE STOP `name`'s INTAKE FROM PEERS ENDS AT (app/share/transport.py
     `stop_of`): the process's, the collection's own pause, its retirement,
     the node's mode fetching nothing and its freeze — the row of the
@@ -352,7 +352,7 @@ def _intake_stop(name: str) -> "_AnyStop":
     return worker_acquire._fetch_stop(fetch_switches.INTAKE, name)
 
 
-def _history_stop(name: str) -> "_AnyStop":
+def _history_stop(name: str) -> "worker_shared._AnyStop":
     """THE STOP A READER'S HISTORY FETCH FOR `name` ENDS AT, between its
     units (app/ask/history.py `fetch`): its row's — the process's, the
     collection's own pause, its retirement and the node's mode fetching

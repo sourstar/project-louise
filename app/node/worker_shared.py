@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from app.engines import collections as collections_mod, parallel, model_pins
 from app.store import config, db, node_state

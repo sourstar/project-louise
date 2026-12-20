@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from app.engines import collections as c_mod, parallel
-from app.store import config, db
+from app.store import config, db, live_counts
 from app.node import worker_publish
 from app.node import worker_embed
 from app.node import worker_fts
@@ -251,33 +251,51 @@ def phases(name: str) -> None:
     con.close()
 
 
-def rates(names, seconds: int) -> None:
-    """Documents per second per stage, sampled over `seconds`."""
-    def snapshot():
+def rates(names, seconds: int, *, sleep=time.sleep, clock=time.monotonic) -> None:
+    """Documents per second per stage: each collection's LIVE COUNTS read
+    twice, `seconds` apart, each reading kept with the time it was made.
+
+    The counts are the card's (app/store/live_counts.py: one row a manifest,
+    kept exact by triggers at every write), so a reading costs one row
+    whatever the collection holds, and a rate divides by the time between
+    the two readings OF THAT COLLECTION (CLAUDE.md, "a count travels with
+    the time it was true"). Until 2026-12-20 this summed four columns over
+    `documents` — every manifest read whole, twice, wikidata's included —
+    and divided by `seconds` while its two counts stood minutes apart; its
+    first line came after the first pass, so with no terminal attached it
+    printed nothing for minutes (München, the night the layout landed).
+
+    A collection whose live counts have no base yet (no scan has run since
+    its manifest was made) is SAID, not scanned: the card's scan sets it."""
+    def snapshot() -> dict[str, tuple[float, dict[str, int] | None]]:
         out = {}
         for name in _names(names):
             col = c_mod.by_name(name)
             if col is None:
                 continue
             con = db.connect(col)
-            r = con.execute("SELECT SUM(rdf_done) rdf, SUM(fts_done) fts, "
-                            "SUM(embed_done) emb, SUM(in_scope=1) scope FROM documents").fetchone()
-            out[name] = {k: int(r[k] or 0) for k in ("rdf", "fts", "emb", "scope")}
-            con.close()
+            try:
+                out[name] = (clock(), live_counts.read(con))
+            finally:
+                con.close()
         return out
 
+    print(f"sampling {seconds}s ...", flush=True)
     first = snapshot()
-    print(f"sampling {seconds}s ...")
-    time.sleep(seconds)
+    sleep(seconds)
     second = snapshot()
     print(f"{'collection':16s} {'rdf/s':>9s} {'fts/s':>9s} {'embed/s':>9s}   remaining (embed)")
-    for name, now in second.items():
-        was = first.get(name, now)
-        r = {k: (now[k] - was[k]) / seconds for k in ("rdf", "fts", "emb")}
-        left = now["scope"] - now["emb"]
-        eta = f"{left / r['emb'] / 3600:.1f} h" if r["emb"] > 0 else "—"
-        print(f"{name:16s} {r['rdf']:9.1f} {r['fts']:9.1f} {r['emb']:9.1f}   "
-              f"{left:,} ({eta})")
+    for name, (at, now) in second.items():
+        was_at, was = first.get(name, (at, now))
+        if now is None or was is None:
+            print(f"{name:16s} no live counts yet: no scan has set their base (the card's scan does)")
+            continue
+        span = at - was_at
+        r = {k: (now[k] - was[k]) / span if span > 0 else 0.0 for k in ("rdf_done", "fts_done", "embed_done")}
+        left = now["in_scope"] - now["embed_done"]
+        eta = f"{left / r['embed_done'] / 3600:.1f} h" if r["embed_done"] > 0 else "—"
+        print(f"{name:16s} {r['rdf_done']:9.1f} {r['fts_done']:9.1f} {r['embed_done']:9.1f}   "
+              f"{left:,} ({eta})", flush=True)
 
 
 def pool_health() -> None:
@@ -297,28 +315,26 @@ def shares(names, limit: int = 12) -> None:
     scheduler's accounting lives in the worker process (app/engines/sched.py), and
     a second process cannot see it. The worker publishes a line per
     resource every SHARES_LOG_INTERVAL_S; this prints the most recent ones.
+
+    READ WHERE THEY ARE WRITTEN (2026-12-20): the node's own log
+    (state/node.sqlite, `db.node_lines`), where the worker has written its
+    `sched` lines since 2026-11-28. This read each collection's manifest
+    until then and after — the third reader left behind by that move, with
+    `node show` and a question's trace (2026-12-18) — and said "nothing
+    logged yet" on a node that logs every ten minutes (München, the night
+    the layout landed). The lines are the node's: collections named on the
+    command line keep the lines that name one of them.
     """
     print("=== shares (from the worker log; app/engines/sched.py accounting):")
-    seen = 0
-    for name in _names(names):
-        col = next((c for c in c_mod.load_all() if c.name == name), None)
-        if col is None:
-            continue
-        con = db.connect(col)
-        try:
-            rows = list(con.execute(
-                "SELECT ts, message FROM events WHERE stage='sched' "
-                "ORDER BY ts DESC LIMIT ?", (limit,)))
-        except Exception as e:            # noqa: BLE001 — an old manifest
-            print(f"  {name}: {e}")
-            continue
-        finally:
-            con.close()
-        for ts, message in rows:
-            print(f"  [{ts}] {message}")
-            seen += 1
-        if rows:
-            break            # node-wide state: one collection's log has it all
+    wanted = list(names or ())
+    # the lines of one publication are a dozen; a named collection is in a
+    # few of them, so read further back to find `limit` of its own
+    rows = db.node_lines("sched", limit=limit * 20 if wanted else limit)
+    if wanted:
+        rows = [r for r in rows if any(n in r[2] for n in wanted)][:limit]
+    seen = len(rows)
+    for ts, _level, message in rows:
+        print(f"  [{ts}] {message}")
     if not seen:
         print("  nothing logged yet — the worker publishes every "
               f"{worker_publish.SHARES_LOG_INTERVAL_S:.0f}s once a rotation has run,"

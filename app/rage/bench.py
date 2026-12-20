@@ -18,6 +18,18 @@ another held them too — a row is only a collection's when it ran ALONE.
 When it did, the row is also the measurement a RAGE setting is recorded
 with (`hold rage-settings record`, 09 §9.19), and the command is printed.
 
+TWO WINDOWS ARE COMPARED BY WHAT THEY CARRIED (2026-12-20). Chunks a second
+follows how the window's documents were cut: one tree, one pair, one
+evening read 6.4 to 24.6 of them by ten minutes (docs/notes/measuring.md
+§14). The row therefore says the CHARACTERS sent as well — a second, a
+chunk, and per request-second held, which is the encoder's speed as this
+collection met it and the figure that survives a shared card — wherever
+the record has them (a second written before 2026-12-20 has none; the row
+says how many of its chunks it knows the characters of, and gives a rate
+only when it knows them all). A figure is a chunk whose work is its image,
+not its text: a window that embedded figures reads low in characters, and
+the row cannot tell them apart yet.
+
 Read-only: it reads the record and nothing else.
 """
 from __future__ import annotations
@@ -51,10 +63,34 @@ class Row:
     lost_per_min: float               # card time unused with work waiting, s/min
     gaps_per_min: float               # seconds idle with work waiting, s/min
     others: dict[str, float] = field(default_factory=dict)  # other collections' held s
+    chars: int = 0                    # characters of the chunks below
+    chars_chunks: int = 0             # the chunks whose characters the record has
 
     @property
     def chunks_per_s(self) -> float:
         return self.chunks / self.seconds if self.seconds else 0.0
+
+    @property
+    def chars_per_chunk(self) -> float | None:
+        """Mean characters of a chunk, over the chunks the record knows."""
+        return self.chars / self.chars_chunks if self.chars_chunks else None
+
+    @property
+    def chars_known(self) -> bool:
+        """Every chunk of the window has its characters: only then is a
+        rate of characters the window's."""
+        return bool(self.chunks) and self.chars_chunks == self.chunks
+
+    @property
+    def chars_per_s(self) -> float | None:
+        return self.chars / self.seconds if self.chars_known and self.seconds else None
+
+    @property
+    def chars_per_held_s(self) -> float | None:
+        """Characters per request-second this collection held the gates:
+        the encoder's speed as its requests met it, whoever else was on
+        the card."""
+        return self.chars / self.held_s if self.chars_known and self.held_s > 0 else None
 
     @property
     def docs_per_s(self) -> float:
@@ -67,8 +103,14 @@ class Row:
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
         out.update(chunks_per_s=round(self.chunks_per_s, 3), docs_per_s=round(self.docs_per_s, 3),
-                   alone=self.alone)
+                   alone=self.alone,
+                   chars_per_chunk=_rounded(self.chars_per_chunk), chars_per_s=_rounded(self.chars_per_s),
+                   chars_per_held_s=_rounded(self.chars_per_held_s))
         return out
+
+
+def _rounded(x: float | None) -> float | None:
+    return None if x is None else round(x, 1)
 
 
 def row(collection: str, since: float, until: float, *, out_dir: Path | None = None,
@@ -86,7 +128,8 @@ def row(collection: str, since: float, until: float, *, out_dir: Path | None = N
                waiting_s=w.backlog.get(collection, 0),
                held_s=round(w.served.get(collection, 0.0), 1), query_s=w.query,
                lost_per_min=round(w.lost * per_min, 1), gaps_per_min=round(w.gaps * per_min, 1),
-               others={p: round(s, 1) for p, s in w.served.items() if p != collection and s > 0})
+               others={p: round(s, 1) for p, s in w.served.items() if p != collection and s > 0},
+               chars=w.chars.get(collection, 0), chars_chunks=w.chars_chunks.get(collection, 0))
 
 
 def text(r: Row) -> str:
@@ -100,7 +143,21 @@ def text(r: Row) -> str:
             f"({r.docs_per_s:.2f} docs/s); lost {r.lost_per_min:.1f} s/min, gaps "
             f"{r.gaps_per_min:.1f} s/min; work waiting {r.waiting_s} of {r.seconds} s, held "
             f"{r.held_s:.0f} request-s, queries {r.query_s} s; {who}; "
-            f"{r.chunks:,} chunks, {r.docs:,} documents in {r.seconds} s")
+            f"{r.chunks:,} chunks, {r.docs:,} documents in {r.seconds} s" + _carried(r))
+
+
+def _carried(r: Row) -> str:
+    """What the window's chunks carried, as far as the record has it."""
+    if not r.chunks:
+        return ""
+    if not r.chars_chunks:
+        return "; characters not recorded (a record written before they were counted)"
+    size = f"{r.chars_per_chunk:,.0f} chars a chunk"
+    if not r.chars_known:
+        return (f"; characters recorded for {r.chars_chunks:,} of {r.chunks:,} chunks ({size}): "
+                f"no rate of characters for the whole window")
+    held = "" if r.chars_per_held_s is None else f", {r.chars_per_held_s:,.0f} chars per request-second"
+    return f"; {r.chars_per_s:,.0f} chars/s, {size}{held}"
 
 
 def record_command(r: Row, *, batch: int, concurrency: int) -> str | None:

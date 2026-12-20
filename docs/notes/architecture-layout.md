@@ -2328,6 +2328,84 @@ that adds these lines.
   names it calls, and no more. The rest was München's deploy itself, with
   its snapshot and its way back, and both worked.
 
+**The landing, done** *(2026-12-20, 01:07 UTC; München's report).* The
+fixed tree is deployed — deploy commit 4e885a51, tree ac79ed21: `layout`
+c3997c86 without the two held-back changes — and `main` is c3997c86 since
+the same hour. The gate: 13,655 passed, 46 skipped, none failed (1 h 33
+min). Here, on the same tree, the whole suite: 18,237 passed, 42 skipped,
+1 failed — the child's 20 s timeout under five shards, 12 passed alone.
+
+- *What the node says after it* (München). The worker's container runs
+  `python -m app.worker_guard` and under it `python -m app.worker`, as
+  before. `python -m tools.layout` in the live image: the layout holds, by
+  its own reading of the files, 142 + 15. The log's tags are the ones they
+  were. No traceback in the first 16 minutes. Embedding resumed on the two
+  collections that share the card. The snapshot `@pre-layout-20261219` and
+  the image before the deploy are kept.
+- *Not yet a like-for-like number.* The first 20 minutes against the day
+  before, the same pair on the card: busier (78.4 % against 69 %), less
+  time lost (13.0 s a minute against 18.5), eurlex5 at 8.8 chunks a second
+  against 7.7 — and gutenberg at 3.3 against 11.9. Twenty minutes after a
+  restart, on other documents: figures against text, or a scan still ahead
+  of the stream, would each explain it, and neither is measured. *Read
+  meanwhile, here:* every function of `app/` at 07a03637 against the
+  layout's, the move itself set aside (imports at any depth, the split
+  worker's qualifiers, a moved file's path or name inside a string,
+  docstrings). 461 differ as text and 147 still differ then, with 13
+  module-level values, 11 of them the folder a file is found from. None of
+  them is in the embed stream: its selection, its cut, the encoder's call,
+  the write and the mark are the statements they were. What the landing
+  did change on the worker's side: which switches stop a fetch (stage 3);
+  the request's level put on a model call that named none, a header no
+  server of the node reads; the withdrawal of a not-indexable document
+  through the one removal step, one more indexed read of the vector table
+  a withdrawal. And no state of the split worker is assigned in one module
+  and held as a copy in another. That is a reading of the code, not the
+  node's number.
+- *The number, from the node's own lines the same night* (München's three
+  windows, branch `measure/layout-after-lines`, d2848637). Text against
+  text over 24 minutes: 16.4 chunks a second the afternoon before, 11.9
+  after the landing, 9.8 over its first hour. And the tree before the
+  landing itself, the same pair for 76 minutes that evening (4b69fe9,
+  22:49 to 00:05 UTC): 13.3, a 24-minute slice of it at 6.8, its
+  ten-minute rates from 6.4 to 24.6. In both the corpus gate has its 4
+  requests in service and as many waiting the whole time: the app stands
+  in the queue, and the rate is the encoder's seconds a request — 2.3 to
+  7.7 before the landing, 4.4 to 8.7 after, the last with gutenberg on one
+  book for thirty-five minutes. Chunks per request-second held: eurlex5
+  3.77 (the 76 minutes) and 1.29 (the slice) before, 3.74 and 2.12 after;
+  gutenberg 3.26 and 2.26 before, 2.31 and 2.87 after. Requests are filled
+  alike, 15.8 texts of 16. The afternoon's window was no baseline: two
+  deploys lay between, and the files' concurrency stood at 1 for its first
+  eight minutes. The encoder's file, re-written two minutes after the
+  deploy, is the worker's pin, which the model server keeps in that file
+  (app/engines/model_pins.py): its content is what it was. **No regression
+  of the landing is shown, and these rows could not show one either way:**
+  a row with two collections on the card is "not a setting's measurement"
+  by the bench's own rule, and chunks a second does not compare two
+  windows of other documents. *Six hours of the pair on the layout since*
+  (01:10 to 07:10 UTC, 21,249 s; batch 16, concurrency 4, the card 80.2 %
+  busy, no query; München): eurlex5 134,283 chunks of 6,705 documents in
+  41,598 request-seconds, 3.23 a request-second; gutenberg 135,710 chunks
+  of 1,031 documents in 41,213, 3.29; the pair 12.7 chunks a second,
+  against 13.3 over the 76 minutes before. Both stand inside what the tree
+  before gave the same evening (eurlex5 1.29 to 3.77, gutenberg 2.26 to
+  3.26). **Closed, as far as these rows read:** a difference smaller than
+  that swing they do not see — eurlex5's 3.23 against 3.77 is one, over
+  other documents. What reads it is the bench that counts the characters
+  sent (`bench-counts-characters`), from the deploy that carries it; the
+  tokens the node's answers do not state (docs/notes/measuring.md §14).
+- *What the AFTER found that is not the layout's.* `schedule-report
+  --rates` printed nothing: it summed `documents` whole, twice, on every
+  manifest, before its first line, and divided by the seconds asked for
+  while its counts stood a pass apart. Fixed on its own branch
+  (`rates-read-the-live-counts`, 3bb86a17): the live counts, one row a
+  manifest, each rate over the time between its own two readings.
+- *Still owed of the list above, now that it is live:* `sched_report
+  --queries` once on the node (5); `show --card` timed on the largest
+  collections (4); a dry run of each verb that remakes a collection before
+  its first real use, with a snapshot (3).
+
 ## Appendix. The table
 
 `app/layout.toml`. The draft that §4's numbers were counted with is in

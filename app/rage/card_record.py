@@ -12,8 +12,10 @@ Instruments I1–I3 of docs/notes/gpu-saturation-plan.md, joined:
   (`stats.Recorder.feeders()`, set by the embed feeders) and whether a
   person's query held the node's claim (`dispatch.interactive_active`);
 - the work done: each collection's documents and chunks embedded that
-  second (`stats.Recorder.done()`), so a window's chunks a second come
-  from the same record as its busy share (app/rage/bench.py).
+  second and the characters those chunks carried (`stats.Recorder.sent()`),
+  so a window's chunks a second come from the same record as its busy
+  share (app/rage/bench.py) — and so do its characters a second, the figure
+  two windows of other documents are compared by.
 
 ONE LINE A SECOND, JSON, in `<root>/state/card/<UTC date>.jsonl`:
 
@@ -22,11 +24,30 @@ ONE LINE A SECOND, JSON, in `<root>/state/card/<UTC date>.jsonl`:
      "gates": {"http://localai:8080": {"running": 4, "waiting": 1,
                                        "served": {"wikidata": 0.97}}},
      "feed": {"wikidata": {"in": 4, "backlog": 1}},
-     "done": {"wikidata": [3, 4]}}
+     "done": {"wikidata": [3, 4]},
+     "chars": {"wikidata": 5210}}
 
 `cards` is None for a second the probe never answered for (LATE_S). Only
 gates and feeders with something to say are written. KEEP_DAYS of files are
 kept; at the node's ~300 bytes a line that is about 80 MB at most.
+
+`chars` (2026-12-20) is the characters of that second's `done` chunks, its
+own key so that `done` reads as it always did; a second written before it
+has `done` and no `chars`, and a reader counts the chunks whose characters
+it knows apart from the rest (`Window.chars_chunks`) — never a mean over
+chunks it has no characters for. WHY CHARACTERS: the night the layout landed
+(docs/notes/architecture-layout.md §11) the same pair read 16.4 chunks a
+second one afternoon and 9.8 the next night, and the tree in between read
+6.4 to 24.6 by ten minutes: chunks a second says how the documents were
+cut, not how fast the encoder ran. THE STANDARD THIS STANDS IN FOR is
+tokens a second, what every encoder server reports (`usage.prompt_tokens`
+of an OpenAI-style embeddings answer). The node's answers carry none: the
+backend sets the count on its gRPC result and LocalAI's HTTP layer drops
+it (München, 2026-12-20). Characters are what the app can count itself,
+and within one collection they follow the tokens closely. Adopting the
+standard takes a patch of that layer in the engine series and a fourth
+figure here, beside the characters; it pays when collections of different
+scripts are compared with each other, which characters do badly.
 
 A GAP is a second the card was idle (busy under IDLE_BELOW) while some
 collection had work waiting and no query held the claim: the engine had
@@ -96,8 +117,8 @@ class CardRecorder:
         self._gates = gates
         self._feeders = feeders or (lambda: stats.recorder().feeders())
         self._claim = claim
-        self._done = done or (lambda: stats.recorder().done())
-        self._done_was: dict[str, tuple[int, int]] | None = None
+        self._done = done or (lambda: stats.recorder().sent())
+        self._done_was: dict[str, tuple[int, ...]] | None = None
         self._fetch = fetch
         self._wall = wall
         self._keep_days = keep_days
@@ -132,17 +153,26 @@ class CardRecorder:
         except Exception:   # noqa: BLE001 — an unreadable claim holds nothing
             query = 0
         done: dict[str, list[int]] = {}
+        chars: dict[str, int] = {}
         try:
             now_done = self._done()
         except Exception:   # noqa: BLE001 — telemetry never ends the worker
             now_done = None
         if now_done is not None:
             was, self._done_was = self._done_was, now_done
-            for name, (docs, chunks) in (now_done.items() if was is not None else ()):
-                d0, c0 = was.get(name, (0, 0))
+            for name, figures in (now_done.items() if was is not None else ()):
+                docs, chunks = figures[0], figures[1]
+                before = was.get(name, (0, 0, 0))
+                d0, c0 = before[0], before[1]
                 if docs > d0 or chunks > c0:
                     done[name] = [docs - d0, chunks - c0]
+                    # a source that gives no third figure (documents and
+                    # chunks alone) writes no characters: unknown, not zero
+                    if len(figures) > 2:
+                        chars[name] = int(figures[2]) - int(before[2] if len(before) > 2 else 0)
         row = {"t": sec, "q": query, "gates": gates, "feed": feed, "done": done}
+        if chars:
+            row["chars"] = chars
         was = self._pending.get(sec)
         self._pending[sec] = row if was is None else _merge(was, row)
 
@@ -185,6 +215,8 @@ class CardRecorder:
                 out["feed"] = row["feed"]
             if row.get("done"):
                 out["done"] = row["done"]
+            if row.get("chars"):
+                out["chars"] = row["chars"]
             lines.setdefault(_day(sec), []).append(json.dumps(out, separators=(",", ":")))
         oldest_kept = min(self._pending, default=int(now)) - int(LATE_S) - 1
         for sec in [s for s in self._cards if s < oldest_kept]:
@@ -262,7 +294,13 @@ def _merge(a: dict, b: dict) -> dict:
         mine = done.setdefault(name, [0, 0])
         mine[0] += d
         mine[1] += c
-    return {"t": a["t"], "q": max(a["q"], b["q"]), "gates": gates, "feed": feed, "done": done}
+    out = {"t": a["t"], "q": max(a["q"], b["q"]), "gates": gates, "feed": feed, "done": done}
+    chars = dict(a.get("chars") or {})
+    for name, n in (b.get("chars") or {}).items():
+        chars[name] = chars.get(name, 0) + n
+    if chars:
+        out["chars"] = chars
+    return out
 
 
 # ------------------------------------------------------------------ reading
@@ -307,6 +345,10 @@ class Window:
     docs: dict[str, int] = field(default_factory=dict)       # collection -> documents embedded
     chunks: dict[str, int] = field(default_factory=dict)     # collection -> chunks embedded
     backlog: dict[str, int] = field(default_factory=dict)    # collection -> seconds with work waiting
+    chars: dict[str, int] = field(default_factory=dict)      # collection -> characters of its chunks
+    #: collection -> the chunks whose characters are recorded: fewer than
+    #: `chunks` where the window reaches into a record written before them
+    chars_chunks: dict[str, int] = field(default_factory=dict)
 
     @property
     def busy(self) -> float | None:
@@ -340,9 +382,13 @@ def summarize(rows: Iterable[dict], *, minute: bool = True,
         for name, f in feed.items():
             if f.get("backlog"):
                 w.backlog[name] = w.backlog.get(name, 0) + 1
+        told = row.get("chars") or {}
         for name, (d, c) in (row.get("done") or {}).items():
             w.docs[name] = w.docs.get(name, 0) + d
             w.chunks[name] = w.chunks.get(name, 0) + c
+            if name in told:
+                w.chars[name] = w.chars.get(name, 0) + int(told[name])
+                w.chars_chunks[name] = w.chars_chunks.get(name, 0) + c
         if row.get("q"):
             w.query += 1
         elif backlog:

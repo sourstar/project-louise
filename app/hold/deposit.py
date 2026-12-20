@@ -22,6 +22,7 @@ import os
 import secrets
 import shutil
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from pathlib import Path
@@ -411,7 +412,7 @@ def _fsync_write(path: Path, data: bytes) -> None:
 
 
 _write_locks: dict[str, "threading.Lock"] = {}
-_write_locks_guard = __import__("threading").Lock()
+_write_locks_guard = threading.Lock()
 
 
 def _writing(name: str):
@@ -424,7 +425,7 @@ def _writing(name: str):
     with _write_locks_guard:
         lock = _write_locks.get(key)
         if lock is None:
-            lock = _write_locks[key] = __import__("threading").Lock()
+            lock = _write_locks[key] = threading.Lock()
     return lock
 
 
