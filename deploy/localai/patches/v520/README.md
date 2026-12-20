@@ -487,6 +487,35 @@ Not checked here: anything on the node. Owed after the build: the "evicting mode
 while the describer is loaded, the "tracking it again" line when an eviction met a load, never two members of the
 group in `/system`, and the worker's next start.
 
+## An embeddings answer states its tokens: server 0022 (2026-12-20), a candidate
+
+The operator: the speed is shown in tokens a second ("C work on it"), for a collection and for the whole node. The
+unit is the standard one, `usage.prompt_tokens` of an embeddings answer, and the node's answers carried none: the
+backend sets `prompt_tokens` on its `EmbeddingResult` and the HTTP layer of v5.2.0 dropped it.
+
+LocalAI fixed that itself: `1c60b399` on master (its #13671, 2026-12-08), released in v5.3.0 (2026-12-18). 0022 is
+that commit, carried with `git cherry-pick -x` and not changed: `git patch-id --stable` gives `d36ceba72438a967` for
+upstream's commit and for the one in this tree. The mail keeps its author and its trailers, upstream's sign-offs
+among them: they are the humans' who wrote and merged it, and none is added here.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| server (`server-usage.series`) | the same | P1 + 21 | `8ed4caee` (`d00e3bee` before 0022) |
+
+| commit | what it does |
+|---|---|
+| server `0022` | `ModelEmbedding` also returns the prompt tokens the backend reported. `/v1/embeddings` sums them over the request's inputs and returns them as `usage.prompt_tokens`; where the backend counted none it gives no `usage`, as before. The rerank endpoint reads its usage through the generated getters, so a backend that returns none no longer panics. No tokenizer is added and no vector changes: a run, its receipts and every space are as they were. |
+
+Checked here (Go 1.26, tags `nosqlite,purego_utp`, the protobuf files generated as `make protogen-go` does):
+- the 21 patches of `server-groups.series` applied with `git am` onto `238b1cbd` give `d00e3bee`, and 0022 after
+  them `8ed4caee`;
+- `core/backend`, `core/http/endpoints/openai` (upstream's `embeddings_usage_test.go` among its specs),
+  `core/http/endpoints/jina` (its `rerank_usage_test.go`) and `core/http/endpoints/ollama` pass.
+
+Not checked here: anything on the node. Owed after the build, before the swap: one `/v1/embeddings` answer of each
+encoder model carries `usage.prompt_tokens`, through the wrapper too (a batch of n texts states the sum), and the
+calibration gate of each live space passes as before the swap. It leaves the series at the next base: v5.3.0 has it.
+
 ## Q8_0 past the 8-bit kernels through oneDNN (`engine-520-q8-dnn`, 2026-12-12)
 
 `engine-520-speech-vad62` plus `0055`. The operator: "2 first then 3" (`docs/notes/translator-choice.md`, "The engine
