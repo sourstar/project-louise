@@ -2328,6 +2328,42 @@ that adds these lines.
   names it calls, and no more. The rest was München's deploy itself, with
   its snapshot and its way back, and both worked.
 
+**The landing, done** *(2026-12-20, 01:07 UTC; München's report).* The
+fixed tree is deployed — deploy commit 4e885a51, tree ac79ed21: `layout`
+c3997c86 without the two held-back changes — and `main` is c3997c86 since
+the same hour. The gate: 13,655 passed, 46 skipped, none failed (1 h 33
+min). Here, on the same tree, the whole suite: 18,237 passed, 42 skipped,
+1 failed — the child's 20 s timeout under five shards, 12 passed alone.
+
+- *What the node says after it* (München). The worker's container runs
+  `python -m app.worker_guard` and under it `python -m app.worker`, as
+  before. `python -m tools.layout` in the live image: the layout holds, by
+  its own reading of the files, 142 + 15. The log's tags are the ones they
+  were. No traceback in the first 16 minutes. Embedding resumed on the two
+  collections that share the card. The snapshot `@pre-layout-20261219` and
+  the image before the deploy are kept.
+- *Not yet a like-for-like number.* The first 20 minutes against the day
+  before, the same pair on the card: busier (78.4 % against 69 %), less
+  time lost (13.0 s a minute against 18.5), eurlex5 at 8.8 chunks a second
+  against 7.7 — and gutenberg at 3.3 against 11.9. Twenty minutes after a
+  restart, on other documents: figures against text, or a scan still ahead
+  of the stream, would each explain it, and neither is measured. That the
+  embed stage's statements are the ones they were (474 of 474) is an
+  expectation, not the measurement. Asked of München: a full hour of both
+  days, each collection's row and the card's shares, text told from
+  figures. A tenth less, text against text, is a regression of the landing
+  and is taken before anything else.
+- *What the AFTER found that is not the layout's.* `schedule-report
+  --rates` printed nothing: it summed `documents` whole, twice, on every
+  manifest, before its first line, and divided by the seconds asked for
+  while its counts stood a pass apart. Fixed on its own branch
+  (`rates-read-the-live-counts`, 3bb86a17): the live counts, one row a
+  manifest, each rate over the time between its own two readings.
+- *Still owed of the list above, now that it is live:* `sched_report
+  --queries` once on the node (5); `show --card` timed on the largest
+  collections (4); a dry run of each verb that remakes a collection before
+  its first real use, with a snapshot (3).
+
 ## Appendix. The table
 
 `app/layout.toml`. The draft that §4's numbers were counted with is in
