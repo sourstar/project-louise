@@ -425,3 +425,61 @@ waits. What is spent for nothing:
     their first request makes it stand aside again, as it does today after five minutes.
 - **The gate:** A2 (a stop cancels its model's calls; a call with no answer within the watchdog's
   busy bound is cancelled and named) and G1 (§9.1) remove its idle. Nothing else is added.
+
+## 12. Paging, parking and reads from host memory (the operator's questions, 2026-12-20)
+
+**12.1 What the driver moves.** The xe driver (TTM) moves whole BUFFERS, not 4 KiB pages. Our engine
+cuts a model's weights into buffers of at most 2 GiB (model_evict's docstring, measured 11-24). So a
+paged model is partly on the card, ≤ 2 GiB at a time — not all or nothing, but not page by page
+either.
+- A MoE's expert tensors hold all the experts of a layer in one tensor. A buffer therefore holds
+  many experts, and one active expert brings the whole buffer back. The MoE advantage
+  (paged-or-parked.md) is smaller than "only the active experts' pages".
+- The driver brings a buffer back at 2.4–3.4 GiB/s (models-beyond-the-card.md §5.1). A park's
+  return copies at 16.2 GiB/s. Per byte, parking is the faster copy. Today's slow parked returns
+  (11.8 s median) are the card gate's wait (§9.1, G1), not the copy.
+
+**12.2 Who cannot page, and why** (the code and the measurements):
+
+| Case | Why |
+|---|---|
+| Any load while another model computes | Our rule: moving a busy process's memory resets the device (GuC timeout, DEVICE_LOST 11-30). A rule about the moment, not about the model. |
+| A model whose page would take the host below its floor (12 GiB of MemAvailable) | The 35B (23.8 GB) with ~20 GB available on 12-17: it was unloaded instead. |
+| `park: true` models (GGML_SYCL_PARKABLE: today louise-speech-b70, bge-m3) | A parkable buffer is COMMITTED on the device ("0 of 1310 MiB committed" × 19, §1b). Its load does not make the driver page others; it fails. Why the commit does not evict is not read yet. |
+| Memory allocated as GGML_SYCL_USM_SYSTEM | Measured 11-24: such pages do not make room for a neighbour. |
+| Gate twins | `no_page`, by design: their measurement must not page beside the main load. |
+| Embed mode | Pages only what its 30-minute line leaves short, and at most 3 GiB over the card (operator 12-02). |
+| The torch backends (MedCPT rerank, DAR's card copy) | Not measured. |
+
+**12.3 Can a model compute from host memory, silently? NOT KNOWN, and it is not measured.**
+- When a paged buffer is needed, the driver normally moves it back before the job runs. That is
+  the 0.2–0.4 s seen on a small model, and 1.3–1.8 s on the 35B.
+- Where the card cannot take it back, a buffer allowed both placements may stay in system memory
+  (GTT), and the card then reads it across PCIe. Whether xe does that for our buffers, rather than
+  evicting another, failing or waiting, has not been observed either way.
+- It would be silent today. Nothing compares a model's GTT bytes DURING a request with its speed.
+- **M1 (measurement, München's, read-only).** During requests, read each answering process's
+  fdinfo `drm-resident-gtt` and `-vram0`, beside its tokens/s. A model that answered while more
+  than 256 MiB of its rest bytes stayed in GTT is "computed from host memory". Its tokens/s,
+  against its resident median, gives the cost.
+- **M1's rule, once it shows the case exists.** The trace marks the use, and the System page says
+  so, by model.
+
+**12.4 Bring back, or read in place.** The rule is a comparison of two times:
+- bring back: (bytes to bring back ÷ return rate, 2.4–3.4 GiB/s paged, 16 GiB/s parked) + the
+  cost of what is pushed out to make room (its own later return, if it is used again);
+- read in place: bytes read per request × passes ÷ PCIe read rate (≤ the measured 16 GiB/s host
+  to card).
+
+A chat answer reads all its active weights once per token, hundreds of times, so it always brings
+them back. An encoder's single short query reads its weights once, so for one query, reading in
+place can be cheaper than bringing back a large model. That is the only case where in-place
+reads could win.
+
+**The app cannot choose an in-place read today: the driver decides placement.** What the app does
+choose is whether room is made before the request. Making room means parking or paging an idle
+model, so that the driver brings the weights to the card. That is the lever, and the rule above is
+how it should decide. Until M1 measures in-place reads, the default stays: make room, bring the
+weights back. Standard read, not adopted: xe's preferred-location madvise (`DRM_XE_VM_MADVISE`,
+newer kernels) would let a buffer be pinned to VRAM or host. Adopting it needs a kernel and engine
+change, and pays only if M1 shows in-place reads happen.
