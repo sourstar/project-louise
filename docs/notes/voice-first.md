@@ -483,3 +483,53 @@ how it should decide. Until M1 measures in-place reads, the default stays: make 
 weights back. Standard read, not adopted: xe's preferred-location madvise (`DRM_XE_VM_MADVISE`,
 newer kernels) would let a buffer be pinned to VRAM or host. Adopting it needs a kernel and engine
 change, and pays only if M1 shows in-place reads happen.
+
+**12.5 München's readings (admin traces 12-11..20, read-only; time to first output only, since the
+traces carry no tokens/s).** In each pair below, the first figure is with more than 256 MiB above
+the model's floor still in host memory AFTER the answer; the second is with the model whole on the
+card.
+
+| Model | Still partly in host after | Whole on card |
+|---|---|---|
+| 35B (MoE) | **1,376 ms** median, n=78, up to 6.75 GB left out | 2,970 ms, n=176 |
+| bge-m3 | 769 ms | 103 ms |
+| medcpt-query | 426 ms | 66 ms |
+| qwen3-4b | 2,482 ms | 231 ms |
+| nemotron-1b embed | 654 ms | 141 ms |
+| nemotron-1b rerank | 2,831 ms | 1,747 ms |
+
+- **The MoE:** what stays out is what the answer did not touch (its idle experts' buffers). No sign
+  of a slow path.
+- **The dense models pay 5–10×.** A dense pass touches every weight, so bytes still in host AFTER
+  the answer mean one of two things: the weights were READ IN PLACE across PCIe (the silent path of
+  §12.3), or the probe's "after" reading (up to 1 s old) predates the bring-back. The costs fit
+  both: bringing back ~1 GB at 3 GiB/s is ~0.33 s, and bge-m3's gap is 0.67 s. **Not settled.**
+  The live M1 (fdinfo at the start and end of each request, plus tokens/s) settles it. München arms
+  it on the operator's next query session.
+- **Whichever it is, the rule of §12.4 already decides for the dense models.** A query encoder or a
+  reranker met partly paged costs 0.3–1.1 s more. In query mode the room-making should give those
+  models (tier 2, B2) their room before the question needs them, by parking or paging a model the
+  conversation is not using, as it does for chat.
+
+**12.6 THE PARKABLE COMMIT DOES NOT MAKE THE DRIVER PAGE (read in the code, München).** The engine
+patch (0015, `ggml_sycl_parkable_mem::commit`) reserves a virtual range and maps
+`sycl::ext::oneapi::experimental::physical_mem` into it piece by piece. Ordinary weights come from
+the plain device malloc. On an overcommitted card, the plain malloc makes the driver page others
+out; the physical commit fails at its first piece with OUT_OF_DEVICE_MEMORY, and the xe log has no
+eviction line (14:47–14:58). So:
+- **A park: true model's LOAD, AND ITS UN-PARK, need room that is really FREE on the card.** Room
+  made by paging (an overcommitted card) is not enough. This is the 19 speech failures, and it
+  would fail every un-park on a card that paging has filled.
+- **P1 (app, `model_evict`).** For a model whose file says `park: true`, room is made by GIVING BACK
+  — parking or unloading another model (`no_page`, as for a gate's twin) — never by paging. G1's
+  free reading tells whether it is there.
+  - *Pro:* the parkable model loads and returns instead of failing. *Con:* it unloads or parks
+    where paging would have kept everything resident.
+- **P2 (engine), as an alternative:** where the commit is refused, a piece is taken from the plain
+  malloc instead, and the model stays loaded but is no longer parkable.
+  - *Pro:* the load never fails for this reason. *Con:* the model silently loses its park, and an
+    engine patch costs every run its gate.
+- **Recommended: P1.** It is the app's own rule, needs no engine build, and says what it did. P2
+  would hide a choice inside the engine.
+- A deliberate test on a copy (a parkable load into a card filled by paging) confirms the driver
+  side. That is München's, read-only, on the operator's word.
