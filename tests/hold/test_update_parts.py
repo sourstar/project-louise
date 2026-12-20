@@ -193,7 +193,7 @@ def _run_step_ctx(tmp_path, monkeypatch, scan_stats: dict):
     monkeypatch.setattr(collections_mod, "by_name", lambda n: coll)
     monkeypatch.setattr(db, "connect", lambda c: SimpleNamespace(close=lambda: None))
 
-    def scan(con, c, stop=None):
+    def scan(con, c, stop=None, **_kw):           # wait_turn: an operator pass waits its turn (W1)
         update.note_scan(c, scan_stats)
         return scan_stats
     monkeypatch.setattr(discovery, "sync_collection", scan)

@@ -794,6 +794,9 @@ def _finish_completed_acquires(cons, all_collections, last_discover,
             db.log_event(cons[collection.name], "info", "discover",
                          "background fetch finished — scanning")
             stats = discovery.sync_collection(cons[collection.name], collection, stop=worker_shared._stop)
+            if stats.get("busy") and stats.get("interrupted"):
+                # a sister's scan holds the folder (app/engines/scan_share.py): owed
+                _owe_scan(collection.name, f"deferred: {stats['busy']}"[:200])
             if stats.get("added") or stats.get("changed"):
                 db.log_event(cons[collection.name], "info", "discover",
                              f"picked up {stats.get('added', 0)} new, "
@@ -1210,6 +1213,10 @@ def _scan_only(con, collection, reason: str, stop=None) -> None:
         held = worker_shared._AnyStop(stop, worker_shared._parse_held, frozen) if stop is not None else worker_shared._AnyStop(worker_shared._parse_held, frozen)
         db.log_event(con, "info", "discover", f"corpus scan ({reason})")
         stats = discovery.sync_collection(con, collection, stop=held)
+        if stats.get("busy") and stats.get("interrupted"):
+            # A SISTER SCANS THE SAME ORIGIN FOLDER (app/engines/scan_share.py):
+            # not waited for here, owed — deferral, never an error
+            _owe_scan(collection.name, f"deferred: {stats['busy']}"[:200])
         if stats.get("again") and held.fired is None:
             # A WALK THAT ENDED SHORT ON ITS OWN (DiscoverState.again: wikidata's
             # pack pass out of room in its bound, or its pool failed) is asked

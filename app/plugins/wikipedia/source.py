@@ -536,6 +536,21 @@ class WikipediaSource:
     #: line as it is, and no longer rewrites an `origin` (02 §2.7, amended
     #: 2026-11-17)
     ORIGIN_MOVES_ALONE = True
+
+    def unit_files(self, locator: str) -> list[str] | None:
+        """THE FILES A PAGE IS READ FROM: every segment's (the dump, or the
+        archive's parquet, and the page_props unit) — for the held unit's
+        ledger (app/engines/scan_share.py `held_hash`), which keys a hash on
+        their stat. None where a segment names no absolute file."""
+        out = []
+        for seg in str(locator).split(archive.SEG_SEP):
+            head = seg.rpartition(_LOCATOR_SEP)[0]
+            path = head.rpartition(_LOCATOR_SEP)[0]
+            if not path or not os.path.isabs(path):
+                return None
+            out.append(path)
+        return out or None
+
     #: parser 5's records named the run's dated file and byte range, so a
     #: new run re-issued every part; parser 6's name the page (locate.py) and
     #: the update by cadence runs (app/hold/update.py `origin_names_run`:

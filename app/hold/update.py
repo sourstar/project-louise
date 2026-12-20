@@ -916,7 +916,8 @@ def _run_moves(ctx: _Ctx, mk: dict, started: str) -> dict:
                           f"(it reads {getattr(c, 'snapshot', None)})")
         con = db.connect(c)
         try:
-            stats = discovery.sync_collection(con, c, stop=ctx.stop)
+            # an operator pass waits for a sister's scan of the folder (W1)
+            stats = discovery.sync_collection(con, c, stop=ctx.stop, wait_turn=True)
         finally:
             con.close()
         if stats.get("interrupted"):
