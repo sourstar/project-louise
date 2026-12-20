@@ -86,6 +86,15 @@ measured (published figures disagree).
   path reads 2.1 to 3.1 KiB a file (bound 10; a 16-byte leak a record reads 15 more). The test only;
   no app code. Still not named: the one-time 7.6 MiB a long test process builds near the tenth file
   (the estimator stands it; it wants a traceback from inside a gate).
+- **A LOOP'S VARIABLE TOOK THE NAME OF THE MODULE ITS FUNCTION IMPORTS (`an-imported-name-is-bound-once`).**
+  `hold collection refit` imported the reliability module under a short name, closed over it in the
+  function that makes the new Codex, and in its dry run the loop over the files naming the old id
+  took the same name for each file. Nothing read the module after that loop, so nothing failed: one
+  line more below it would have asked a file's path for the module's function. No failure found it;
+  it is the one true "import shadowed by loop variable" pyflakes reports in app/, deploy/ and tools/
+  (its other two are a module imported twice). What is kept: `tests/test_names_are_bound.py` holds
+  every scope to it — a name it imports is bound by nothing else there, by the compiler's symbol
+  table, an optional module's `X = None` aside — and the dry run's files lines have their first test.
 
 ### 2026-12-19
 
