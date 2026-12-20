@@ -20,6 +20,13 @@ measured (published figures disagree).
 
 ### 2026-12-20
 
+- **A STREAMED ANSWER NOW ASKS FOR THE SERVER'S COUNT (`stream_options.include_usage`).** München,
+  2026-12-20: 60 answers of 12-11..20 carry `answer_timings`, and none has prompt or answer tokens.
+  LocalAI v5.x follows OpenAI: a streamed answer's `usage` comes only in a trailer, and only when the
+  request asks for it. `Extra-Usage` alone adds times to a trailer that never came. Now asked, so
+  decode tokens/s = out_tokens / out_ms reaches the trace (M1, voice-first.md §12.5).
+  tests/test_answer_timings.py. Branch `voice-first`.
+
 - **A MODE SWITCH NOTICES THE END OF WHAT IT WAITS FOR WITHIN 0.25 s (W1; operator, 2026-12-20: "I
   agree changing the check from 5 seconds to 0.25 seconds").** `_mode_models` checked every 1 s for an
   answer or a load in flight, and every 5 s for a call running beside the room. It now checks every
