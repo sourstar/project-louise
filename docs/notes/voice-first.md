@@ -639,3 +639,26 @@ that lets R1 page for it. München called the same choice "B" in its message to 
 Tests (when built): R1 picks the cheaper of park and page per model; it never unloads while a
 park or page covers the need; it unloads the 35B only when nothing else can give the room; a
 parkable load is never given a page.
+
+
+**14.1 The known future (operator, 2026-12-20 ~17:20Z, relayed by München, verbatim):** "Louise
+knows what comes next. For instance, I know already which collection have been selected. So
+basically which embedders will be used to process my query. And then when I decide what to park,
+what to page, what to unload, I already know what's likely to come next. So if I have to unload
+something, of course I will unload an embedder that I know already will not be used for my query."
+- `use(m)` in R1 takes the known future first:
+  - a model the live question will use (its selected collections' query encoders and reranker,
+    the chat model, the translation model under Quality, the voice) costs its full bring-back,
+    ordered by how soon it is needed (the chain's `next_use`, Bélády);
+  - a model no live question will use costs its bring-back × the decay of its idle time;
+  - so an encoder of an unselected collection goes before anything the chain still needs.
+- This extends `question_chain.next_use`, which already orders a chain's own models, to every
+  model on the card, through the selected collections.
+
+**14.2 MADLAD over the card in query mode (the operator's answer to §4 B2's open question):** "The
+real question is, do I have system memory to page or park it? Because if I do, then the answer is
+definitely yes, because at some point I will use MATLAB [MADLAD] in query mode."
+- This is already the keeper's rule: `resident.OVER_THE_CARD_IN_QUERY_MODE`, loaded only by paging
+  (`page_only`) and never past the host floor, so "where it cannot page it stays unloaded until it
+  can". It is kept as is. Under R1 it may also be PARKED where its run is admitted.
+- The 12-17 unload of the 35B was not this path (§10.1).
