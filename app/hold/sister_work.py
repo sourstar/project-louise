@@ -35,7 +35,9 @@ WORK: dict[str, tuple[str, str]] = {
                      "discovery's own gate (`taken`, `discovery._looks`) and the old run's unit's from a "
                      "derived ledger under the same rule (`held_hash`); each walks with her own cursor "
                      "(her refs, her deletions)"),
-    "embed-chunks": (TWICE, "W2: text loaded and chunks cut per sister"),
+    "embed-chunks": (SHARED, "app/hold/chunk_text.py take (a document her writer's table holds whole "
+                             "for the same record is taken from there, not cut again; its text stays "
+                             "there, B2: app/engines/chunk_text.py resolve)"),
     "update-run": (SHARED, "app/hold/update.py _records_from; app/hold/parse_share.py update_group "
                            "(the writer builds the run's records once, her sisters take them)"),
     "describe": (SHARED, "app/hold/describer.py carry_across (a reading made once, carried by read_key "

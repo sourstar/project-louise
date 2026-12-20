@@ -873,7 +873,13 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
             f"{root / name}/ (their manifests store paths under it); forgetting it would cut them "
             f"off, and remove the corpus with it. Nothing was removed. First, for each: "
             + "; ".join(f"`louise dev carry {name} {r} --share-origin --yes`" for r in sorted(readers)))
-    from app.hold import text_index
+    from app.hold import chunk_text, text_index
+    # A SISTER READING HER CHUNK TEXTS FROM ITS TABLE (B2, app/hold/chunk_text.py):
+    # refused until each has her texts back — never a NULL text left without
+    # the table it is read from
+    why = chunk_text.depends(root, name, "forget")
+    if why:
+        raise CodexError(why)
     # A SISTER READING ITS TEXT INDEX (app/hold/text_index.py, the static share):
     # one whose placement holds gets the folder by rename at step 2c; more
     # than one, or one withheld, and nothing is removed

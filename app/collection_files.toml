@@ -511,6 +511,23 @@ elsewhere = "another"
 elsewhere_why = "names `<sister>/index`, the language groups this collection's marks are about: lost, every document stays marked indexed over an index that holds none"
 
 [[file]]
+path = "state/chunk-text.json"
+what = "whose vector table this collection's NULL chunk texts are read from: her writing sister's, by her name, and the chunk key they share (B2)"
+writer = "hold.chunk_text"
+kind = "state"
+names = []
+spec = "09 §9.6"
+elsewhere = "another"
+elsewhere_why = "names `<writer>/lance` and her manifest, the sister whose table holds this collection's NULL chunk texts: lost, every such text reads nothing, and a vector is never checked against the text it was made for (a carry writes it at the successor, a forget, rename, carry or refit of the writer refuses while she reads it)"
+
+[[file]]
+path = "state/chunk-text-migrate.json"
+what = "how far B2's migration (or its restore) of this collection's vector table has gone, per table"
+writer = "hold.chunk_text"
+kind = "journal"
+names = []
+
+[[file]]
 path = "state/method.json"
 what = "the method an annotations collection's claims are derived by"
 writer = "hold.annotation_methods"

@@ -534,6 +534,38 @@ test = ["tests/test_text_index.py::test_a_forget_hands_her_sister_s_index_to_its
     "tests/test_text_index.py::test_a_forget_is_refused_while_two_sisters_read_its_index"]
 
 [[ref]]
+name = "shared chunk texts"
+where = "ANOTHER collection's state/chunk-text.json naming this collection as her writer"
+what = "a sister whose NULL chunk texts are read from this collection's vector table (B2, app/hold/chunk_text.py)"
+writer = "app/hold/chunk_text.py"
+by = ["name"]
+[ref.rename]
+does = "refuse"
+why = "the record names the writer by name: renamed, her texts would be read from a table nothing names"
+how = ["app.hold.chunk_text:depends"]
+test = ["tests/test_chunk_text.py::test_a_writer_is_not_renamed_forgotten_carried_or_refit_from_under_her_reader",
+    "tests/hold/test_reads_elsewhere.py::test_a_chunk_text_writer_is_not_renamed_from_under_her_reader"]
+[ref.id_change]
+does = "refuse"
+why = "a refit that cuts the writer's chunks again would leave the reader's texts under ids her table no longer holds; one that keeps the layers keeps every text"
+how = ["app.hold.chunk_text:depends"]
+test = ["tests/test_chunk_text.py::test_a_writer_is_not_renamed_forgotten_carried_or_refit_from_under_her_reader"]
+[ref.successor]
+does = "carry"
+why = "a reader's NULL texts move with her table: the carry that moves it writes her record at the successor"
+how = ["app.hold.chunk_text:carry_record"]
+test = ["tests/test_chunk_text.py::test_a_carry_of_a_reader_carries_the_record_of_where_her_texts_are",
+    "tests/hold/test_reads_elsewhere.py::test_a_re_creation_of_a_chunk_text_reader_reads_where_she_read_through_the_swap",
+    "tests/hold/test_reads_elsewhere.py::test_a_re_creation_of_her_chunk_text_writer_waits_for_her_texts_and_leaves_her_whole"]
+[ref.forget]
+does = "refuse"
+why = "never a NULL text left without the table it is read from: each reader is given her texts back first (`chunk_text.restore`)"
+how = ["app.hold.chunk_text:depends", "app.hold.chunk_text:restore"]
+test = ["tests/test_chunk_text.py::test_a_writer_is_not_renamed_forgotten_carried_or_refit_from_under_her_reader",
+    "tests/test_chunk_text.py::test_restore_gives_her_texts_back_and_removes_her_record",
+    "tests/hold/test_reads_elsewhere.py::test_a_forgotten_chunk_text_writer_is_refused_until_her_reader_holds_her_texts"]
+
+[[ref]]
 name = "acknowledgement through another"
 where = "ANOTHER collection, pinning the same terms text and holding no state/ack.json of its own"
 what = "a collection acknowledged through this one's record (04 §4.4; licensing.state_for's peer rule)"

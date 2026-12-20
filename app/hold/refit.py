@@ -588,6 +588,12 @@ def shared_index_refusal(root, name: str, new: Codex | None = None) -> str | Non
         return (f"{name} reads {mine['dir']}: its identity includes the layers, so a refit of {name} would "
                 f"leave her reading an index cut at the old ones. First: `louise hold collection unshare "
                 f"{name}`; nothing was written")
+    from app.hold import chunk_text
+    why = chunk_text.depends(root, name, "refit")
+    if why:
+        # a refit cuts her chunks again: a sister's NULL texts would be read
+        # under ids her table no longer holds (B2)
+        return why
     reads = text_index.readers(root, name)
     if reads:
         return (f"{', '.join(reads)} read {name}'s text index ({name}/index): its identity includes the "

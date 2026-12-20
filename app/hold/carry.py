@@ -1192,7 +1192,12 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
     if held is None:
         if not sp["manifest"].is_file():
             raise CodexError(f"carry: {from_name} has no manifest at {sp['manifest']}")
-        from app.hold import text_index
+        from app.hold import chunk_text, text_index
+        why = None if copy else chunk_text.depends(root, from_name, "carry")
+        if why:
+            # her table MOVES with a carry that does not copy: never from under a
+            # sister who reads her chunk texts there by her name (B2)
+            raise CodexError(why)
         reads = [] if copy else text_index.readers(root, from_name)
         if reads:
             # its text index MOVES with a carry that does not copy: never from
@@ -1271,6 +1276,12 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
             done[k] = _sister_index(sp[k], tp[k], groups=joins is None)
             continue
         done[k] = _transfer(sp[k], tp[k], copy=copy)
+        if k == "lance":
+            # a reader's NULL texts move with her table: so does the record of
+            # the table they are read from (B2, app/hold/chunk_text.py)
+            from app.hold import chunk_text
+            if chunk_text.carry_record(Path(root), from_name, to_name):
+                done["chunk_text"] = "her record carried"
     if "index" in done and [f.to_dict() for f in src.facets] != [f.to_dict() for f in to.facets]:
         # THE FACETS ARE THE TARGET'S OWN (architecture session, 2026-11-11):
         # the copied index carries the source's facet counts and its marker,

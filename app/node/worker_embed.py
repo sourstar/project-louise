@@ -21,6 +21,13 @@ from app.node import worker_deferrals
 
 
 def _load_chunks(row, collection):
+    # W2, THE CUT ONCE (app/hold/chunk_text.py `take`): a document her writing
+    # sister's table holds whole for this very record is taken from there —
+    # no record read, no parse, no chunking — and its texts stay there (B2)
+    from app.hold import chunk_text
+    taken = chunk_text.take(collection, [row]).get(row["uid"])
+    if taken is not None:
+        return taken
     plugin = collection.plugin_instance()
     # ONE PARSE (docs/notes/one-parse.md): the fresh record where there is one
     from app.engines import parse_journal
@@ -1050,9 +1057,15 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         by its own thread as before (the encoder is its cost, and a group of
         books would sit in memory), and so is one the pool could not cut,
         whose failure stays the document's own."""
-        short = [r for r in group_rows if 0 < (r["chunks"] or 0) <= EMBED_PREPARE_MAX_CHUNKS]
+        # W2 (app/hold/chunk_text.py `take`): what her writing sister's table
+        # holds whole for the same record, in one read for the group, taken
+        # from there and cut by no one — short or long
+        from app.hold import chunk_text
+        taken = chunk_text.take(collection, group_rows)
+        short = [r for r in group_rows if 0 < (r["chunks"] or 0) <= EMBED_PREPARE_MAX_CHUNKS
+                 and r["uid"] not in taken]
         if not short:
-            return {}
+            return taken
         try:
             # ASKED WITHOUT WAITING (2026-12-03, live 17:21Z): what the pool
             # cannot take at once, each thread cuts itself, as before the pool
@@ -1060,8 +1073,8 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             # wikidata documents sat ~5 min behind the pool's room
             got = parallel.chunks_for_rows(collection, short, wait_for_room=False)
         except Exception:   # noqa: BLE001 — each thread cuts its own, as before
-            return {}
-        return {r["uid"]: v for r, (ok, v) in zip(short, got) if ok}
+            return taken
+        return {**{r["uid"]: v for r, (ok, v) in zip(short, got) if ok}, **taken}
 
     # A LONG DOCUMENT THAT DECLARES ITS PEAK IS CUT UNDER THE ADMISSION
     # (2026-12-03, the fourth worker hold: the kernel killed the MAIN process
