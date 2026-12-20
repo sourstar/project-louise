@@ -1,0 +1,188 @@
+# Voice first: the microphone's models never wait, and a question never waits for a ranker
+
+*2026-12-20, architecture. The operator, typed in München's session (~15:23Z), after a stuck
+speech backend blocked every load on the card for 15 minutes:*
+
+> "So in general, if I enable the microphone, then the fucking voice activity detector and speech
+> to text model have to be loaded right away, no matter what. And in query mode, I don't give a
+> fuck, literally, about rankers and embedders if still I have to make my fucking query."
+
+*and earlier the same afternoon: "despite this topic has been discussed many times, I still see
+that the models have not the right priority".*
+
+Two parts. **A** is the defect: one stuck backend stopped every load until an agent killed it,
+which CLAUDE.md forbids ("LOUISE SURVIVES A CRASH WITHOUT AN AGENT"). **B** is the two priority
+rules. A comes first: B gives nothing while one stuck call can still hold the card.
+
+## 1. What happened (München's log, 2026-12-20)
+
+| time (UTC) | what |
+|---|---|
+| 15:01:30 | `louise-speech-b70` load waited 21 s at the card gate |
+| 15:02:09 | BackendLoader starts `llama-cpp-cpu-all … --addr 127.0.0.1:39623` for it |
+| 15:05:09 | ERROR "Transcription failed … question.wav … context canceled": the operator's spoken question, query mode |
+| 15:06:41 | group exclusivity evicts qwen3.6-35b, loads qwen3.5-9b (back to embed mode) |
+| 15:11:30 | WatchDog "Model is busy for too long, killing it" `louise-speech-b70` |
+| 15:12:00 | ERROR shutdown "context deadline exceeded"; then "model is not held by the loader … not tracking it again" |
+| 15:11:42 → 15:21:47 | every load waits the gate's 5 min and is refused, "the device's other models were still computing" (qwen3.5-9b twice, vega-medcpt-query, a TTS) |
+| ~15:21:50 | pid 171779 (ppid 9531, 99 % CPU for 19 min, `/dev/dri` open), killed by München on the operator's yes |
+| 15:27:28, 15:27:48 | loads still refused after 5 min: the holder was `louise-translate-madlad`, pid 116591 (loaded 14:54:54), 86 % CPU for 33 min, no request München could see |
+| 15:30:05 | München kills it; within seconds TTS answers 200 and medcpt-article loads |
+
+Before it: the node's HARDWARE RESET at 14:15:10 ("data fabric sync flood", the third), and
+between 14:47 and 14:58 about ten failed loads of `louise-speech-b70` ("rpc error: code =
+Internal"). `llama-cpp-cpu-all` in both process names is NOT a CPU run: it is the one binary
+upstream ships in every llama.cpp image (`run.sh`; ggml's registry dlopens the SYCL library
+beside it). Both stuck processes were card models, each holding one core for half an hour. That
+is how a SYCL host thread looks while it waits on a queue that never completes. So the likeliest
+first cause is a card left in a bad state by the reset, and the code's part is what follows:
+nothing bounds how long a hung call holds the card.
+
+## 2. Why one stuck call stopped the card: four faults in the server (ours, v520)
+
+Read in `/tmp/la520` (the live tree, 8ed4caee):
+
+1. **THE GATE IS THE LOADER'S, NOT THE CARD'S.** `pkg/model/card_gate.go`: every model this
+   loader starts is card-gated (`cardGatedModel`), a CPU backend too. So the microphone's models —
+   which `app/engines/resident.py` says "run on the CPU and cost the card nothing" — wait at the
+   card gate to LOAD (15:01:30, 21 s), and every call to them counts as "computing on the card",
+   which holds back every card load for up to `LOCALAI_CARD_LOAD_WAIT` (5 min). The gate exists
+   for one hazard (xe moving a computing process's memory resets the GPU). A process with no memory
+   on the card cannot cause that hazard.
+2. **A CALL ENDS WHEN ITS CLIENT GIVES UP, NOT WHEN ITS MODEL IS STOPPED.** The gate's unit is
+   released when the gRPC call returns (`cardGatedClient`, `defer release()`). A call whose request
+   has no deadline, sent to a backend that never answers, holds its unit for as long as the process
+   lives. Stopping the model does not end the call. NOTHING BOUNDS IT, and nothing shows which
+   model holds the gate: München could not see the call that MADLAD's process held.
+3. **THE FORCED STOP WAITS FOR THE MODEL'S LIFECYCLE LOCK FIRST.** `ShutdownModelForce` →
+   `shutdownModel` → `ml.operations.acquireContext(ctx, name, true)` within `forcedShutdownTimeout`
+   (30 s): 15:11:30 → 15:12:00 is exactly that wait running out ("waiting to shut down model …:
+   context deadline exceeded"). Nothing was signalled. HYPOTHESIS, to check against the log: the
+   lock was held by a reload of the same model that was itself waiting at the card gate. That gate
+   was held by the stuck call, and only the stop could have ended the call: a cycle that only the
+   gate's 5-minute bound breaks, and then it starts again.
+4. **A FAILED STOP DROPS A LIVE PROCESS.** `shutdownEvictedStopped`: after the error,
+   `stillResident` asked the STORE, which no longer held the model at that address (the reload had
+   replaced or removed the entry), so the watchdog stopped tracking the address. Nobody tracked the
+   process any more: no busy-killer, no memory reclaimer, no restart. It kept computing until a
+   person killed it.
+
+**Why the transcription kept computing (München's question 1): not known yet; the card hung
+after the reset is the likeliest cause (§1).** Two more candidates, in the code: Our llama.cpp
+backend runs a transcription as a chat completion (`runTranscriptionAsCompletion` → `Predict`).
+`Predict` waits with `rd.wait_for_all([&]{ return context->IsCancelled(); })`, so a cancelled
+call returns and its task is cancelled between batches. A process at 99 % of ONE core for 19
+minutes is neither of those:
+- **(a) the audio's encoding**, one blocking `mtmd` call that checks no cancellation, on the CPU
+  card;
+- **(b) a runaway decode**: the synthetic request leaves the length at the model's default (-1,
+  "the model's stop tokens / EOS handle termination"). An ASR model that loops never stops, and on
+  one thread it fills its context very slowly.
+
+The fix in A4 bounds both.
+
+## 3. A — survives without an agent (server patches, v520 series; München builds on the operator's word)
+
+- **A1. The gate covers the card, and only models that hold memory on it** (the microphone's
+  models where they run on the CPU, as resident.py says they do). A model is card-gated
+  when its backend's processes hold memory on the card, read from their DRM clients
+  (`/proc/<pid>/fdinfo`, `drm-total-*`/`drm-memory-*` > 0). VeGa reads `device` from the same
+  source (09 §9.3), so this is determined, not declared. A LOAD is gated unless the installed
+  backend is a CPU variant (its gallery capability or name: `cpu`). Effect: the microphone's CPU
+  models never wait at the gate and never hold a card load.
+  *Not done: a per-device gate.* The node has one card, and that design would also need each
+  model's device before its load.
+- **A2. A call ends when its model is stopped.** The gated client gives each call a context that
+  is cancelled when the model is stopped, parked or evicted (a `Done` channel on `Model`, closed by
+  `deleteProcess` before anything else). The gate's unit is released when the stop is DECIDED,
+  not when the process dies.
+- **A3. A forced stop signals first and locks after.** The busy-killer (and any forced stop)
+  sends SIGTERM to the process group without the lifecycle lock, then SIGKILL after 5 s. Only then
+  does it take the lock to clean up the store. A load waiting on the lock is then refused (its
+  model is gone) instead of holding the killer.
+- **A4. No live process goes untracked: the reaper.** Every `CHECK` (the watchdog's beat), each
+  child of LocalAI that is a backend (`run.sh`/`grpc-server --addr …`) and whose pid is in no store
+  entry is an ORPHAN: it is said once with its pid, model and CPU time, SIGTERMed, then SIGKILLed
+  after 10 s. A failed stop keeps the address tracked while the pid lives (`ProcessAlive`), and
+  never trusts the store alone. *The standard:* a supervisor reaping what it no longer owns
+  (systemd's `KillMode=control-group`, s6's `s6-svc -k`). *Not adopted:* running each backend in
+  a cgroup of its own and killing the cgroup. That would need LocalAI's launcher to create cgroups;
+  it is worth doing if a backend's grandchildren survive the process group.
+- **A6. The gate says who holds it.** `GET /system` lists the gate's holders: model, pid, the
+  call's kind and since when. A refused load's line names them too, not only "the device's other
+  models were still computing". With A2 and A3 the hold is bounded by the busy timeout plus the
+  5 s of A3. With A6 whatever holds the gate is visible without a guess.
+- **A5. A transcription has an end.** The backend's synthetic request sets `n_predict` from the
+  audio's length: at most `ceil(seconds × 12) + 64` tokens. Speech runs about 2.5 words a second,
+  so this is about 4× the most a person says. When the cut is hit, the answer is flagged and the
+  backend logs it. Nothing that ended normally changes. *Measured: nothing yet.* The factor is to
+  be checked on the node's own clips (`question.wav` among them) before the build.
+
+Tests (Go, `-race`): a CPU model's call does not hold a card load; a stop cancels a call in
+flight and frees the gate at once; a forced stop with the lifecycle lock held by a gated load
+still kills the process; an untracked child is reaped and a tracked one is not; a transcription
+of a looping stand-in stops at its bound.
+
+## 4. B — the operator's two rules
+
+**B1. The microphone opens → VAD and STT are LOADED at once, in every mode, ahead of everything
+else.**
+- Today `transcribe.expect_clip` only PINS them (`speech.hold_ahead`): a pin keeps a loaded
+  model, it loads nothing. In embed mode they are not in the preloaded set, so the first clip
+  paid the load (paging +120 s, then the gate).
+- Change: `expect_clip` also STARTS their warm (`resident._speech_warm`, the same one minimal
+  request) on a thread of its own, at once, in every node mode but paused. It never queues
+  behind the keeper's beat or another warm. With A1 these models are outside the card gate, so
+  nothing on the card makes them wait.
+- In embed mode the encoder keeps the card. VAD and STT are on the CPU and the worker's parse
+  pool yields CPU to them: `dispatch`'s existing activity ping already counts an open microphone
+  as a reader (`/ask/active`).
+- Where a node puts its STT ON THE CARD (to check: `louise-speech-b70`, see §6), B1 makes it a
+  priority load under B2's order.
+
+**B2. Query mode: the question's path first; rerankers and encoders give way.**
+- The tiers in query mode (`resident.TIER_OF`, a table): **1** chat, translation, text to
+  speech, speech to text, voice activity; **2** rerankers, query encoders; **3** document
+  encoders. Today rerankers sit in tier 1 beside speech, and query encoders in tier 2.
+- Room is made from the bottom: query mode pages (`model_evict.rule`). A tier-1 load pages or
+  unloads tier 2 and 3, never the reverse.
+- **A question never waits for a ranker.** Is the reranker loaded when the search needs it? If
+  not, its load starts, and the search waits for it at most `RERANK_WAIT_S`. Past that, the hits
+  go unreranked (the fallback that exists: `reranked: false`) and the page says so. The question
+  goes on. This is a quality decision, so it is the operator's (§7).
+- The query encoder is ON the path (no search without it), so it keeps its place: it loads when
+  the question needs it, but it never takes room from a tier-1 model that is loaded.
+
+## 5. What it changes, by test
+
+| rule | test |
+|---|---|
+| A1–A5 | Go specs in `pkg/model`, as above |
+| B1 | `expect_clip` starts both warms at once in embed, query and custom mode, none when paused, on a thread that does not wait for the keeper |
+| B2 tiers | `resident.TIER_OF` in query mode: speech above rerankers; a tier-1 load pages tier 2 first |
+| B2 wait | a question whose reranker is not loaded within `RERANK_WAIT_S` answers unreranked and says so |
+
+## 6. Owed from the node before the build (München)
+
+1. `louise-speech-b70`'s and the VAD's model YAMLs: on the card or on the CPU? (resident.py says
+   the CPU; the name says the B70.)
+2. Every LocalAI log line naming `louise-speech-b70`, 15:02–15:12. Was there a reload or a load
+   waiting at the gate for it (the hypothesis in §2.3)?
+3. `question.wav`'s length, and the model's `n_predict`/`threads` as loaded.
+4. Whether the card answered normally between the 14:15 reset and 15:30: the speech load's ten
+   "Internal" errors, `dmesg` for xe after the boot. A card hung by the reset needs a reboot rule,
+   not code.
+5. Every live backend's `/proc/<pid>/fdinfo` DRM lines once, to set A1's reading against the real
+   processes: card models > 0, CPU models 0.
+
+## 7. Decision for the operator
+
+**What it is:** in query mode, when a question needs the reranker and it is not loaded, does the
+question wait for it, or go on without it?
+
+| choice | effect | pros | cons |
+|---|---|---|---|
+| A. go on after `RERANK_WAIT_S` = 3 s (recommended) | the answer starts; the hits are as the search fused them; the page says "not reranked" | no question waits for a ranker; your words | that answer's order is worse (titles MRR 0.720 fused against 0.782 with the catalogue rule after the reranker) |
+| B. always wait (today) | the answer waits for the load | the best order every time | a cold reranker costs 5–24 s, and more behind other loads |
+
+If the operator says nothing: A, at 3 s.
