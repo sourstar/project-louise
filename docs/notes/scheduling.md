@@ -846,7 +846,11 @@ metadata too.
   archive pass's time goes (read / lookups / chunking / writes),
   read-only: it replays an already-applied archive shard, so nothing is written.
 - **`python -m tools.sched_report --rates [--seconds 120]`** — per
-  collection, documents per second through rdf, fts and embed, sampled.
+  collection, documents per second through rdf, fts and embed, sampled:
+  the live counts (one row a manifest) read twice, each rate divided by
+  the time between that collection's two readings. Until 2026-12-20 it
+  summed `documents` whole, twice, on every manifest, and said nothing
+  until the first pass ended.
 - **`python -m tools.sched_report --pool`** — parse pool health
   (processes, failures, whether children are disabled).
 - **A thread that has gone quiet rather than erroring**: dump it. From
