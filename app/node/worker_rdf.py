@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from app.engines import parallel, plugin_io
-from app.store import catalog, config, fts, issues as issues_mod
+from app.store import catalog, config, fts, issues as issues_mod, sister_queries as _sq
 from app.node import sizing
 from app.node import worker_shared
 
@@ -187,11 +187,7 @@ def stage_rdf(con, row, collection) -> None:
 
 #: guarded on the reader's row being the one read: the same record version
 #: (hashes and discovery signature), its parse still pending, no error since
-_COPY_PARSE = (
-    "UPDATE documents SET title=?,authors=?,lang=?,subjects=?,bookshelves=?,work=?,"
-    "work_kind=?,work_kind_basis=?,work_kind_v=?,rdf_done=1,updated_at=?{fts} "
-    "WHERE rowid=? AND +uid=? AND content_hash IS ? AND txt_hash IS ? AND path IS ? "
-    "AND mtime IS ? AND size IS ? AND rdf_done=0 AND error IS NULL")
+_COPY_PARSE = _sq.COPY_PARSE
 
 
 def copy_round(con, collection) -> bool:

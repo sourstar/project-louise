@@ -6646,6 +6646,65 @@ def cmd_vectors_source_hashes(a) -> int:
     return 0
 
 
+def cmd_sisters_migrate(a) -> int:
+    """`hold sisters migrate [--apply --confirm-bytes N]` (operator,
+    2026-12-20, choice A; app/hold/sisters_migrate.py): what sisters hold
+    twice held once — SHARD parts and figures stored once under their pieces
+    root, each tree a symlink (B1), and a reading sister's chunk texts read
+    from her writer's table (B2). A dry run by default: the bytes it frees and
+    the peak extra. `--apply` runs it, the node stopped (each collection's
+    write lock is taken; exit 2 while the worker holds one), and only with
+    `--confirm-bytes` equal to the dry run's `freed_bytes`: a deletion is the
+    operator's yes with its size (CLAUDE.md RULE 1). Journaled and resumable:
+    run it again after a stop."""
+    from app.hold import sisters_migrate
+    root = Path(a.root) if a.root else node_create._default_root()
+    names = [n for n in (a.collections or "").split(",") if n] or None
+    if not a.apply:
+        out = sisters_migrate.plan(root, names=names)
+        _print({**out, "dry_run": True,
+                "next": f"louise hold sisters migrate --apply --confirm-bytes {out['freed_bytes']}"
+                        + (f" --collections {a.collections}" if a.collections else "")})
+        return 0
+    if a.confirm_bytes is None:
+        print("louise: `--apply` needs `--confirm-bytes`, the dry run's freed_bytes: a deletion is the "
+              "operator's yes with its size", file=sys.stderr)
+        return 2
+    log = lambda m: print(m, file=sys.stderr)       # noqa: E731
+    try:
+        out = sisters_migrate.apply(root, confirm_bytes=a.confirm_bytes, names=names, log=log,
+                                    lock=lambda n: _take_write_lock(root, n, "hold sisters migrate",
+                                                                    exit_code=2))
+    except sisters_migrate.Refused as e:
+        print(f"louise: {e}", file=sys.stderr)
+        return 2
+    _print(out)
+    return 0
+
+
+def cmd_sisters_unreferenced(a) -> int:
+    """`hold sisters unreferenced [--delete --confirm-bytes N]`: the stored
+    parts no SHARD tree names any more (a forget leaves them), with their
+    size; deleted only with `--delete` and the size the listing gave
+    (CLAUDE.md RULE 1)."""
+    from app.hold import part_store
+    root = Path(a.root) if a.root else node_create._default_root()
+    if not a.delete:
+        found = part_store.unreferenced(root)
+        total = sum(f["bytes"] for f in found)
+        _print({"unreferenced": found, "bytes": total,
+                "next": f"louise hold sisters unreferenced --delete --confirm-bytes {total}" if found else None})
+        return 0
+    found = part_store.unreferenced(root)
+    total = sum(f["bytes"] for f in found)
+    if a.confirm_bytes != total:
+        print(f"louise: the unreferenced parts are {total} bytes now, not {a.confirm_bytes}: list them "
+              f"again and confirm that number; nothing deleted", file=sys.stderr)
+        return 2
+    _print(part_store.delete_unreferenced(root, yes=True))
+    return 0
+
+
 def cmd_vectors_reembed(a) -> int:
     """`hold vectors reembed <collection>`: every vector of the collection
     made again by the encoder that serves it now — for vectors a run made
@@ -10188,6 +10247,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--yes", action="store_true",
                    help="replace an existing baseline (plan a re-embed)")
     p.set_defaults(fn=cmd_embedder_rebaseline)
+
+    sis = nouns.add_parser("sisters", help="what sister collections hold once (02 §2.7): the migration of "
+                                           "what they hold twice, and the stored parts no tree names")
+    sverbs = sis.add_subparsers(dest="verb", required=True)
+    p = sverbs.add_parser("migrate", help="SHARD parts stored once (symlinks) and a reader's chunk texts "
+                                          "read from her writer: a dry run unless --apply")
+    root_arg(p)
+    p.add_argument("--collections", default=None, help="comma-separated (default: every held collection)")
+    p.add_argument("--apply", action="store_true", help="run it (the node stopped)")
+    p.add_argument("--confirm-bytes", type=int, default=None, dest="confirm_bytes",
+                   help="the dry run's freed_bytes: the operator's yes with its size")
+    p.set_defaults(fn=cmd_sisters_migrate)
+    p = sverbs.add_parser("unreferenced", help="stored parts no SHARD tree names, with their size; "
+                                               "--delete with --confirm-bytes")
+    root_arg(p)
+    p.add_argument("--delete", action="store_true")
+    p.add_argument("--confirm-bytes", type=int, default=None, dest="confirm_bytes")
+    p.set_defaults(fn=cmd_sisters_unreferenced)
 
     vecs = nouns.add_parser("vectors", help="this peer's vectors, and the bundles that carry them")
     vverbs = vecs.add_subparsers(dest="verb", required=True)

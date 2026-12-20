@@ -30,6 +30,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from app.store import sister_queries as _sq
+
 from . import parse_share, text_index
 
 #: the uid after which a copying sister's amendments copy resumes
@@ -37,8 +39,7 @@ AMENDMENTS_COPY_KEY = "validity_amendments_copy_cursor"
 #: versions a transaction of the copy
 COPY_WINDOW = 500
 
-_REC = "uid, content_hash, txt_hash, path, mtime, size"
-_W_REC = f"SELECT {_REC}, rdf_done, error FROM documents WHERE uid=?"
+_W_REC = _sq.RECORD_ROW
 _W_AMENDS = ("SELECT target, article, amending, day, kind FROM validity_amendments WHERE stated_by=? "
              "ORDER BY target, article, amending, day, kind")
 
@@ -151,7 +152,7 @@ def _rows(con, uids: list[str]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for i in range(0, len(uids), 500):
         part = uids[i:i + 500]
-        for r in con.execute(f"SELECT {_REC} FROM documents WHERE uid IN ({','.join('?' * len(part))})", part):
+        for r in con.execute(_sq.RECORDS_BY_UIDS.format(marks=",".join("?" * len(part))), part):
             out[r["uid"]] = r
     return out
 
@@ -160,7 +161,7 @@ def _reset(con, uids: list[str]) -> int:
     n = 0
     for i in range(0, len(uids), 500):
         part = uids[i:i + 500]
-        n += con.execute(f"UPDATE documents SET rdf_done=0 WHERE uid IN ({','.join('?' * len(part))})",
+        n += con.execute(_sq.RESET_RDF_BY_UIDS.format(marks=",".join("?" * len(part))),
                          part).rowcount
     return n
 

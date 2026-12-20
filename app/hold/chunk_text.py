@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from app.engines import chunk_text as reads
-from app.store import collection_files as cf
+from app.store import collection_files as cf, sister_queries
 from app.engines.chunk_text import RECORD, TEXT_AT, record_at
 
 #: how long a group stays cached (held files and records change rarely)
@@ -243,8 +243,7 @@ def _writer_marks(root: Path, writer: str, uids: list[str]) -> dict[str, str]:
             part = uids[i:i + 500]
             marks = ",".join("?" for _ in part)
             for uid, ch in con.execute(
-                    f"SELECT uid, content_hash FROM documents WHERE uid IN ({marks}) "
-                    f"AND embed_done=1 AND error IS NULL AND content_hash IS NOT NULL", part):
+                    sister_queries.EMBEDDED_HASHES.format(marks=marks), part):
                 out[uid] = ch
     finally:
         con.close()
@@ -333,8 +332,12 @@ def recut(collection, by_book: dict[int, dict[str, Any]]) -> dict[str, tuple[str
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
     con.row_factory = sqlite3.Row
     try:
-        rows = con.execute(f"SELECT * FROM documents WHERE uid IN ({','.join('?' * len(by_book))})",
-                           [f"{source}:{b}" for b in by_book]).fetchall()
+        keys = [f"{source}:{b}" for b in by_book]
+        rows = []
+        for i in range(0, len(keys), 500):
+            part = keys[i:i + 500]
+            rows += con.execute(sister_queries.ROWS_BY_UIDS.format(marks=",".join("?" * len(part))),
+                                part).fetchall()
     finally:
         con.close()
     plugin = collection.plugin_instance()

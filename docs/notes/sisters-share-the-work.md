@@ -66,6 +66,7 @@ with their text, and a part keeps its pieces root.
   - B1 needs no extra space: the first copy is renamed into the store, on the same filesystem.
   - B2's peak extra is the largest chunks table rewritten without `text`, plus one copy of the text per layer key.
   - München measures the sizes per pool first.
+  - The command (app/hold/sisters_migrate.py): `louise hold sisters migrate` prints the plan (B1 and B2 bytes freed, B2's peak extra, the readers kept apart as OWN) and changes nothing. `--apply --confirm-bytes N` runs it only when N equals the freed bytes the plan computes at that moment (the operator's yes, with its size: RULE 1), each collection under its write lock, B1 first, then B2 per reader; a second run resumes from the journals. `louise hold sisters unreferenced` lists stored parts no tree names; `--delete --confirm-bytes N` deletes them on the same terms.
 
 **ETA for the one sha:** about 10 working days.
 - W1–W7: ~5 days.

@@ -70,7 +70,7 @@ from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from app.store import collection_files as cf
+from app.store import collection_files as cf, sister_queries as _sq
 
 #: a collection's placement, under its `state/`
 PLACEMENT = "text-index.json"
@@ -662,17 +662,7 @@ def parsed_by_writer(collection, uids: Iterable[str]) -> None:
         _parse_queue_of(m).push(uids)
 
 
-_P_COLS = ("rowid AS rid, uid, native_id, content_hash, txt_hash, path, mtime, size, lang, "
-           "fts_done, fts_version")
-#: one reader row by uid, only while its parse is pending
-_P_ROW = (f"SELECT {_P_COLS} FROM documents WHERE uid=? AND in_scope=1 AND rdf_done=0 "
-          f"AND error IS NULL")
-#: a walk window on the integer key (the `+`s keep the scope index out of the plan)
-_P_WALK = (f"SELECT {_P_COLS} FROM documents WHERE rowid>? AND rowid<=? AND +in_scope=1 "
-           f"AND +rdf_done=0 AND error IS NULL ORDER BY rowid LIMIT ?")
-#: what the writer's parse wrote, by uid
-_W_PARSE = ("SELECT uid, content_hash, txt_hash, path, mtime, size, rdf_done, error, title, "
-            "authors, lang, subjects, bookshelves, work FROM documents WHERE uid=?")
+_P_ROW, _P_WALK, _W_PARSE = _sq.PARSE_ROW, _sq.PARSE_WALK, _sq.PARSE_SOURCE
 
 
 def parse_pending_rows(con, collection) -> tuple[list, bool]:
@@ -687,7 +677,7 @@ def parse_pending_rows(con, collection) -> tuple[list, bool]:
         due, start = q.walk_due, q.cursor
     if not due:
         return [], False
-    top = con.execute("SELECT MAX(rowid) FROM documents").fetchone()[0] or 0
+    top = con.execute(_sq.TOP).fetchone()[0] or 0
     end = min(start + WALK_WINDOW, top)
     rows = con.execute(_P_WALK, (start, end, COPY_BATCH)).fetchall() if end > start else []
     reached = int(rows[-1]["rid"]) if len(rows) >= COPY_BATCH else end
@@ -754,8 +744,7 @@ def own_parse(collection, uids: Iterable[str]) -> None:
         walk_parse_again(collection)   # the queue overflowed: the walk finds them again
 
 
-_OWN_ROW = ("SELECT * FROM documents WHERE uid=? AND in_scope=1 AND rdf_done=0 AND error IS NULL "
-            "AND retries<?")
+_OWN_ROW = _sq.OWN_ROW
 
 
 def own_parse_rows(con, collection, n: int, retries: int) -> list:

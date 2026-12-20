@@ -3461,7 +3461,10 @@ only: nothing hashed, signed or moved changes, and every reader opens the
 path it always has. A seed links where it copied; a re-issue replaces its
 own path; a forget removes its own links and says which stored parts no
 tree names any more, with their size; they are deleted only on the
-operator's yes.
+operator's yes (`louise hold sisters unreferenced --delete --confirm-bytes
+N`). Held parts move into the store, and reading sisters' chunk text
+(09 §9.6's REST form) is dropped, by `louise hold sisters migrate`: a dry
+run by default, `--apply --confirm-bytes N` with the node stopped.
 
 A fast drive for derived data (*amended 2026-10-20*, operator: "a cache
 folder on a fast drive, like nvme or ssd, to be used for such
