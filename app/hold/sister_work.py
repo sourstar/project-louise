@@ -38,13 +38,24 @@ WORK: dict[str, tuple[str, str]] = {
     "_maintain_vector_index": (OWN, "her vector table's index, in her own space"),
     "_maintain_catalog": (OWN, "her catalogue, keyed on her own rowids"),
     "_maintain_work_kind": (OWN, "her own rules (app/ask/work_kind.py), from her copied parse"),
-    "_rederive_amendments": (TWICE, "W4: validity amendments re-derived per manifest"),
-    "_rechain_validity": (TWICE, "W4: validity chains rebuilt per manifest"),
-    "roll": (TWICE, "W4: validity's daily roll per manifest"),
-    "_maintain_ask_indexes": (TWICE, "W4: facets and edges per snapshot per sister"),
-    "_verify_cited": (TWICE, "W4: per manifest"),
-    "_refresh_anchor": (TWICE, "W4: per manifest"),
-    "_heal_origin_missing": (TWICE, "W4: per manifest"),
+    "_rederive_amendments": (SHARED, "app/hold/maintain_share.py copy_amendments: a sister's rows at "
+                                     "AMENDMENTS_VERSION copied for the same record version; a copying "
+                                     "sister never re-derives"),
+    "_rechain_validity": (OWN, "her chains, from her own version tables: a Work's chain reads its versions, "
+                               "the closures and every statement on its keys with their stating versions "
+                               "(validity.recompute), so proving a sister's chain hers takes those same reads on "
+                               "both manifests; where her held versions differ (her slices, a copy behind "
+                               "her writer's) it is not the same. The statements it reads are shared (rdf)"),
+    "roll": (OWN, "her `shown` to her day, from her own version tables: the reasons of "
+                  "_rechain_validity, for the few Works a day whose version starts"),
+    "_maintain_ask_indexes": (SHARED, "edges, range and field-value postings and content hashes by the part's "
+                                      "pieces root (app/ask/traverse.py, ranges.py, fieldvalues.py, "
+                                      "app/share/possession.py part_records); the manifest's column facets are "
+                                      "hers (her rows in scope), the vector validity columns hers (her space)"),
+    "_verify_cited": (OWN, "her imported chunks' vectors re-embedded in her own space (03 §3.5 T4)"),
+    "_refresh_anchor": (SHARED, "app/hold/maintain_share.py adopt_anchor: one fetch a day per anchor URL"),
+    "_heal_origin_missing": (OWN, "her documents' errors, keyed on her rowids, for the paths her own stages "
+                                  "noted (one stat a path is the whole common input)"),
 }
 
 

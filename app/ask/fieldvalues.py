@@ -106,11 +106,43 @@ def _drop_part(pcon, part_id: int) -> None:
     pcon.execute("DELETE FROM value_parts WHERE id=?", (part_id,))
 
 
+def _from_sisters(scons, fields: list[str], root: str) -> dict[str, dict[str, Any]]:
+    """The `fields` a sister read from a part of this ROOT — the same bytes,
+    so the same postings (02 §2.7) — in `_read_part`'s shape; a field no
+    sister holds for it is left out (read from the part)."""
+    out: dict[str, dict[str, Any]] = {}
+    for f in fields:
+        def read(c, f=f):
+            p = c.execute("SELECT * FROM value_parts WHERE field=? AND root=? LIMIT 1", (f, root)).fetchone()
+            if p is None:
+                return None
+            return {"records": p["records"], "unparsed": p["unparsed"],
+                    "rows": [tuple(r) for r in c.execute("SELECT value, native_id FROM value_postings WHERE part=?",
+                                                         (p["id"],))]}
+        got = ranges.sister_read(scons, read)
+        if got is not None:
+            out[f] = got
+    return out
+
+
 def index(pcon, facets: list[dict[str, Any]], *, shard_dir: Path, snapshot, snapshot_id: str | None,
-          rows_bound: int, max_distinct: int, stop: Callable[[], bool] | None = None) -> dict[str, dict[str, Any]]:
+          rows_bound: int, max_distinct: int, stop: Callable[[], bool] | None = None,
+          sisters=()) -> dict[str, dict[str, Any]]:
     """Bring each facet's postings to `snapshot`'s parts held here and mark
     them built for `snapshot_id`: `{field: cache entry}` (facets.py writes
-    it). Stopped between parts by `stop` (ranges.Stopped)."""
+    it). Stopped between parts by `stop` (ranges.Stopped). A part a sister
+    (`sisters`: their index dirs) read at the same root is copied from her
+    postings, never read again (`_from_sisters`)."""
+    scons = ranges.open_sisters(sisters)
+    try:
+        return _index(pcon, facets, shard_dir=shard_dir, snapshot=snapshot, snapshot_id=snapshot_id,
+                      rows_bound=rows_bound, max_distinct=max_distinct, stop=stop, scons=scons)
+    finally:
+        ranges.close_all(scons)
+
+
+def _index(pcon, facets: list[dict[str, Any]], *, shard_dir: Path, snapshot, snapshot_id: str | None,
+           rows_bound: int, max_distinct: int, stop: Callable[[], bool] | None, scons) -> dict[str, dict[str, Any]]:
     ensure_schema(pcon)
     held = [s for s in snapshot.shards if (Path(shard_dir) / s.path).is_file()]
     documents = sum(int(s.records) for s in held)
@@ -149,7 +181,10 @@ def index(pcon, facets: list[dict[str, Any]], *, shard_dir: Path, snapshot, snap
             continue
         if stop is not None and stop():
             raise ranges.Stopped(f"{', '.join(wanted)}: the pass was stopped before it finished")
-        got = _read_part(Path(shard_dir) / s.path, wanted)
+        got = _from_sisters(scons, wanted, s.root) if scons else {}
+        left = [f for f in wanted if f not in got]
+        if left:
+            got.update(_read_part(Path(shard_dir) / s.path, left))
         pcon.execute("BEGIN IMMEDIATE")
         try:
             for field in wanted:
