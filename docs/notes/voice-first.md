@@ -570,3 +570,72 @@ Recommended: A. If the operator says nothing: B, today's file.
 microphone's: `model_evict.eligible` sorts the chat model of the current mode after every other
 model. A person's question that needs the 35B protects it already. This puts it last for everyone
 else.
+
+
+## 14. The one rule: the cheapest set of moves to bring back (operator, 2026-12-20 ~17:10Z, relayed by München, verbatim)
+
+"So the options are anyway page or park, whatever fits better. These are the first options before
+unloading. And when you have to resort to unloading, the 35 billion, of course, is the last choice
+for unloading. So to say, if the choice is between unloading the 35 billion or unloading anything
+else, then you unload anything else. I mean, that's the worst scenario, to unload the 35 billions.
+The background is to have the combination that has the lowest cost to bring back what you are
+moving out to make room."
+
+This supersedes §13's fixed order with ONE rule, for EVERY room the app makes:
+- Choose the moves (park, page, or unload, per model) whose total cost to BRING BACK is lowest.
+- Park or page, whichever is cheaper for that model, always before any unload.
+- When an unload is unavoidable, every other model goes before the 35B.
+
+**R1, the cost of a move.** The cost of moving model *m* out in state *s* (parked, paged, cold) is
+`bring_back(m, s) × use(m)`.
+- `bring_back` is the median time to first output when the model was met in that state, measured
+  per model from the admin traces (`tools/measure/paged_or_parked.py`, München's figures of
+  12-20):
+
+  | Model | paged | parked | cold |
+  |---|---|---|---|
+  | bge-m3 | 1,119 | 11,787 (before G1) | 18,043 |
+  | 35B | 2,084 | — | 39,726 |
+  | TTS | 3,187 | — | 10,870 |
+  | qwen3-4b | 2,634 | — | 16,035 |
+  | medcpt-query | 426 | — | 15,715 |
+  | nemotron-1b embed | 886 | — | 22,533 |
+  | nemotron rerank | 2,928 | — | 7,992 |
+
+  Unmeasured, a model's cost is estimated from its size: paged at 3 GiB/s, parked at 16 GiB/s
+  plus 0.3 s, cold at its last measured load. An estimated cost is said as one.
+- `use(m)` weighs how soon the model comes back. A live question's chain uses it next: 1. Used in
+  this conversation (CONVERSATION_S, B3): 1. Otherwise it decays with idle time, as below.
+- **The algorithm is GreedyDual-Size (Cao & Irani, 1997),** the standard for caches whose objects
+  differ in size and in the cost to fetch them again. Each model holds `H = L + cost/size`. The
+  victim is the lowest H. L rises to the victim's H, so idle models age, and a use resets that
+  model's H. Ours adds two constraints on top:
+  1. a park or page is always tried before any unload;
+  2. the chat model of the mode is unloaded only when nothing else can be.
+
+  Not adopted: an optimal solver over all subsets (a knapsack). It pays only with many models to
+  choose from, and a card holds about ten.
+- **Which move a model can take:**
+  - PARK: `park: true` and its run admitted;
+  - PAGE: a plain-malloc model, the load that needs room is a plain malloc too (never for a
+    parkable commit, §12.6), within the host floor, never beside work;
+  - UNLOAD: always.
+
+  A park gives real free memory; a page gives none until the driver moves the bytes.
+
+**What R1 replaces.** `model_evict.eligible`'s order (oldest real use first), the fixed `page`
+rule of query mode, and §13's list all become R1's costs. Every room-making that is not the
+operator's own rule — B3's conversation, embed mode's 30-minute line, the host floor, nothing
+beside work — keeps its constraint. R1 decides only among the moves those constraints leave.
+
+**Measured, and said.** Each room line names the moves chosen and their estimated cost: "parked
+bge-m3 (~0.4 s to bring back), paged medcpt-query (~0.4 s); the 35B kept (39.7 s)". Each later use
+of a moved model records its real cost in the trace, which feeds the table.
+
+**The speech file.** Under R1 the STT's own physical commit still cannot page anyone out (§12.6),
+so its room comes only from parks and unloads. §13's choice A (drop its `park: true`) is the one
+that lets R1 page for it. München called the same choice "B" in its message to the operator.
+
+Tests (when built): R1 picks the cheaper of park and page per model; it never unloads while a
+park or page covers the need; it unloads the 35B only when nothing else can give the room; a
+parkable load is never given a page.
