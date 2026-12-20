@@ -34,7 +34,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..engines import embeddings
+from ..engines import chunk_text, embeddings
 from ..hold import trust_file
 from . import ledger, trust
 
@@ -113,10 +113,15 @@ def _texts_and_vectors(collection, chunk_ids: list[str]) -> dict[str, tuple]:
     if not quoted:
         return {}
     arrow = table.search().where(f"id IN ({quoted})").limit(len(chunk_ids) * 2).to_arrow()
+    # a reading sister's NULL texts (B2), strict: what is re-embedded is the
+    # text the vector was made for, or the chunk is not checked
+    arrow = chunk_text.fill_batch(collection, arrow, strict=True)
     out = {}
     for cid, text, vector in zip(arrow.column("id").to_pylist(),
                                   arrow.column("text").to_pylist(),
                                   arrow.column("vector").to_pylist()):
+        if text is None:
+            continue                      # unresolved: inconclusive, never a pass
         out[cid] = (text, np.asarray(vector, dtype=np.float32))
     return out
 

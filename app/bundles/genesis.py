@@ -37,7 +37,7 @@ import numpy as np
 
 from ..format import chunking
 from ..store import config, db
-from ..engines import embeddings, licensing, parallel, plugin_io
+from ..engines import chunk_text, embeddings, licensing, parallel, plugin_io
 from ..engines.collections import recipe_for
 from . import ledger
 from .checks import check_degenerate, check_structural
@@ -1587,7 +1587,7 @@ def _sample_re_encode(collection, sampled: list[tuple[str, "embeddings.ChunkLike
 _SAME_COLUMNS = ("id", "book_id", "lang", "seq", "chapter", "text", "vector")
 
 
-def unchanged_books(table, rows, natives) -> set[int]:
+def unchanged_books(table, rows, natives, collection=None) -> set[int]:
     """Of `natives`, the documents whose stored rows are exactly `rows`'
     rows for them: the same chunk ids, each with the same lang, seq,
     chapter, text and vector BYTES, and no other row stored. One read by the
@@ -1605,7 +1605,11 @@ def unchanged_books(table, rows, natives) -> set[int]:
         part = ",".join(str(b) for b in books[i:i + 500])
         try:
             at = (table.search().where(f"book_id IN ({part})", prefilter=True)
-                  .select(list(_SAME_COLUMNS)).limit(embeddings._RESUME_SCAN_MAX).to_arrow())
+                  .select(list(_SAME_COLUMNS) + (embeddings._source_select(table) if collection is not None else []))
+                  .limit(embeddings._RESUME_SCAN_MAX).to_arrow())
+            if collection is not None:
+                # a reading sister's NULL texts (B2), strict: compared as stored
+                at = chunk_text.fill_batch(collection, at, strict=True)
         except Exception:                       # noqa: BLE001 — unread: rewrite as before
             return set()
         if at.num_rows >= embeddings._RESUME_SCAN_MAX:
@@ -1741,7 +1745,7 @@ def import_shard(con, collection, archive: GenesisArchive, shard: str, *,
             # the table's version, a small fragment and the vector index
             # (München, 2026-11-01: wikipedia's re-import after the re-cut,
             # 441 commits a minute, net ±0, competing with embedding)
-            same = unchanged_books(table, rows, natives)
+            same = unchanged_books(table, rows, natives, target)
             if same:
                 rows = [r for r in rows if int(r["book_id"]) not in same]
                 natives = [n for n in natives if int(n) not in same]

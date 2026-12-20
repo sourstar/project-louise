@@ -34,6 +34,7 @@ from . import httpc, model_load
 from ..rage import dispatch
 from ..rage import keep as rage_keep
 from ..format import layers as layers_mod
+from . import chunk_text
 from ..hold import runs as hold_runs
 from ..vega import client as vclient
 from ..vega import tag as vtag
@@ -2126,7 +2127,7 @@ def chunk_text_hash(text: str) -> bytes:
     return hashlib.blake2b(text.encode("utf-8"), digest_size=16).digest()
 
 
-def _written_chunks(db, book_id: int) -> dict[str, dict]:
+def _written_chunks(db, book_id: int, collection=None) -> dict[str, dict]:
     """id -> {"text", "vector"} for the vectors this document already has.
 
     Reading the TEXT back is what makes a resume exact: chunk ids are
@@ -2143,10 +2144,26 @@ def _written_chunks(db, book_id: int) -> dict[str, dict]:
         cols = ["id", "text", "vector"] + _source_select(tbl)
         at = (tbl.search().where(_book_filter(book_id))
               .select(cols).limit(_RESUME_SCAN_MAX).to_arrow())
-        return {i: {"text": t, "vector": v, SOURCE_COLUMN: src}
-                for (i, t, v), src in zip(_held_columns(at), _sources_of(at))}
+        out = {i: {"text": t, "vector": v, SOURCE_COLUMN: src}
+               for (i, t, v), src in zip(_held_columns(at), _sources_of(at))}
+        _fill_held(collection, out)
+        return out
     except Exception:   # noqa: BLE001 — a resume is an optimisation
         return {}
+
+
+def _fill_held(collection, rows: dict[str, dict]) -> None:
+    """A reading sister's NULL texts in a read of her rows (id -> {"text",
+    SOURCE_COLUMN, …}), in place, STRICT (app/engines/chunk_text.py): what
+    is reused or carried is the text the vector was made for, or nothing."""
+    if collection is None:
+        return
+    need = {cid: r.get(SOURCE_COLUMN) for cid, r in rows.items() if r.get("text") is None}
+    if not need:
+        return
+    for cid, text in chunk_text.resolve(collection, need, strict=True).items():
+        rows[cid]["text"] = text
+
 
 
 def _source_select(tbl) -> list[str]:
@@ -2219,7 +2236,7 @@ def cross_carry(con, collection, chunks, carry: dict, *, exclude_book: int) -> i
     n = 0
     for h, cid in found.items():
         got = held.get(cid)
-        if got is not None and chunk_text_hash(got[0]) == h:
+        if got is not None and got[0] is not None and chunk_text_hash(got[0]) == h:
             carry[h] = got[1]
             n += 1
     return n
@@ -2323,7 +2340,7 @@ def _by_chunk_id(chunk_ids, collection=None, *, with_text: bool = False) -> dict
     wanted = pa.array(sorted(want), type=pa.string())
     out: dict = {}
     tbl = db.open_table(TABLE)
-    columns = ["id", "text", "vector"] if with_text else ["id", "vector"]
+    columns = ["id", "text", "vector"] + _source_select(tbl) if with_text else ["id", "vector"]
     # In batches: the predicate is a literal string, so a very large IN
     # list is a very large query, and Lance parses it per call.
     books_list = sorted(books)
@@ -2340,6 +2357,10 @@ def _by_chunk_id(chunk_ids, collection=None, *, with_text: bool = False) -> dict
         # rows of 2,560 floats), and turned into lists first they took
         # 8 GB to give back a few (the bakeoff's pool, 2026-11-02, OOM).
         rows = rows.filter(pc.is_in(rows.column("id"), value_set=wanted))
+        if with_text:
+            # a reading sister's NULL texts, strict (B2): `cross_carry` checks
+            # the text's hash against the one it carries by
+            rows = chunk_text.fill_batch(collection, rows, strict=True)
         for r in rows.to_pylist():
             v = list(r["vector"])
             out[r["id"]] = (r["text"], v) if with_text else v
@@ -2589,7 +2610,7 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
         # The version the read below is judged against, taken BEFORE it: a
         # commit between the two is only checked when it need not have been.
         seen = existing.version if existing is not None else 0
-        have = _written_chunks(db, book_id)
+        have = _written_chunks(db, book_id, collection)
     else:
         dtype = held.dtype if held.dtype is not None else _np_dtype_of_recipe(recipe)
         seen = held.seen_of(book_id)
@@ -2619,7 +2640,10 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
         # intact, so every chunk was re-embedded to learn what it already
         # knew — 73 encoder calls where 3 were needed.
         if reuse:
-            carry = {chunk_text_hash(r["text"]): r["vector"] for r in have.values()}
+            # a reader's row whose text her writer no longer holds (B2) carries
+            # nothing: the text its vector was made for is not known
+            carry = {chunk_text_hash(r["text"]): r["vector"] for r in have.values()
+                     if r.get("text") is not None}
         done = set()
     if given:
         # `given`: chunk_id -> vector from an accepted bundle held here that
@@ -2773,7 +2797,9 @@ def _rows_for(book_id: int, lang: str, part: list[dict], recipe, carry: dict,
     return [{
         "id": c["id"], "book_id": book_id, "lang": lang or "und",
         "seq": c["seq"], "chapter": c["chapter"] or "",
-        "text": c["text"],
+        # B2: a chunk taken from her writer's table (`chunk_text.TEXT_AT`,
+        # app/hold/chunk_text.py `take`) keeps its text there, never here
+        "text": None if c.get(chunk_text.TEXT_AT) else c["text"],
         "vector": np.asarray(
             embedded[c["id"]] if c["id"] in embedded
             else carry[chunk_text_hash(c["text"])], dtype=dtype),
@@ -2845,6 +2871,9 @@ def held_chunks(collection, book_ids) -> HeldRead:
         for book, (cid, text, vector), src in zip(books, _held_columns(at), _sources_of(at)):
             by_book.setdefault(int(book), {})[cid] = {"text": text, "vector": vector,
                                                       SOURCE_COLUMN: src}
+    # a reading sister's NULL texts, her writer's (B2; strict: the text the
+    # vector was made for, or none and the chunk is embedded again)
+    _fill_held(collection, {cid: r for rows in by_book.values() for cid, r in rows.items()})
     return HeldRead(by_book, seen, _np_dtype_of_table(tbl))
 
 
@@ -3424,6 +3453,10 @@ def _search_table(collection, vector, k: int, langs, book_ids, validity) -> list
         from app.engines import validity as validity_mod
         q = q.where(validity_mod.lance_where(validity), prefilter=True)
     hits = q.to_list()
+    if stand_in is None:
+        # a reading sister's NULL texts (B2): what a hit SHOWS, lenient
+        # (app/engines/chunk_text.py)
+        chunk_text.fill_rows(collection, hits, strict=False)
     if SOURCE_COLUMN in tbl.schema.names:
         # a hit is what it was before the column: `source_hash` is the embed
         # stage's bookkeeping, never part of an answer (and bytes in a hit
@@ -3460,8 +3493,18 @@ def scan_columns(collection, columns, batch_size: int = 65_536):
     db = _conn(collection)
     if TABLE not in db.table_names():
         return
-    yield from db.open_table(TABLE).to_lance().to_batches(columns=list(columns),
-                                                          batch_size=batch_size)
+    tbl = db.open_table(TABLE)
+    cols = list(columns)
+    reads = "text" in cols and "id" in cols and chunk_text.record(collection) is not None
+    if not reads:
+        yield from tbl.to_lance().to_batches(columns=cols, batch_size=batch_size)
+        return
+    # a reading sister's NULL texts, her writer's (B2), strict: the scan's
+    # caller judges the text the vector was made for
+    extra = [c for c in _source_select(tbl) if c not in cols]
+    for batch in tbl.to_lance().to_batches(columns=cols + extra, batch_size=batch_size):
+        batch = chunk_text.fill_batch(collection, batch, strict=True)
+        yield batch.select(cols) if extra else batch
 
 
 def fragment_count(collection) -> int:
