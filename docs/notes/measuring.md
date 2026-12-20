@@ -345,7 +345,32 @@ docs/notes/architecture-layout.md §11, "The number"). Nothing had regressed.
 - **Read where the queue stands before reading the code.** Four in service
   and four waiting at the gate says the app is not the limit, and that was
   in the first `sched` line.
-- **Tokens are the standard unit and the node cannot read them yet:** an
-  embeddings answer carries no `usage` (the backend sets the count on its
-  gRPC result, LocalAI's HTTP layer drops it). Characters stand in for
-  them (app/rage/card_record.py says what adopting tokens takes).
+- **Tokens are the unit, and the node reads them where the server states
+  them (2026-12-20; operator: chunks a second "is highly misleading because
+  the chunk is not a unit that has the same size across the collections").**
+  An embeddings answer's `usage.prompt_tokens` (Ollama: `prompt_eval_count`)
+  is counted where the answer is read, kept per server, model and collection,
+  and written each second into the card record under its gate. LocalAI
+  v5.2.0 drops the backend's count in its HTTP layer; its own fix (#13671,
+  in v5.3.0) is server patch 0022 of `server-usage.series`, and until that
+  server runs every answer is "untold" and the lines say so.
+  - **Unknown is never zero.** A window's tokens a second is given only
+    where every answer of it stated its tokens; otherwise the row says how
+    many texts did, and gives tokens a text and per request-second over
+    those. Characters stay beside them.
+  - **The whole node, and by how many collections embed.**
+    `schedule-report --throughput` gives the node's tokens a second over a
+    window and sorts its minutes by the number of collections embedding in
+    them. Read a level against the swing of its own minutes (the tenth and
+    the ninetieth): a difference between two levels smaller than that is
+    not one. A level's minutes are those with work waiting all through, no
+    query and every answer stating its tokens; the rest are counted as left
+    out, never averaged in.
+  - **What a token count does not remove.** A token of one encoder is not
+    the work of a token of another: the whole node's line names its
+    encoders, and two windows on different mixes of them are not compared.
+    Long texts run fewer tokens a second than short ones on the same card
+    (a request is padded to its longest text, and attention grows faster
+    than length): read tokens a text beside the rate.
+  - **Not in the record:** what another process embeds (an operator's pass,
+    a question's query in the web process). The record is the worker's.

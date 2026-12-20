@@ -29,6 +29,7 @@ import pyarrow.compute as pc
 
 from . import collections as collections_mod
 from ..store import config, vector_parts
+from ..store import stats as stats_mod          # `stats` is this module's own function, below
 from . import httpc, model_load
 from ..rage import dispatch
 from ..rage import keep as rage_keep
@@ -208,6 +209,34 @@ def _note_run(response, runs: set | None) -> None:
     if runs is not None:
         headers = getattr(response, "headers", None) or {}
         runs.add(headers.get(RUN_HEADER) or None)
+
+
+def stated_tokens(answer) -> int | None:
+    """The tokens an embeddings answer says the encoder evaluated, or None
+    where it says none: `usage.prompt_tokens` of an OpenAI-style answer (the
+    standard; LocalAI returns it from 5.3.0, its #13671, taken from the
+    backend's own count and summed over the request's inputs), or
+    `prompt_eval_count` of Ollama's. A count of zero is none stated: LocalAI
+    before 5.3.0 and a backend that counts nothing answer that way, and no
+    text is embedded as no tokens."""
+    if not isinstance(answer, dict):
+        return None
+    usage = answer.get("usage")
+    n = usage.get("prompt_tokens") if isinstance(usage, dict) else answer.get("prompt_eval_count")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else None
+
+
+def _note_stated(recipe: "collections_mod.EmbedRecipe", batch: list, answer,
+                 seconds: float) -> None:
+    """Count what this answer stated for the collection the thread works
+    for (`dispatch.current`, the name its request held the gate under), on
+    the server and model it asked. Telemetry: it never fails a request."""
+    try:
+        stats_mod.recorder().record_stated(
+            recipe.url, recipe.model or "", dispatch.current()[1] or "-",
+            tokens=stated_tokens(answer), texts=len(batch), seconds=seconds)
+    except Exception:   # noqa: BLE001
+        pass
 
 
 #: One encoder input: a text, or a tokenizer text pair (09 §9.3's `pair`
@@ -542,19 +571,28 @@ def _request_sent(batch: list[Item], timeout: float,
             # its context after this answer (app/rage/keep.py); any other is
             # sent nothing more than before
             with rage_keep.request(recipe.url, recipe.model, ready) as kept:
+                began = time.monotonic()
                 r = _post(recipe, f"{recipe.url}/v1/embeddings",
                           json={**_body(recipe, batch), **kept.body},
                           timeout=timeout, headers=level)
+                took = time.monotonic() - began
                 httpc.raise_for_status(r)
-            data = _parsed(r, recipe, lambda x: sorted(x.json()["data"],
+            answer = _parsed(r, recipe, lambda x: x.json())
+            data = _parsed(r, recipe, lambda x: sorted(answer["data"],
                                                        key=lambda d: d["index"]))
             _note_run(r, runs)
-            return _parsed(r, recipe, lambda x: [d["embedding"] for d in data])
+            vectors = _parsed(r, recipe, lambda x: [d["embedding"] for d in data])
+            _note_stated(recipe, batch, answer, took)
+            return vectors
+        began = time.monotonic()
         r = _post(recipe, f"{recipe.url}/api/embed", json=_body(recipe, batch),
                   timeout=timeout, headers=level)
+        took = time.monotonic() - began
         httpc.raise_for_status(r)
-        vectors = _parsed(r, recipe, lambda x: x.json()["embeddings"])
+        answer = _parsed(r, recipe, lambda x: x.json())
+        vectors = _parsed(r, recipe, lambda x: answer["embeddings"])
         _note_run(r, runs)
+        _note_stated(recipe, batch, answer, took)
         return vectors
 
 
@@ -698,8 +736,10 @@ def _request_vouched(batch: list[Item], timeout: float,
             # inputs and `encoding_format` in this body, nothing else)
             with rage_keep.request(recipe.url, recipe.model,
                                    time.monotonic() if ready is None else ready) as kept:
+                began = time.monotonic()
                 r = _post(recipe, f"{recipe.url}/v1/embeddings", json={**body, **kept.body},
                           timeout=timeout, headers=level)
+                took = time.monotonic() - began
                 if r.status_code >= 400:
                     kept.fail()
         if batched and vclient.is_old_wrapper(r.status_code, r.text):
@@ -717,12 +757,16 @@ def _request_vouched(batch: list[Item], timeout: float,
             f"{r.status_code}); the answer is not taken")
     httpc.raise_for_status(r)
     try:
-        vectors = vclient.unpack(tagged, vclient.parse_response(r.content))
+        packed, answer = vclient.parse_answer(r.content)
+        vectors = vclient.unpack(tagged, packed)
         floats = [vclient.as_floats(v) for v in vectors]
     except vclient.Refusal as e:
         raise ReceiptRefused(f"{recipe.url}: {e}") from None
     except ValueError as e:     # bytes that are not whole float32, a value beyond one
         raise ReceiptRefused(f"{recipe.url}: a vector is not float32: {e}") from None
+    # what the encoder evaluated, vouched or not: it is the card's work, and
+    # an answer asked again is work done twice
+    _note_stated(recipe, batch, answer, took)
     if any(_invalid(v) for v in floats):
         return floats
     try:

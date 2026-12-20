@@ -95,6 +95,21 @@ measured (published figures disagree).
   (its other two are a module imported twice). What is kept: `tests/test_names_are_bound.py` holds
   every scope to it — a name it imports is bound by nothing else there, by the compiler's symbol
   table, an optional module's `X = None` aside — and the dry run's files lines have their first test.
+- **THE SPEED IS IN TOKENS A SECOND, AND THE WHOLE NODE HAS ONE (`speed-in-tokens`; the engine side
+  `an-embeddings-answer-states-its-tokens`).** The operator: chunks a second "is highly misleading
+  because the chunk is not a unit that has the same size across the collections", then "C", then "it
+  is really advisable, highly advisable to have this measure as a global throughput". The count is the
+  encoder server's own (`usage.prompt_tokens`), never a tokenizer of ours: read where the answer is
+  read, kept per server, model and collection, written each second into the card record. Shown: a
+  collection's card (tokens/s; chunks/s only where its server states none), `schedule-report --bench`
+  (tokens a second, a text, per request-second), `--throughput` and the System page (the whole node,
+  and the last day's minutes by how many collections were embedding, each level with its own swing).
+  Unknown is never zero: one answer without tokens and the window has no rate of them. **Amended:**
+  docs/07 `schedule-report` (`--throughput` added, `--bench` says tokens). **Not changed:** the RAGE
+  settings' `measured` record (09 §9.19, `chunks_per_s`) — a format, the operator's to change.
+  **Owed on the node:** LocalAI v5.2.0 drops the count; its own fix is server patch 0022
+  (`server-usage.series`, tree `8ed4caee`), a candidate until built, swapped and the gates passed.
+  Until then every line says "tokens not stated". The peer's Dockerfile follows the node's server.
 
 ### 2026-12-19
 

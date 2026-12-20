@@ -15,21 +15,26 @@ Instruments I1–I3 of docs/notes/gpu-saturation-plan.md, joined:
   second and the characters those chunks carried (`stats.Recorder.sent()`),
   so a window's chunks a second come from the same record as its busy
   share (app/rage/bench.py) — and so do its characters a second, the figure
-  two windows of other documents are compared by.
+  two windows of other documents are compared by;
+- the tokens the encoder said it evaluated (`stats.Recorder.stated()`), per
+  server, model and collection, in the second their answer came: the unit
+  the speed is shown in, for a collection and for the whole node.
 
 ONE LINE A SECOND, JSON, in `<root>/state/card/<UTC date>.jsonl`:
 
     {"t": 1730000000, "q": 0,
      "cards": {"0000:03:00.0": 0.82},
      "gates": {"http://localai:8080": {"running": 4, "waiting": 1,
-                                       "served": {"wikidata": 0.97}}},
+                                       "served": {"wikidata": 0.97},
+                                       "tokens": {"nemotron": {"wikidata": [8112, 16, 0.94]}}}},
      "feed": {"wikidata": {"in": 4, "backlog": 1}},
      "done": {"wikidata": [3, 4]},
      "chars": {"wikidata": 5210}}
 
 `cards` is None for a second the probe never answered for (LATE_S). Only
 gates and feeders with something to say are written. KEEP_DAYS of files are
-kept; at the node's ~300 bytes a line that is about 80 MB at most.
+kept; at the node's ~300 bytes a line that is about 80 MB at most (the
+tokens add some 60 bytes for each collection answered in the second).
 
 `chars` (2026-12-20) is the characters of that second's `done` chunks, its
 own key so that `done` reads as it always did; a second written before it
@@ -48,6 +53,27 @@ and within one collection they follow the tokens closely. Adopting the
 standard takes a patch of that layer in the engine series and a fourth
 figure here, beside the characters; it pays when collections of different
 scripts are compared with each other, which characters do badly.
+
+`tokens` (the same day, operator: "C", tokens a second; then "it is really
+advisable, highly advisable to have this measure as a global throughput")
+IS THAT STANDARD, ADOPTED. Under its gate, per model and collection:
+[tokens, texts, seconds] — the tokens the answers of that second stated
+(`usage.prompt_tokens`), the texts those answers embedded and the seconds
+their requests took — and a fourth number where there is one, the texts
+whose answer stated NO tokens. The fourth is why a reader never mistakes a
+part for the whole: a window's tokens are all of its tokens only where no
+text went untold, and a rate over the window is given only then; tokens a
+text and tokens a request-second are over the answers that stated them and
+hold either way. An answer states its tokens where its server does:
+LocalAI from 5.3.0 (its #13671 returns the backend's own count, VeGa's
+wrapper included), and the node's 5.2.0 series with that commit carried
+(deploy/localai/patches/v520). Before it, every text is untold and the
+characters stand in, as above. They are counted when the ANSWER comes, the
+chunks of `done` when their document is written: over a window both are
+the window's, second by second they are not the same chunks. The model is
+kept because a token of one encoder is not the work of a token of another:
+the whole node's tokens a second says how much text the card took in, and
+is read beside which models it was (app/rage/bench.py `whole`).
 
 A GAP is a second the card was idle (busy under IDLE_BELOW) while some
 collection had work waiting and no query held the claim: the engine had
@@ -109,6 +135,7 @@ class CardRecorder:
                  feeders: Callable[[], dict] | None = None,
                  claim: Callable[[], bool] = dispatch.interactive_active,
                  done: Callable[[], dict] | None = None,
+                 stated: Callable[[], dict] | None = None,
                  fetch: Callable[[str, float | None], dict] = gpu.busy_since,
                  wall: Callable[[], float] = time.time,
                  keep_days: int = KEEP_DAYS) -> None:
@@ -119,6 +146,8 @@ class CardRecorder:
         self._claim = claim
         self._done = done or (lambda: stats.recorder().sent())
         self._done_was: dict[str, tuple[int, ...]] | None = None
+        self._stated = stated or (lambda: stats.recorder().stated())
+        self._stated_was: dict[tuple[str, str, str], tuple] | None = None
         self._fetch = fetch
         self._wall = wall
         self._keep_days = keep_days
@@ -170,6 +199,20 @@ class CardRecorder:
                     # chunks alone) writes no characters: unknown, not zero
                     if len(figures) > 2:
                         chars[name] = int(figures[2]) - int(before[2] if len(before) > 2 else 0)
+        try:
+            now_stated = self._stated()
+        except Exception:   # noqa: BLE001 — telemetry never ends the worker
+            now_stated = None
+        if now_stated is not None:
+            told_was, self._stated_was = self._stated_was, now_stated
+            for key, told in (now_stated.items() if told_was is not None else ()):
+                before = told_was.get(key, (0, 0, 0.0, 0))
+                step = [told[0] - before[0], told[1] - before[1],
+                        told[2] - before[2], told[3] - before[3]]
+                if step[1] > 0 or step[3] > 0:
+                    url, model, name = key
+                    gate = gates.setdefault(url, {"running": 0, "waiting": 0, "served": {}})
+                    gate.setdefault("tokens", {}).setdefault(model or "-", {})[name or "-"] = step
         row = {"t": sec, "q": query, "gates": gates, "feed": feed, "done": done}
         if chars:
             row["chars"] = chars
@@ -209,8 +252,7 @@ class CardRecorder:
             cards = self._cards.get(sec)
             out = {"t": row["t"], "q": row["q"], "cards": cards}
             if row["gates"]:
-                out["gates"] = {u: {**g, "served": {p: round(v, 3) for p, v in g["served"].items()}}
-                                for u, g in row["gates"].items()}
+                out["gates"] = {u: _written(g) for u, g in row["gates"].items()}
             if row["feed"]:
                 out["feed"] = row["feed"]
             if row.get("done"):
@@ -271,19 +313,46 @@ class CardRecorder:
             pass
 
 
+def _written(gate: dict) -> dict:
+    """A gate's entry as its line carries it: the seconds rounded, and of
+    its tokens the fourth number (texts untold) only where there is one."""
+    out = {**gate, "served": {p: round(v, 3) for p, v in gate["served"].items()}}
+    if gate.get("tokens"):
+        out["tokens"] = {
+            model: {name: [t[0], t[1], round(t[2], 3)] + ([t[3]] if t[3] else [])
+                    for name, t in per.items()}
+            for model, per in gate["tokens"].items()}
+    return out
+
+
+def _tokens_copy(tokens: dict | None) -> dict:
+    return {model: {name: list(t) for name, t in per.items()}
+            for model, per in (tokens or {}).items()}
+
+
 def _merge(a: dict, b: dict) -> dict:
-    """Two ticks that fell in one second: served adds up, the rest takes
-    the larger."""
+    """Two ticks that fell in one second: served and the tokens add up, the
+    rest takes the larger."""
     gates = {u: dict(g, served=dict(g["served"])) for u, g in a["gates"].items()}
+    for url, g in gates.items():
+        if g.get("tokens"):
+            g["tokens"] = _tokens_copy(g["tokens"])
     for url, g in b["gates"].items():
         if url not in gates:
             gates[url] = dict(g, served=dict(g["served"]))
+            if g.get("tokens"):
+                gates[url]["tokens"] = _tokens_copy(g["tokens"])
             continue
         mine = gates[url]
         mine["running"] = max(mine["running"], g["running"])
         mine["waiting"] = max(mine["waiting"], g["waiting"])
         for p, v in g["served"].items():
             mine["served"][p] = mine["served"].get(p, 0.0) + v
+        for model, per in (g.get("tokens") or {}).items():
+            for name, t in per.items():
+                have = mine.setdefault("tokens", {}).setdefault(model, {}).setdefault(name, [0, 0, 0.0, 0])
+                for i, v in enumerate(t):
+                    have[i] += v
     feed = {n: dict(f) for n, f in a["feed"].items()}
     for name, f in b["feed"].items():
         mine = feed.setdefault(name, {"in": 0, "backlog": 0})
@@ -349,6 +418,16 @@ class Window:
     #: collection -> the chunks whose characters are recorded: fewer than
     #: `chunks` where the window reaches into a record written before them
     chars_chunks: dict[str, int] = field(default_factory=dict)
+    #: collection -> the tokens its answers stated, the texts of those
+    #: answers, the seconds their requests took — and the texts whose answer
+    #: stated none (`untold`): the tokens are the window's only where it is 0
+    tokens: dict[str, int] = field(default_factory=dict)
+    token_texts: dict[str, int] = field(default_factory=dict)
+    token_seconds: dict[str, float] = field(default_factory=dict)
+    untold: dict[str, int] = field(default_factory=dict)
+    #: model -> its tokens, and collection -> the models that answered it
+    model_tokens: dict[str, int] = field(default_factory=dict)
+    models: dict[str, set] = field(default_factory=dict)
 
     @property
     def busy(self) -> float | None:
@@ -399,7 +478,33 @@ def summarize(rows: Iterable[dict], *, minute: bool = True,
         for g in (row.get("gates") or {}).values():
             for plugin, s in g.get("served", {}).items():
                 w.served[plugin] = w.served.get(plugin, 0.0) + s
+            for model, name, told in stated_of(g):
+                w.tokens[name] = w.tokens.get(name, 0) + told[0]
+                w.token_texts[name] = w.token_texts.get(name, 0) + told[1]
+                w.token_seconds[name] = w.token_seconds.get(name, 0.0) + told[2]
+                if told[3]:
+                    w.untold[name] = w.untold.get(name, 0) + told[3]
+                w.model_tokens[model] = w.model_tokens.get(model, 0) + told[0]
+                w.models.setdefault(name, set()).add(model)
     return [out[k] for k in sorted(out)]
+
+
+def stated_of(gate: dict) -> Iterator[tuple[str, str, tuple[int, int, float, int]]]:
+    """(model, collection, (tokens, texts, seconds, texts untold)) of every
+    entry a gate's `tokens` carries; an entry that is not that shape (a torn
+    or foreign line) is passed over."""
+    tokens = gate.get("tokens")
+    if not isinstance(tokens, dict):
+        return
+    for model, per in tokens.items():
+        if not isinstance(per, dict):
+            continue
+        for name, t in per.items():
+            try:
+                yield model, name, (int(t[0]), int(t[1]), float(t[2]),
+                                    int(t[3]) if len(t) > 3 else 0)
+            except (TypeError, ValueError, IndexError):
+                continue
 
 
 def gpu_time(rows: Iterable[dict], *, card: str | None = None) -> dict[str, list]:

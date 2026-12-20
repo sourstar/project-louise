@@ -173,6 +173,12 @@ def parse_response(body: bytes | str) -> list[list[float] | bytes]:
     """LocalAI's `/v1/embeddings` answer as its vectors in input order: a list
     of numbers each, with `-0` kept negative, or the float32 bytes of a
     base64 `embedding`. A body that is not that shape is a Refusal."""
+    return parse_answer(body)[0]
+
+
+def parse_answer(body: bytes | str) -> tuple[list[list[float] | bytes], dict]:
+    """`parse_response`, and the answer itself beside its vectors: what else
+    it states (its `usage`) is read from the one parse of the body."""
     try:
         doc = json.loads(body, parse_int=_number)
         data = sorted(doc["data"], key=lambda d: d["index"])
@@ -194,7 +200,7 @@ def parse_response(body: bytes | str) -> list[list[float] | bytes]:
             out.append(v)
         else:
             raise Refusal(f"vector {d['index']} is neither numbers nor base64")
-    return out
+    return out, doc
 
 
 def as_floats(vector: list[float] | bytes) -> list[float]:

@@ -12,6 +12,9 @@ measurement, and each one missed what the next had to fix:
     python -m app.louise dev schedule-report --gpu --minutes 15     card busy, gaps, who held it
     python -m app.louise dev schedule-report --bench wikipedia --since 22:32 --until 22:47
                                                                     one collection's BEFORE/AFTER row
+    python -m app.louise dev schedule-report --throughput --minutes 240
+                                                                    the whole node's tokens/s, and by
+                                                                    how many collections embedded at once
     python -m app.louise dev schedule-report --all                  all of the above
 
 Run it INSIDE the worker container (it needs the manifests and the app):
@@ -417,6 +420,22 @@ def bench(collection: str, since: float, until: float, *, card: str | None = Non
         print(f"  record it: {cmd}" if cmd else f"  not a setting's measurement: {rage_bench.why_not_recorded(r)}")
 
 
+def throughput(since: float, until: float, *, card: str | None = None,
+               as_json: bool = False) -> None:
+    """The whole node's tokens a second for a window, and its minutes by
+    how many collections were embedding in them (app/rage/bench.py)."""
+    import json
+    x = rage_bench.whole(since, until, card=card)
+    found, left = rage_bench.levels(since, until, card=card)
+    if as_json:
+        print(json.dumps({"whole": x.to_dict(), "levels": [lv.to_dict() for lv in found],
+                          "left_out": left}))
+        return
+    print(rage_bench.text_whole(x))
+    for line in rage_bench.text_levels(found, left):
+        print(line)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -434,14 +453,18 @@ def main(argv=None) -> int:
                     help="queries + shares + rates + pool + gpu")
     ap.add_argument("--seconds", type=int, default=120, help="rates sampling window")
     ap.add_argument("--bench", metavar="COLLECTION",
-                    help="one collection's row for a window: busy, chunks/s, lost, gaps, alone")
-    ap.add_argument("--since", help="the --bench window's start: HH:MM[:SS] local, ISO, or epoch")
+                    help="one collection's row for a window: busy, tokens/s, chunks/s, lost, gaps, alone")
+    ap.add_argument("--throughput", action="store_true",
+                    help="the whole node's tokens/s for a window, and by how many "
+                         "collections were embedding at once")
+    ap.add_argument("--since", help="the --bench or --throughput window's start: HH:MM[:SS] local, "
+                                    "ISO, or epoch (default: --minutes ago)")
     ap.add_argument("--until", help="its end (default: now)")
-    ap.add_argument("--json", action="store_true", help="--bench as one JSON line")
+    ap.add_argument("--json", action="store_true", help="--bench or --throughput as one JSON line")
     ap.add_argument("collections", nargs="*")
     args = ap.parse_args(argv)
     if not any((args.queries, args.phases, args.rates, args.pool, args.shares,
-                args.gpu, args.all, args.bench)):
+                args.gpu, args.all, args.bench, args.throughput)):
         ap.print_help()
         return 2
     unknown = _unknown(args.collections)
@@ -462,10 +485,13 @@ def main(argv=None) -> int:
         pool_health()
     if args.gpu or args.all:
         gpu(args.minutes, args.card)
-    if args.bench:
+    if args.bench or args.throughput:
         until = parse_when(args.until) if args.until else time.time()
         since = parse_when(args.since) if args.since else until - args.minutes * 60
-        bench(args.bench, since, until, card=args.card, as_json=args.json)
+        if args.bench:
+            bench(args.bench, since, until, card=args.card, as_json=args.json)
+        if args.throughput:
+            throughput(since, until, card=args.card, as_json=args.json)
     return 0 if ok else 1
 
 
