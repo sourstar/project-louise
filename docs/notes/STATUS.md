@@ -41,6 +41,16 @@ measured (published figures disagree).
   nothing the night of the landing: two whole reads of every manifest before its first line, and a
   rate divided by the seconds asked for while its counts stood a pass apart. Not the layout's. Now
   one row a manifest, each rate over the time between its own two readings.
+- **A STEP-SISTER'S RECIPE THROUGH THE TEMPLATE ENDED ON `NameError` (`names-read-are-bound`).**
+  `app/hold/template.py` read `json` and never imported it, since 2026-12-16: `template.from_recipe`
+  on her plugin's recipe raised at the line that copies `step_of`. Nothing reached it — her own
+  verb builds her Codex another way (app/hold/step_create.py) — and no test took the branch, so
+  it stood. Found by reading the tree with pyflakes after the landing, not by a failure. Beside
+  it, names read only by annotations and bound nowhere in six modules (`Any`, `Path`, `threading`,
+  `deque`, `_AnyStop`): harmless while annotations are deferred, and two of them were left by the
+  layout's move of the worker's stages. What is kept: `tests/test_names_are_bound.py` holds every
+  module of app/, deploy/ and tools/ (tools/measure/ aside) to it, by the compiler's symbol tables
+  and the syntax tree; pyflakes is the standard tool and is named there with what adopting it takes.
 
 ### 2026-12-19
 

@@ -17,6 +17,7 @@ bytes, and a peer checking a Codex needs none of the corpus machinery.
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from . import codex as codex_mod
