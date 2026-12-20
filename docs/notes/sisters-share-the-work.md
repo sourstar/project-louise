@@ -60,7 +60,7 @@ nothing hashed, signed or moved changes. Bundles still travel as Parquet
 with their text, and a part keeps its pieces root.
 
 - **B1.** One node-local store per filesystem, `<root>/.parts/<pieces_root>.<ext>`. Each sister's SHARD tree names its part by a symlink, the form `recreate.share_origin` already uses; never a hard link (operator, 2026-11-27). A forget removes her links only. A stored part that no tree names is reported with its size, and deleted only on the operator's yes (RULE 1). Figure containers go the same way.
-- **B2.** Chunk text held once per layer content key, in a text table beside the writing sister's vector table, keyed on the chunk id. Each sister's `chunks` table drops `text`, and every reader of `text` joins on the id. docs/09 §9.6 is amended for the rest form.
+- **B2** (revised 2026-12-20 after München's sizes: wikipedia's `chunks` is 381 GB against 431 GiB free on ssd4). The text store is the WRITING sister's own `chunks` table, which keeps `text` and is never rewritten. A reading sister with the same layer content key drops `text` and joins on the chunk id against the writer's table. A forget of the writer hands her table over, as the text index does, or is refused while a reader depends on it. Only readers are rewritten: the largest is gutenberg-nemo at 43.7 GB, so the peak extra on ssd4 is under 45 GB. A sister whose layers differ cuts different chunks and keeps her own text (OWN). docs/09 §9.6 is amended for the rest form.
 - **Migration.** Runs with the node stopped, as one resumable step with a journal.
   - B1 needs no extra space: the first copy is renamed into the store, on the same filesystem.
   - B2's peak extra is the largest chunks table rewritten without `text`, plus one copy of the text per layer key.
