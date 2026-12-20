@@ -273,3 +273,60 @@ Everything else that loads off the card FAILS, loudly, by name.
 Standard: none fits as a whole. Kubernetes' device plugins and NVIDIA's `--gpus` refuse to start a
 container without its device, which is N1's rule at process level. Not adopted: they assume a
 device per container, and LocalAI starts every backend in one container.
+
+## 9. The memory policy read from 1,821 uses (München, 2026-12-20, `tools/measure/paged_or_parked.py`, admin traces 12-11..20)
+
+Each row gives the time from the ask to the first useful output, median / p90, in ms.
+
+| Model | resident | paged | parked | cold |
+|---|---|---|---|---|
+| vega-bge-m3 | 161 | 1,119 / 2,397 (38) | **11,787 / 18,697 (7)** | 18,043 |
+| 35B chat | 1,316 | 2,084 (135) | — | 39,726 (32) |
+| TTS | — | 3,187 (15) | — | 10,870 (37) |
+| VAD | 38, **p90 1,999**, max 3,544 | — | — | — |
+
+The query encoders are met cold at 15–22 s each.
+
+**9.1 A parked model's return waits at the card gate — that is the ~10 s, read in the code.**
+`park.go` un-parks through `loadOnCard`, the gate's WRITER, so the return waits until no request
+runs on ANY model. In embed mode an encoder batch is always running; in query mode it is the 35B's
+answer stream. Paging is not gated at all (card_gate.go: the driver bringing back a moved-out
+model's memory "the server does not see"), and that is why a paged model comes back in ~1 s while
+a parked one takes ~11 s. The lab's 15.5 ms was measured with nothing else running. The same writer
+preference holds back every request that arrives behind a waiting load or un-park, which is the
+likely cause of VAD's p90 of 2 s while it was resident (row 4).
+- **G1 (server).** The gate exists because a load that needs MORE room than is free makes the
+  driver move a busy process's memory, and that resets the device (§1b's hang is the same family).
+  A load or un-park whose size fits in the card's FREE memory moves nobody. So it takes ONE unit (a
+  reader) and a short fitting-load mutex, so that two fitting loads cannot together overflow. Only
+  a load that does not fit takes the writer side.
+  - Free memory is the xe memory-region query (`DRM_XE_DEVICE_QUERY_MEM_REGIONS`), the reading the
+    app's `gpu_memory.py` already makes. An un-park's size is its parked buffers, which park.go
+    knows.
+  - *Pro:* parked returns should come back to about their copy time, and VAD stops queuing behind
+    loads that fit. *Con:* it relies on the free reading being true at the moment of the load. A
+    load started from outside the server breaks it. Each fitting load also reserves its size until
+    it is done.
+  - *Test:* a gate test shows a fitting un-park passing beside a running request, and a load that
+    does not fit still waiting.
+  - To confirm on the node first: the "A load waited for the device's other models to be idle"
+    lines (≥1 s) for bge-m3's seven parked returns.
+- **B1 changed accordingly.** Once G1 is in, the microphone makes its room by PARKING tiers 2–3,
+  not by unloading them. Their return would then cost a copy instead of 15–22 s, and parking needs
+  no paging copy on a full card. Until G1 is in, B1 stays as §4 wrote it. Parking needs `park:
+  true` in each model's file, which is a YAML change on the operator's word.
+
+**9.2 Cold loads are the tail.** Every unload of a model that comes back costs 10–40 s, where a page
+costs ~1 s and a park (after G1) less. The traces do not say WHO unloaded each model before its
+cold load: LocalAI's idle watchdog, the app's eviction, a concurrency group, a restart, or the
+14:15 reset. The design waits for that column (asked of München). The likely rule, once it is
+read: nothing that comes back within the hour is unloaded while it can be parked or paged above
+the host floor.
+
+**9.3 Two chat models in one group.** The 9B (embed mode) and the 35B (query mode) exclude each
+other, so every switch of mode is a ~40 s cold load (n=12 and n=32). This is the operator's rule
+("Not more than one chat model is loaded at a time, make it permanent"), and the choice goes to the
+operator.
+
+**9.4** The reranker is met paged 198 times of 283 (2.9 s against 1.7 s resident). MADLAD is met
+paged 179 times of 256 (no timing recorded). Both are as the page rule intends.
