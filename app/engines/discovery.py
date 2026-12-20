@@ -213,6 +213,25 @@ class _Progress:
 
 
 def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
+    """`_sync_collection` in its folder's turn (app/engines/scan_share.py,
+    W1): a sister's scan of the same origin folder running here is waited
+    for, and its hashes taken, never read again. `adopt` reads no bytes and
+    takes no turn. A stop while waiting scans nothing: interrupted."""
+    if adopt:
+        return _sync_collection(con, collection, stop=stop, adopt=adopt)
+    from . import scan_share
+    with scan_share.turn(collection, stop,
+                         say=lambda m: db.log_event(con, "info", "discover", f"corpus scan {m}")) as ours:
+        if ours:
+            return _sync_collection(con, collection, stop=stop, adopt=adopt)
+    stats = {"seen": 0, "added": 0, "changed": 0, "missing_txt": 0, "secs": 0.0, "interrupted": True}
+    db.log_event(con, "info", "discover",
+                 f"discovery interrupted (stop requested) while waiting for a sister's scan of the "
+                 f"same origin folder — nothing scanned, resumes next scan {stats}")
+    return stats
+
+
+def _sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
     """Enumerate the corpus and upsert what changed. Streams; commits every
     DISCOVER_BATCH_REFS refs and tells the plugin (DiscoverState.committed,
     on_commit) so its scan cursor can be saved as it goes. `stop` (an
@@ -276,7 +295,7 @@ def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
     # only advanced past containers whose rows are committed.
     counts = {"seen": 0, "added": 0, "changed": 0, "missing": 0,
               "container_errors": 0, "relocated": 0, "resigned": 0, "retired": 0,
-              "superseded": 0, "withdrawn": 0}
+              "superseded": 0, "withdrawn": 0, "hashes_taken": 0}
 
     withdraw = withdrawer(collection)
     # a manifest empty when the scan begins holds no row a new id supersedes
@@ -348,6 +367,9 @@ def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
         stats["superseded"] = counts["superseded"]
     if counts["withdrawn"]:
         stats["withdrawn"] = counts["withdrawn"]
+    if counts["hashes_taken"]:
+        # units whose hash a sister's scan of the same folder gave (W1)
+        stats["hashes_taken"] = counts["hashes_taken"]
     if state.again and not interrupted:
         stats["again"] = str(state.again)[:200]
     if getattr(state, "busy", None) and not interrupted:
@@ -624,12 +646,15 @@ def hash_one(plugin, task: dict) -> tuple[str, str | None]:
     A fetch of the ref that fails raises: the caller then fetches it here, in
     the scan's own process, and meets the same failure the serial scan did."""
     ref = task["ref"]
-    raw = plugin.fetch(ref)
+    # a hash a sister's row gave (`scan_share.taken`): the ref's bytes are
+    # not read again, only the held unit's where that is asked
+    raw_hash = task.get("taken") or plugin.fetch(ref).raw_hash
     held = task.get("held")
-    return raw.raw_hash, (_held_hash(plugin, ref, {"path": held}) if held else None)
+    return raw_hash, (_held_hash(plugin, ref, {"path": held}) if held else None)
 
 
-def _hashes(plugin, collection, need: list) -> dict[str, tuple[str, str | None]]:
+def _hashes(plugin, collection, need: list, now: int | None = None,
+            tally: dict | None = None) -> dict[str, tuple[str, str | None]]:
     """THE HASHES A BATCH NEEDS, ON THE PARSE POOL (CLAUDE.md: multi-threading
     is a must): `uid -> (the ref's raw hash, the held unit's or None)` for
     every `(uid, ref, row)` whose signature moved. A dated dump's next run
@@ -642,7 +667,12 @@ def _hashes(plugin, collection, need: list) -> dict[str, tuple[str, str | None]]
     (`plugin_io.work_span`) and a chunk is decompressed once. In order, one
     answer per ref; a ref whose task failed is left out and fetched by the
     caller in-process. No pool (one process, the tests) or no `collection`
-    (`register`): computed here, the same function."""
+    (`register`): computed here, the same function.
+
+    A SISTER'S HASH FIRST (W1, app/engines/scan_share.py `taken`): a ref whose
+    hash her row over the same folder gives, under this gate's own rule
+    (`_looks` false for her row), is not fetched; only its held unit is, where
+    asked."""
     if not need:
         return {}
     held_too = bool(getattr(plugin, "ORIGIN_MOVES_ALONE", False))
@@ -650,8 +680,27 @@ def _hashes(plugin, collection, need: list) -> dict[str, tuple[str, str | None]]
               "held": (row["path"] if row is not None and held_too and not row["txt_hash"]
                        and row["path"] and row["path"] != ref.locator else None)}
              for uid, ref, row in need]
+    out: dict[str, tuple[str, str | None]] = {}
+    if collection is not None:
+        from . import scan_share
+        order = getattr(plugin, "origin_order", None)
+        theirs = scan_share.taken(collection, need, int(time.time()) if now is None else now,
+                                  looks=lambda ref, row: _looks(order, ref, row))
+        if tally is not None and theirs:
+            tally["hashes_taken"] = tally.get("hashes_taken", 0) + len(theirs)
+        rest = []
+        for t in tasks:
+            h = theirs.get(t["uid"])
+            if h is None:
+                rest.append(t)
+            elif t["held"]:
+                rest.append({**t, "taken": h})
+            else:
+                out[t["uid"]] = (h, None)
+        tasks = rest
+        if not tasks:
+            return out
     if collection is None:
-        out = {}
         for t in tasks:
             # a failure is left out: fetched again by the caller, which raises as before
             with contextlib.suppress(Exception):
@@ -659,7 +708,8 @@ def _hashes(plugin, collection, need: list) -> dict[str, tuple[str, str | None]]
         return out
     from . import parallel
     got = parallel.compute("discover-hash", collection, tasks)
-    return {t["uid"]: tuple(v) for t, (ok, v) in zip(tasks, got) if ok}
+    out.update({t["uid"]: tuple(v) for t, (ok, v) in zip(tasks, got) if ok})
+    return out
 
 
 def _forget_validity(con, uid: str, day: int | None = None) -> None:
@@ -780,7 +830,7 @@ def _decide(con, plugin, batch: list, counts: dict, *, adopt: bool, superseded: 
         if not _carried(order, ref, row, now) and _looks(order, ref, row):
             need.append((uid, ref, row))
     alt_rows = _rows_of(con, [u for us in alts_of.values() for u in us])
-    hashed = _hashes(plugin, collection, need)
+    hashed = _hashes(plugin, collection, need, now, tally=local if "hashes_taken" in local else None)
 
     def racy_hash(uid: str, ref) -> str | None:
         """The hash written beside a NULL (racy) stamp (`_racy`); None for a
