@@ -473,6 +473,62 @@ def read_lock(root: Path, name: str):
         f.close()
 
 
+#: where the figures folders' read locks are kept: beside the collections, one
+#: file per folder, named for its physical identity (`figures_lock`)
+LOCKS_DIR = ".locks"
+
+
+def figures_folder(root: Path, source: str) -> Path:
+    """The folder of her source's figures containers (shard.figures_path)."""
+    return col.shard_dir_of(Path(root), source) / "figures"
+
+
+@contextlib.contextmanager
+def figures_lock(root: Path, source: str, reader: str):
+    """ONE READER PER FIGURES FOLDER AT A TIME (W7 of
+    docs/notes/sisters-share-the-work.md): two step-sisters of one source read
+    one folder, and while one reads, the other would ask the model for the
+    same figures. Keyed on the folder's PHYSICAL identity (its resolved path,
+    `derived.tag`: CLAUDE.md, "caches, cursors and bookkeeping key on
+    physical identity"), never on a name. REUSED: `derived.writing`, the
+    flock(2) every one-writer pass here takes, never waited for — a second
+    reader is told at once (`ReadBusy`) and her turn goes to another
+    producer; she carries what the first read after (describer.carry_across)."""
+    from app.store import derived
+    folder = figures_folder(root, source)
+    lock = Path(root) / LOCKS_DIR / f"figures-read-{derived.tag(folder)}.lock"
+    try:
+        with derived.writing(lock, f"{reader} reads {source}'s figures"):
+            yield
+    except derived.Busy as e:
+        raise ReadBusy(f"waits: {e.holder.get('what') or 'another reader'} now (one reader per figures "
+                       f"folder; what it reads is carried here after)") from None
+
+
+def step_sisters(root: Path, name: str, method: dict[str, Any]) -> list[dsc.Sister]:
+    """The other step-sisters held here whose readings this one may carry
+    (`describer.same_author`: one author, one first reading): their corpus
+    and method. A collection that cannot be read is no sister (a doubt
+    reads)."""
+    from app.engines import collections as collections_mod
+    from .codex import STEP_PLUGIN
+    out: list[dsc.Sister] = []
+    try:
+        held = list(collections_mod.load_all(skip_unreadable=True)[0])
+    except Exception:   # noqa: BLE001 — unlisted: she reads her own
+        return out
+    for c in held:
+        if c.name == name or getattr(c, "plugin", None) != STEP_PLUGIN:
+            continue
+        try:
+            m = _method(col.read(root, c.name))
+        except (CodexError, OSError, KeyError, TypeError):
+            continue
+        if dsc.same_author(method, m):
+            out.append(dsc.Sister(c.name, Path(c.corpus_dir), m))
+    return sorted(out, key=lambda s: s.name)
+
+
 class SlicesUnreadable(CodexError):
     """Her collection file could not be read: what she holds is unknown, so
     nothing is read and no pass begins (Architecture's B1, 2026-12-07)."""
@@ -610,7 +666,7 @@ def read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, v
     and is not a pass over her source: it writes no progress and prunes
     nothing, so the stage's pass and the completeness gate are as they were;
     the stage then carries what it read (the same key)."""
-    with read_lock(root, name):
+    with read_lock(root, name), figures_lock(root, col.step_source(root, col.read(root, name)), name):
         return _read(root, name, corpus_root=corpus_root, server=server, model=model,
                      vega_url=vega_url, batch=batch, get=get, post=post, limit=limit,
                      snapshot=snapshot, slices=slices, only=only)
@@ -643,11 +699,13 @@ def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, 
     describer = dsc.Describer(server, model, m, post=post)
     total = dsc.BatchResult()
     pending: list[dsc.Figure] = []
+    sisters = step_sisters(root, name, m)
 
     def flush() -> bool:
         r = dsc.read_batch(corpus_root, pending, describer, pin=m["config"], config_digest=digest,
                            load_of=lambda: step_create.load_in_force(server, model, vega_url, get=get),
-                           errors_path=errors_path(root, name), again=only is not None)
+                           errors_path=errors_path(root, name), again=only is not None,
+                           sisters=sisters)
         total.written += r.written
         total.carried += r.carried
         total.deferred += r.deferred

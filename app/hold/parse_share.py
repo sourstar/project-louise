@@ -26,6 +26,16 @@ pause ends, the writer's own copy round takes back what her sister parsed
 meanwhile: every member copies from every other before parsing
 (`worker_rdf.copy_round`).
 
+THE SISTERS OF AN UPDATE (W6 of docs/notes/sisters-share-the-work.md):
+`update_group`. While an update runs, each sister moves to the new run on her
+own pass, so the run held is what differs between them for a while: the
+update's group is keyed on the LINEAGE (the parse key without the run held),
+and each records build takes the sisters' records only where they were read
+in the very run it builds (app/hold/update.py `_records_from`). Its writer is
+chosen as the parse's, among the sisters whose update runs (not frozen, not
+paused by the operator, acquiring, updated by the pass); the update keeper's
+own pause is how her locked steps run and leaves her the writer.
+
 Standardized alternative: none fits a node-local choice of one worker among
 peers that share an input; this is a deterministic leader by name, the
 simplest form of a leader election (no election is needed: one process
@@ -45,6 +55,8 @@ GROUP_TTL_S = 10.0
 #: the identity fields that decide how a record is parsed
 PARSE_FIELDS = ("plugin", "origin", "platform_image", "parser", "cleaning_version", "slicing",
                 "validity", "run")
+#: the parse key without the run held: an update's sisters (`update_group`)
+LINEAGE_FIELDS = tuple(f for f in PARSE_FIELDS if f != "run")
 
 
 @dataclass(frozen=True)
@@ -75,14 +87,38 @@ def invalidate() -> None:
         _snap.clear()
 
 
-def parse_key(collection) -> str | None:
+def parse_key(collection, fields: tuple[str, ...] = PARSE_FIELDS) -> str | None:
     """BLAKE2b-128 over what decides a record's parse, or None when no Codex
-    says it (a test's, an annotations collection: nothing to share)."""
+    says it (a test's, an annotations collection: nothing to share).
+    `fields`: LINEAGE_FIELDS for the key of an update's sisters."""
     from . import text_index
     body = text_index._identity_body(collection)
     if body is None:
         return None
-    return text_index._digest({k: body.get(k) for k in PARSE_FIELDS})
+    return text_index._digest({k: body.get(k) for k in fields})
+
+
+def lineage_key(collection) -> str | None:
+    """The parse key without the run held (`update_group`)."""
+    return parse_key(collection, LINEAGE_FIELDS)
+
+
+def _reads_index(c) -> bool:
+    """`c` reads a sister's text index (a writer is chosen among the others
+    first: the index's writer parses already)."""
+    from . import text_index
+    try:
+        ro = text_index.role(c)
+    except Exception:   # noqa: BLE001
+        return False
+    return bool(ro.reader and not ro.withheld)
+
+
+def _first_writer(members, off: set[str]) -> str | None:
+    """THE WRITER, deterministic: the first by name of the members that are
+    not `off` and do not read a sister's index (those after)."""
+    free = sorted((_reads_index(c), c.name) for c in members if c.name not in off)
+    return free[0][1] if free else None
 
 
 def _held() -> list:
@@ -139,19 +175,11 @@ def _compute(collection, held: list | None = None, paused: set[str] | None = Non
         return ALONE
     members = [collection, *sisters]
 
-    def reads(c) -> bool:
-        try:
-            ro = text_index.role(c)
-        except Exception:   # noqa: BLE001
-            return False
-        return bool(ro.reader and not ro.withheld)
-
     if reads_index:
         writer = r.writer
     else:
         paused = _paused() if paused is None else paused
-        free = sorted((reads(c), c.name) for c in members if c.name not in paused)
-        writer = free[0][1] if free else None
+        writer = _first_writer(members, paused)
     order = sorted(sisters, key=lambda s: (s.name != writer, s.name))
     return Group(writer=writer, sources=tuple(Path(s.manifest_path) for s in order),
                  names=tuple(s.name for s in order), index_reader=reads_index)
@@ -203,3 +231,54 @@ def describe(collection) -> dict[str, Any]:
     g = group(collection)
     return {"writer": g.writer, "sisters": list(g.names), "copies": copies(collection),
             "index_reader": g.index_reader}
+
+
+# ---- the sisters of an update (W6) -----------------------------------------
+
+def _update_off(c) -> str | None:
+    """Why `c`'s update does not run now, in words, or None: frozen (07
+    §7.3: only its updates stop), paused by the operator (the update
+    keeper's own pause is how her locked steps run, and ends nothing),
+    acquisition off, a copy held from peers, or not updated by the pass.
+    A store that cannot be read takes no one off."""
+    from ..store import node_state
+    from . import update
+    if getattr(c, "source", "origin") == "shard":
+        return "a copy held from peers"
+    if not getattr(c, "acquire_enabled", True):
+        return "its file turned acquisition off"
+    codex = getattr(c, "codex", None)
+    if codex is None or update.not_updated(codex) is not None:
+        return "not updated by the pass"
+    try:
+        if c.name in node_state.frozen_collections():
+            return "frozen"
+        pause = node_state.pause_of(c.name)
+    except Exception:   # noqa: BLE001 — unreadable: nobody is taken off
+        return None
+    if pause is not None and update.KEEPER_PAUSE_BY not in str(pause.get("by") or ""):
+        return f'paused by "{pause.get("by") or "unnamed"}"'
+    return None
+
+
+def update_group(collection, held: list | None = None) -> Group:
+    """`collection`'s sisters for an UPDATE (module docstring): the held
+    collections with her lineage key, the writer — chosen as the parse's,
+    among those whose update runs — first. ALONE where she has none, or on
+    any doubt (she then builds her own, as before)."""
+    try:
+        key = lineage_key(collection)
+        if key is None:
+            return ALONE
+        held = _held() if held is None else held
+        sisters = [s for s in held if s.name != collection.name and lineage_key(s) == key]
+        if not sisters:
+            return ALONE
+        off = {c.name for c in [collection, *sisters] if _update_off(c) is not None}
+        off.discard(collection.name)        # she runs her update now
+        writer = _first_writer([collection, *sisters], off)
+    except Exception:   # noqa: BLE001 — a doubt builds her own
+        return ALONE
+    order = sorted(sisters, key=lambda s: (s.name != writer, s.name))
+    return Group(writer=writer, sources=tuple(Path(s.manifest_path) for s in order),
+                 names=tuple(s.name for s in order))
