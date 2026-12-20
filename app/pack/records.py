@@ -705,8 +705,8 @@ def iter_keys(path: Path) -> Iterator[dict]:
 # ---- cached single-record access (the reader panel, the packed source) ----
 
 _lock = threading.Lock()
-_indexes: OrderedDict = OrderedDict()      # path -> ShardIndex
-#: (path, k) -> list[bytes], in the process's one read budget (app/engines/backend.py
+_indexes: OrderedDict = OrderedDict()      # (dev, ino) -> (physical key, ShardIndex)
+#: (physical key, k) -> list[bytes], in the process's one read budget (app/engines/backend.py
 #: `READ_CACHE`); it held 16 frames, then 64 MiB of its own
 _frames = read_cache("records frames")
 _MAX_INDEXES = 64
@@ -714,41 +714,64 @@ _MAX_INDEXES = 64
 _index_flights = single_flight.Group()
 
 
+def physical_key(st) -> tuple[int, int, int, int]:
+    """THE FILE A PART'S PATH REACHES, from the `stat` every read takes (it
+    follows a link): its device and inode — sisters name one stored part by
+    two links (B1, app/hold/part_store.py), and their reads share one index
+    and its frames (W5, docs/notes/sisters-share-the-work.md; CLAUDE.md:
+    caches key on physical identity, never a name) — and that file's mtime
+    and size, so every frame is keyed on the very file it was read from. A
+    part replaced at its path (a re-issue: another inode, or a reused one
+    written at another time) is another key, read afresh, never served from
+    the frames of the file it replaced (the content-identity rule's case; a
+    pieces root per read would hash the whole part)."""
+    return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+
+
 def cached_index(path: Path) -> ShardIndex:
-    key = str(path)
-    mtime = Path(path).stat().st_mtime_ns
+    return _cached(path)[1]
+
+
+def _cached(path: Path | str) -> tuple[tuple[int, int, int, int], ShardIndex]:
+    key = physical_key(os.stat(path))
     with _lock:
-        hit = _indexes.get(key)
-        if hit is not None and hit.mtime_ns == mtime:
-            _indexes.move_to_end(key)
-            return hit
+        hit = _indexes.get(key[:2])
+        if hit is not None and hit[0] == key:
+            _indexes.move_to_end(key[:2])
+            return key, hit[1]
     # ONE DECODE PER INDEX AT A TIME (app/format/single_flight.py): a part's index is
     # its every record's uid, decoded from JSON, and the embed stream's
     # threads miss it together as they miss its frames (2026-12-07)
-    return _index_flights.do((key, mtime), lambda: _load_index(path, key, mtime))
+    return key, _index_flights.do(key, lambda: _load_index(Path(path), key))
 
 
-def _load_index(path: Path, key: str, mtime: int) -> ShardIndex:
+def _load_index(path: Path, key: tuple[int, int, int, int]) -> ShardIndex:
     with _lock:
-        hit = _indexes.get(key)               # loaded between the miss and the flight
-        if hit is not None and hit.mtime_ns == mtime:
-            _indexes.move_to_end(key)
-            return hit
+        hit = _indexes.get(key[:2])           # loaded between the miss and the flight
+        if hit is not None and hit[0] == key:
+            _indexes.move_to_end(key[:2])
+            return hit[1]
     index = read_index(path)
     with _lock:
-        _indexes[key] = index
-        _indexes.move_to_end(key)
+        _indexes[key[:2]] = (key, index)
+        _indexes.move_to_end(key[:2])
         while len(_indexes) > _MAX_INDEXES:
             _indexes.popitem(last=False)
-        _frames.forget(lambda k: k[0] == key)
+        # the frames of the file this one replaced: never read again
+        _frames.forget(lambda k: k[0][:2] == key[:2] and k[0] != key)
     return index
 
 
-def cached_frame(path: Path | str, k: int) -> list[bytes]:
-    """Frame k's lines, from the cache when it holds them. `path` may be a
-    str: the records build names a held part per record, and a Path built
-    and rendered for each was ~4 % of its child (2026-11-02); it is made
-    here only on a miss."""
+def cached_frame(path: Path | str, k: int, *, key: tuple[int, int, int, int] | None = None) -> list[bytes]:
+    """Frame k's lines, from the cache when it holds them for THIS file.
+    `path` may be a str: the records build names a held part per record,
+    and a Path built and rendered for each was ~4 % of its child
+    (2026-11-02); it is made here only on a miss. `key`: the part's
+    `physical_key`, from the index the caller just read (`read_record`),
+    else one `stat` here."""
+    if key is None:
+        key = _cached(path)[0]
+
     def load() -> tuple[list[bytes], int]:
         p = Path(path)
         lines = read_frame(p, cached_index(p), k)
@@ -756,16 +779,16 @@ def cached_frame(path: Path | str, k: int) -> list[bytes]:
     # ONE DECODE PER FRAME AT A TIME (app/engines/backend.py `get_or_load`): the
     # embed stream's threads read neighbouring records, so they miss the
     # same frame together
-    return _frames.get_or_load((str(path), k), load)
+    return _frames.get_or_load((key, k), load)
 
 
 def read_record(path: Path, uid: str) -> dict:
-    index = cached_index(path)
+    key, index = _cached(path)
     loc = index.uids.get(uid)
     if loc is None:
         raise KeyError(f"{Path(path).name}: no record {uid}")
     frame, line = loc
-    return json.loads(cached_frame(path, frame)[line])
+    return json.loads(cached_frame(path, frame, key=key)[line])
 
 
 def read_fields(path: Path, uid: str, fields: Sequence[str]) -> dict:

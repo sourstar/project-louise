@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +40,50 @@ SAMPLE_EVERY = 1000
 MARK = "record-source-mismatch.json"
 
 _lock = threading.Lock()
-_stats = {"record": 0, "parsed": 0, "sampled": 0, "mismatch": 0}
+_stats = {"record": 0, "parsed": 0, "sampled": 0, "mismatch": 0, "sampled_by_a_sister": 0}
+
+#: SAMPLED RECORDS ALREADY FOUND EQUAL TO THEIR PARSE, per process (W5,
+#: docs/notes/sisters-share-the-work.md): sisters hold one record — the same
+#: uid, origin bytes (`origin_hash`), content (`content_hash`) and parser —
+#: and read one origin (`recreate.share_origin`), so its sampled parse gives
+#: one answer; the second sister takes the first's instead of parsing again.
+#: Only a MATCH is kept: a mismatch stops its own collection, and a sister
+#: finds hers by her own parse. Bounded, oldest out.
+_verified: "OrderedDict[tuple, None]" = OrderedDict()
+_VERIFIED_MAX = 65_536
+
+
+def _verdict_key(collection, rec: dict) -> tuple | None:
+    """What decides the sampled parse's answer for this record: None where
+    the record or the Codex does not say all of it (then it is parsed)."""
+    codex = getattr(collection, "codex", None)
+    parser = getattr(codex, "parser", None)
+    got = (getattr(parser, "id", None), getattr(parser, "version", None),
+           getattr(codex, "cleaning_version", None), getattr(codex, "plugin", None),
+           rec.get("uid"), rec.get("origin_hash"), rec.get("content_hash"))
+    return None if any(v is None for v in got) else got
+
+
+def _already_verified(collection, rec: dict) -> bool:
+    key = _verdict_key(collection, rec)
+    if key is None:
+        return False
+    with _lock:
+        if key in _verified:
+            _verified.move_to_end(key)
+            _stats["sampled_by_a_sister"] += 1
+            return True
+    return False
+
+
+def _remember_match(collection, rec: dict) -> None:
+    key = _verdict_key(collection, rec)
+    if key is None:
+        return
+    with _lock:
+        _verified[key] = None
+        while len(_verified) > _VERIFIED_MAX:
+            _verified.popitem(last=False)
 
 
 def stats() -> dict:
@@ -206,7 +250,7 @@ def sections_and_source(collection, row, parse) -> tuple[list[tuple], str | None
         _count("parsed")
         return parse()
     got = [tuple(s) for s in rec.get("sections") or []]
-    if _sampled(row["uid"]):
+    if _sampled(row["uid"]) and not _already_verified(collection, rec):
         _count("sampled")
         parsed, source = parse()
         parsed = [tuple(s) for s in parsed]
@@ -214,6 +258,7 @@ def sections_and_source(collection, row, parse) -> tuple[list[tuple], str | None
             _count("mismatch")
             _stop(collection, row["uid"], got, parsed)
             return parsed, source
+        _remember_match(collection, rec)
     _count("record")
     return got, rec.get("content_hash")
 
@@ -250,7 +295,7 @@ def title_sections_and_source(collection, row, plugin, *, pair: bool
         _count("parsed")
         return parse()
     got = [tuple(s) for s in rec.get("sections") or []]
-    if _sampled(row["uid"]):
+    if _sampled(row["uid"]) and not _already_verified(collection, rec):
         _count("sampled")
         title, parsed, source = parse()
         parsed = [tuple(s) for s in parsed]
@@ -258,6 +303,7 @@ def title_sections_and_source(collection, row, plugin, *, pair: bool
             _count("mismatch")
             _stop(collection, row["uid"], got, parsed)
             return title, parsed, source
+        _remember_match(collection, rec)
     _count("record")
     return rec.get("title"), got, rec.get("content_hash")
 
