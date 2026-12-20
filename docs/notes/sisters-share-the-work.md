@@ -71,3 +71,18 @@ with their text, and a part keeps its pieces root.
 - B1: ~1.5 days.
 - B2: ~2.5 days.
 - Migration: ~1 day.
+
+### Measured (München, 2026-12-20, read-only; files in /root/measure/sisters-space/ on the node)
+
+- **B1, tank** (2.1 TiB free). Same-path duplicate bytes across the true sister pairs: **~298 GB**, with Normattiva counted once.
+  - wikipedia/-nemo: 81.6 GB.
+  - gutenberg/-nemo: 111.0 GB, of which 101.9 GB are figures.
+  - EUR-Lex5/eurlex5-nemo-1024: 99.7 GB, of which 90.8 GB are figures.
+  - Normattiva and its two sisters: 2.2 GB each; legi_F 1.2 GB; NeuRIS 39 MB.
+  - A same path is not proof of the same bytes. The store keys on `pieces_root`, so only parts that are really identical collapse.
+- **B2, ssd4** (431 GiB free). `text` in the reading tables, Arrow uncompressed (the bytes on disk are smaller):
+  - gutenberg-nemo 20.8 GB, normattiva-nemo-1024 9.8, Normattiva-DAR 6.8, eurlex5-nemo-1024 3.6, legi_f-nemo-1024 2.3, neuris-nemo-1024 0.1;
+  - wikipedia-nemo 0.05 GB now, ~75 GB once fully embedded (wikipedia's own `text` is 75.7 GB).
+  - What B2 saves on ssd4 is therefore **~43 GB now, ~120 GB at wikipedia-nemo's completion**.
+  - Only readers with the same layer content key are eligible. The migration's dry run computes the key from each Codex and lists the ones that differ as OWN. Row counts cannot decide it: a reader may be partly embedded, and eurlex5-nemo-1024 has 2.94 M rows against EUR-Lex5's 0.13 M.
+- **Verdict: go on both.** The space saved is 298 GB on tank and up to 120 GB on ssd4, against a peak extra under 45 GB on ssd4 during B2. Neither is close to a pool's free space.
