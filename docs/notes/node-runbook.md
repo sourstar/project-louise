@@ -59,6 +59,29 @@ Read first: `CLAUDE.md` (the rules), `docs/notes/STATUS.md` (where things stand)
   link: idle-context-brief.md §6 "What the spill costs". The
   iGPU is `0000:13:00.0`. `/dev/dri/cardN` numbers can swap across reboots (§12):
   always check by PCI address.
+  - **THE B70'S FIRMWARE COMES FROM A PREINIT SCRIPT, NOT FROM TRUENAS**
+    (operator, 2026-12-11, option B, set before the upgrade to 27.0.0).
+    TrueNAS 27.0.0 shipped without the i915/xe firmware packages
+    (NAS-145691): `/lib/firmware/xe/bmg_*` does not exist on the node, and
+    without `xe/bmg_guc_70.bin` the card does not initialize.
+    - The script `/mnt/tank/firmware-xe/intel-b70-guc.sh` (PREINIT, enabled)
+      sets `firmware_class.path=/mnt/tank/firmware-xe`, which holds
+      `xe/bmg_guc_70.bin` (70.72.1) and `xe/bmg_huc.bin`, then reloads xe so
+      that it asks for its firmware again. There is no `bmg_dmc.bin`, and none
+      is needed: `kernel_extra_options` has `xe.probe_display=0` (no display).
+      The script uses absolute paths because 27.0.0 no longer passes
+      middlewared's environment to init scripts. Its header records the same.
+    - Check (read 2026-12-19, 27.0.0, kernel 6.18.65-production+truenas):
+      debugfs `gt0/uc/guc_info` reads `GuC firmware: xe/bmg_guc_70.bin,
+      status: RUNNING, wanted 70.49.4, found 70.72.1`. After any reboot,
+      upgrade or reinstall, read it again. A card with no GuC running serves
+      nothing.
+    - TrueNAS 27.0.1 (2026-12-15, kernel 6.18.67) puts the Intel firmware
+      packages back. The script's path is searched first, so on the B70 the
+      firmware stays 70.72.1 either way: the image's copy becomes a fallback.
+      Keep the script until the image's version is measured on the card. The
+      upgrade is the operator's decision: a new kernel means every encoder
+      run on the card goes through the gate again (invariant 12).
 - **Pools**:
   - `ssd4` (NVMe, **not redundant**): Louise's app and data (`/mnt/ssd4/apps/louise-rag`);
   - `ssd5` (**not redundant**): LocalAI's models (`/mnt/ssd5/apps/localai/models`);
