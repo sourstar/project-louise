@@ -533,3 +533,40 @@ eviction line (14:47–14:58). So:
   would hide a choice inside the engine.
 - A deliberate test on a copy (a parkable load into a card filled by paging) confirms the driver
   side. That is München's, read-only, on the operator's word.
+
+
+## 13. B1 corrected by the operator (2026-12-20 ~17:05Z, relayed by München, verbatim)
+
+"Hey, maybe I've been too abrupt. So when I said that when the microphone is activated to make room
+for the voice activity detector and the speech to text, other models have to be unloaded. No, do not
+unload the models as long as you can either page or park them. And of course, because of the cost,
+unloading the 35 billion is really the last resort. You literally unload anything else before
+reaching that point. If you have to, of course. That's it."
+
+**B1, as it now stands.** The microphone opens, and VAD and STT load at once, in every mode. Their
+room is made in this order:
+1. park every idle model that can park;
+2. page what can page, within the host floor;
+3. only then unload, oldest use first, **the chat model (the 35B) after every other model.**
+
+This replaces §4's "unloads tiers 2–3" and §9.1's "until G1, unload".
+
+**The catch, from §12.6.** louise-speech-b70 is itself `park: true`. Its weights are committed as
+physical memory, and that commit does not make the driver page anyone out. So step 2 cannot make
+room for the STT: only steps 1 and 3 can. Paging does work for the VAD (plain malloc). As things
+stand, on a card full of idle non-parkable models, the STT's room is made by unloading. The
+operator's order is kept, but its middle step does nothing for this one model.
+
+**The choice this leaves (the operator's): the speech model's file.**
+
+| | Pros | Cons |
+|---|---|---|
+| **A. Take `park: true` off louise-speech-b70** (a YAML change) | Its load pages others like any plain model: steps 1–2 make its room and nothing is unloaded | It can no longer be parked. It is 1.3 GB, so parking it saved little. It is a new run of the model, so its gate runs again. |
+| B. Keep it parkable | No YAML change | Its room needs truly free memory: parking others, then unloading. The 19 failures of 14:47 become unloads instead. |
+
+Recommended: A. If the operator says nothing: B, today's file.
+
+**The 35B last, everywhere.** The same order holds for every room the app makes, not only the
+microphone's: `model_evict.eligible` sorts the chat model of the current mode after every other
+model. A person's question that needs the 35B protects it already. This puts it last for everyone
+else.
