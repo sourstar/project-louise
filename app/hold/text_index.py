@@ -656,7 +656,7 @@ def parsed_by_writer(collection, uids: Iterable[str]) -> None:
         pass
     root = _root_of(collection)
     if root is not None and not role(collection).reader:
-        to |= {str(root / m / "state" / "manifest.sqlite") for m in readers(root, collection.name)}
+        to |= {str(cf.at(root / m, "state/manifest.sqlite")) for m in readers(root, collection.name)}
     to.discard(str(collection.manifest_path))
     for m in sorted(to):
         _parse_queue_of(m).push(uids)

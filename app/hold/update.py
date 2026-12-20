@@ -1007,10 +1007,11 @@ def _sister_not_taken(ctx: _Ctx, name: str, run_: str) -> str | None:
     not there FAILS the step, never builds something else."""
     from app.engines import collections as collections_mod
     from . import seed
+    from app.store import collection_files
     her = collections_mod.by_name(name)
     if her is None or getattr(her, "codex", None) is None:
         return "not held here"
-    if Path(her.manifest_path).resolve() != (ctx.root / name / "state" / "manifest.sqlite").resolve():
+    if Path(her.manifest_path).resolve() != (collection_files.at(ctx.root / name, "state/manifest.sqlite")).resolve():
         return f"not under {ctx.root}"
     try:
         snap = seed.latest_snapshot(ctx.root, name)

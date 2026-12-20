@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 from app.engines import collections as collections_mod, parallel, sched
-from app.store import catalog, config, db, fetch_switches, node_state
+from app.store import catalog, collection_files, config, db, fetch_switches, node_state
 from app.node import origin_missing
 from app.node import worker_shared
 from app.hold import update as update_mod
@@ -857,7 +857,7 @@ def _maintain_ask_indexes(con, collection) -> bool:
         built = ask_facets.build(con, codex, index_dir, snapshot_id=snap.snapshot_id,
                                  stop=worker_shared._stop.is_set, shard_dir=shard_tree, snapshot=snap,
                                  log=lambda m: db.log_event(con, "warn", "ask", m[:400]),
-                                 sisters=[root / n / "index" for n in names])
+                                 sisters=[collection_files.at(root / n, "index/") for n in names])
         did = did or bool(built)
         try:
             # app/engines/validity.py: the vector table's validity columns of rows the
