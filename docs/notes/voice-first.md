@@ -794,3 +794,34 @@ Source: compute-runtime at 7c5c11f (2026-12-20) and llama.cpp master `ggml-sycl.
 - Its speed and its bytes (invariant 12, XMX/oneDNN kernels on KMD-migrated memory) are unmeasured.
 
 A test on a copy would settle only the debug path. §18's choice A stands.
+
+## 20. The operator's decision on unified memory, and the re-check for December 2027
+
+The operator, 2026-12-20, relayed by München (verbatim, Italian): "È un test inutile, almeno adesso abbiamo una panoramica. Va bene, registra queste informazioni così che nel futuro possiamo controllare gli aggiornamenti del software per vedere che cosa sarà disponibile magari tra un anno. Quindi la strada è fare il parking e riportare il modello in VRAM. Scaricarlo e ricaricarlo è un processo decisamente doloroso, ma chiaramente se non c'è altra alternativa da valutare il momento opportuno per farlo."
+
+**Decided:**
+- No shared-USM test.
+- The way is §18's A: Louise parks a model, then brings it back into VRAM.
+- Unload and reload only when nothing else is possible, at a well-chosen moment. That is R1's cost table (§14/§16) choosing the time, never a reflex.
+
+**Web reports from München for the record, not verified here:**
+- compute-runtime #1009: the first shared-USM allocation crashes the process with UseKmdMigration 0 or 1 (page-fault handler).
+- compute-runtime #1090: a B70 hang; shared USM untested there.
+- chipStar #1110: prefetch on shared allocations gave host-side segfaults.
+- llama.cpp #21827: a zero-copy proposal for Lunar Lake, no more.
+- xe in Linux 7.4: CPU binds and ULLS on the migration queue make page faults several GB/s faster on Battlemage (Phoronix only; power not measured).
+- No public test of shared USM with migration on Battlemage was found.
+
+**Re-check, about December 2027.** Each line names what would change the decision.
+
+| Check | Where | Would change |
+|---|---|---|
+| TrueNAS ships a kernel ≥ 7.4 | TrueNAS version notes | The faster fault path reaches the node |
+| xe madvise `preferred_loc` covers BO VMAs (the TODO in xe_vm_madvise.c is gone) | `drivers/gpu/drm/xe/xe_vm_madvise.c` | A placement hint for our weights |
+| TTM/xe promote a BO out of its fallback on rebind | `ttm_resource_compatible`, `ttm_bo_validate`, `xe_vm_validate_rebind` | The driver swaps by itself; re-homing becomes unnecessary on xe |
+| compute-runtime migrates by KMD on BMG by default (`hasKmdMigrationSupport` no longer a debug key), and prefetch of shared allocations is not behind `AppendMemoryPrefetchForKmdMigratedSharedAllocations` | `drm_neo.cpp`, `cmdlist_hw.inl` | An application prefetch reaches the driver's swap |
+| compute-runtime #1009 and #1090 closed | GitHub issues | Shared USM is safe to try |
+| llama.cpp SYCL offers a unified/shared-memory option | `ggml-sycl.cpp` (`malloc_shared`) | No engine patch of ours needed |
+| AMD: restore still promotes to VRAM by eviction; KFD still refuses VRAM overcommit | `amdgpu_amdkfd_gpuvm.c` | Re-homing's need on AMD |
+
+If enough of these have changed, a test on a copy is the next step, on the operator's word.
