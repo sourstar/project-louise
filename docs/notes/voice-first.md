@@ -724,3 +724,20 @@ The tests R1 owes add these cases:
 - query mode: the chat model is unloaded last among needed-soon models, because of its cost;
 - embed mode: the encoder of a full collection with no backlog goes before one with a backlog;
 - needed-soon models are unloaded cheapest first.
+
+## 17. What the driver does with a paged buffer (xe + TTM, kernel v6.18 source; read, not yet measured)
+
+The operator's question (2026-12-20 ~17:55Z): what does "the driver brings it back, else reads from host RAM" mean, and why not always swap two pieces?
+
+1. **Eviction.** When the card is full, TTM evicts an idle buffer object (BO, ≤2 GiB in our engine) from VRAM to `XE_PL_TT` (`xe_evict_flags`: VRAM → `tt_placement`): host RAM mapped to the card over PCIe (GTT). The VM's preempt fence suspends that process's queues.
+2. **Rebind** (`preempt_rebind_work_func` → `xe_vm_validate_rebind`) runs before the queues resume, never on access (no page faults here). Each evicted BO is validated with `allow_res_evict = false`.
+3. **`ttm_bo_validate`, two passes.** Pass 1 (`force_space = false`): VRAM (the desired place) is tried WITHOUT evicting anyone; if free VRAM is there, the BO comes back. If not (ENOSPC), pass 2 (`force_space = true`) first asks `ttm_resource_compatible(…, evicting = true)`, which skips the desired place and accepts the fallback: a BO already in TT is "compatible", and validate returns 0. **It stays in TT, bound, and the card reads it over PCIe.**
+4. So the answer to "it could swap two pages, that should always be possible": **the driver never swaps to bring a buffer back.** It takes VRAM only if VRAM is free at that moment; it evicts others only to place a BO that has no compatible place at all, not to promote one sitting in its fallback. Nothing later retries: the BO stays in GTT until it is evicted again or freed. Freeing VRAM afterwards (an unload, a park) does not pull it back. This matches München's GTT-after-answer readings (§12.5).
+5. **Userspace control.** v6.18 has VM madvise with a `preferred_loc` attribute, but it applies to the system-allocator (SVM, CPU-address-mirror) ranges, not to BO-backed allocations such as our weights. No placement flag, no prefetch, and no debugfs knob promotes a BO. Not checked: which flags compute-runtime passes for a Level Zero device allocation on BMG. The fallback seen live shows TT is among them.
+
+**What follows for Louise (R1, §14/§16).** The choice "read from host or page something else out" is never the driver's; it can only be Louise's, by its own moves:
+- a paged MoE model (35B) costs nothing to leave in GTT (1,376 vs 2,970 ms, §12.5); leave it;
+- a paged DENSE model is read 5–10× slower until it is reloaded. Once VRAM is free, the way back is a reload or, for a parkable model, a park and un-park (a copy at 16.2 GiB/s);
+- R1's cost table gains one term per dense model: the expected uses before the next eviction × its GTT slowdown, set against the reload cost. A dense model that will be used soon is brought back by a park round trip when room exists. Until that is measured, the existing rule stands.
+
+Standardised alternative: `DRM_XE_VM_MADVISE` preferred-location for BOs, if upstream extends it. Adopting it would take an engine patch plus a kernel that has it; it would pay once it promotes on rebind.
