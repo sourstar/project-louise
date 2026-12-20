@@ -825,3 +825,5 @@ The operator, 2026-12-20, relayed by München (verbatim, Italian): "È un test i
 | AMD: restore still promotes to VRAM by eviction; KFD still refuses VRAM overcommit | `amdgpu_amdkfd_gpuvm.c` | Re-homing's need on AMD |
 
 If enough of these have changed, a test on a copy is the next step, on the operator's word.
+
+**Decided** (operator, 2026-12-20, typed in München's session: "2. Keep it"): the speech model stays `park: true`. No YAML change and no new run.
