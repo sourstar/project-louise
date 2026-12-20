@@ -28,7 +28,7 @@ sister also holds must appear here, either SHARED or OWN with its reason.
 | W1 | Discovery scan: each sister walks and hashes the same origin | `worker_scan._scan_worker`, `discovery.sync_collection` | the origin path; per file (path, mtime, size), then `txt_hash` | a reader takes her sister's scan: the hashes come from the writer's rows, for the same file |
 | W2 | Embed-time text loading and chunk cutting; parses the origin for rows newer than her snapshot | `worker_embed._load_chunks`, `record_source.title_sections_and_source` | the layer's content key, uid, `content_hash` | chunks cut once, kept as derived data under `LOUISE_CACHE_DIR` and read by every sister with the same layer key |
 | W3 **done** (app/hold/parse_share.py) | The parse where the index is not shared: other layers, update or slices; and every collection that declares validity | `copies_parse` needs a placement and no validity | the parse lineage alone (plugin, origin, platform image, parser, cleaning, run) | a parse share on its own identity, not the index's; validity statements copied with the parse |
-| W4 | Maintainers per manifest: validity re-chaining and amendments, facets and edges per snapshot, content_hash fill, `_verify_cited`, `_refresh_anchor`, `_heal_origin_missing`, work_kind backfill | `worker_maintain` | uid, `content_hash`, the pass's version | each pass copies what its sister computed for the same key, where its result is not keyed on her own rowids |
+| W4 **done** (app/hold/maintain_share.py) | Maintainers per manifest: validity re-chaining and amendments, facets and edges per snapshot, content_hash fill, `_verify_cited`, `_refresh_anchor`, `_heal_origin_missing`, work_kind backfill | `worker_maintain` | uid, `content_hash`, the pass's version | amendments copied per same record version, a copier never re-derives; edges, part-read facet postings and a part's hashes by pieces root; the anchor once a day per URL. OWN, with reasons in sister_work.py: chains and the roll (proving a sister's chain hers reads what computing it reads), column facets, T4, the heal |
 | W5 | Record reader caches and the one-in-1000 sampled re-parse | `record_source`, `pack.records.cached_index`, `ask/part_cache` | the part's `pieces_root` | caches keyed on `pieces_root`, not on her SHARD path |
 | W6 | Update runs: where each sister acquires, each parses changed units | `hold/update.py` | origin run, `record_differences` = ∅ | the second takes the first's records (`--records-from`), automatically |
 | W7 | Described step-sisters with the same method read the same figures twice; nothing stops two readers on one folder at once | `describer.carry`, `worker_models._sync_model_pass` | `describer.read_key` | readings carried across step-sisters by `read_key`; one reader per folder |
@@ -48,6 +48,7 @@ from the shared result, never recomputed from the corpus:
 - work_kind;
 - issue rows and entity tags in her manifest (copied, not computed);
 - her vectors and figure vectors, in her own space;
+- her validity chains and `shown` (from her own version tables; the statements are copied with the parse);
 - live-count triggers.
 
 The genesis archive and bundle imports belong to a space: across encoders

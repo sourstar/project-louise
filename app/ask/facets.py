@@ -257,7 +257,7 @@ def _write_cache(index_dir: Path, field: str, got: dict[str, Any]) -> None:
 
 
 def _build_range(f: dict[str, Any], index_dir: Path, *, shard_dir: Path, snapshot, snapshot_id: str | None,
-                 now: float | None, stop: Callable[[], bool] | None) -> dict[str, Any]:
+                 now: float | None, stop: Callable[[], bool] | None, sisters=()) -> dict[str, Any]:
     """A range facet (amended 2026-10-25): its values are read out of the
     record parts held — the manifest carries no `date` and no `extra` — into
     the postings a range filter reads (app/ask/ranges.py); the cache holds
@@ -266,7 +266,7 @@ def _build_range(f: dict[str, Any], index_dir: Path, *, shard_dir: Path, snapsho
     pcon = filters_mod.connect(Path(index_dir))
     try:
         got = ranges.index(pcon, f["field"], shard_dir=shard_dir, snapshot=snapshot, snapshot_id=snapshot_id,
-                           rows_bound=POSTINGS_ROWS_BOUND, stop=stop)
+                           rows_bound=POSTINGS_ROWS_BOUND, stop=stop, sisters=sisters)
     except ranges.Stopped as e:
         raise NotBuilt(str(e)) from None
     finally:
@@ -277,14 +277,17 @@ def _build_range(f: dict[str, Any], index_dir: Path, *, shard_dir: Path, snapsho
 
 def build(con, codex, index_dir: Path, *, snapshot_id: str | None, fields=None, now: float | None = None,
           stop: Callable[[], bool] | None = None, log: Callable[[str], None] | None = None,
-          shard_dir: Path | None = None, snapshot=None) -> list[str]:
+          shard_dir: Path | None = None, snapshot=None, sisters=()) -> list[str]:
     """Count every declared facet (or `fields`), write the cache, and write
     the postings a filter reads for the values narrow enough to use; the
     fields written. What a maintainer calls at each snapshot. Memory is
     bounded whatever the collection's size: a pass streams, the counts
     stop at MAX_DISTINCT, the postings at POSTINGS_ROWS_BOUND. A range
     facet is read from the record parts of `snapshot` held in `shard_dir`,
-    and skipped without them."""
+    and skipped without them. The facets read out of the parts take a part
+    a sister (`sisters`: their index dirs) read at the same root from her
+    postings (ranges.py, fieldvalues.py); the manifest's columns are counted
+    here, over this collection's own rows in scope."""
     from app.ask import filters as filters_mod
     kinds = {f["field"]: f for f in declared(codex)}
     wanted = list(kinds) if fields is None else list(fields)
@@ -296,7 +299,7 @@ def build(con, codex, index_dir: Path, *, snapshot_id: str | None, fields=None, 
             if shard_dir is None or snapshot is None:
                 continue
             got = _build_range(f, index_dir, shard_dir=shard_dir, snapshot=snapshot, snapshot_id=snapshot_id,
-                               now=now, stop=stop)
+                               now=now, stop=stop, sisters=sisters)
             _write_cache(index_dir, field, got)
             written.append(field)
             if log and not got["postings"]["built"]:
@@ -358,13 +361,13 @@ def build(con, codex, index_dir: Path, *, snapshot_id: str | None, fields=None, 
                     f"{got['postings']['why']}")
     if from_parts and shard_dir is not None and snapshot is not None:
         written += _build_from_parts(from_parts, index_dir, shard_dir=shard_dir, snapshot=snapshot,
-                                     snapshot_id=snapshot_id, now=now, stop=stop, log=log)
+                                     snapshot_id=snapshot_id, now=now, stop=stop, log=log, sisters=sisters)
     return [f for f in wanted if f in written]
 
 
 def _build_from_parts(facets_: list[dict[str, Any]], index_dir: Path, *, shard_dir: Path, snapshot,
                       snapshot_id: str | None, now: float | None, stop: Callable[[], bool] | None,
-                      log: Callable[[str], None] | None) -> list[str]:
+                      log: Callable[[str], None] | None, sisters=()) -> list[str]:
     """Flat and tree facets on a field the manifest does not carry,
     `extra.<key>` above all (amended 2026-11-12): their values read out of
     the record parts held, each part once for all of them
@@ -373,7 +376,8 @@ def _build_from_parts(facets_: list[dict[str, Any]], index_dir: Path, *, shard_d
     pcon = filters_mod.connect(Path(index_dir))
     try:
         got = fieldvalues.index(pcon, facets_, shard_dir=shard_dir, snapshot=snapshot, snapshot_id=snapshot_id,
-                                rows_bound=POSTINGS_ROWS_BOUND, max_distinct=MAX_DISTINCT, stop=stop)
+                                rows_bound=POSTINGS_ROWS_BOUND, max_distinct=MAX_DISTINCT, stop=stop,
+                                sisters=sisters)
     except ranges.Stopped as e:
         raise NotBuilt(str(e)) from None
     finally:

@@ -182,6 +182,22 @@ def copies(collection) -> bool:
     return not g.alone and g.writer is not None and g.writer != collection.name
 
 
+def sisters(collection) -> list:
+    """The other members of her parse group held here, as collections, in
+    the group's order (the writer first): where a maintainer pass looks for
+    what a sister already computed (app/hold/maintain_share.py). A member
+    this listing does not hold (an index writer a test names) is left out."""
+    g = group(collection)
+    if g.alone:
+        return []
+    try:
+        held, _paused_now = _snapshot()
+    except Exception:   # noqa: BLE001 — a doubt: no sister to read
+        return []
+    by = {c.name: c for c, _k in held}
+    return [by[n] for n in g.names if n in by]
+
+
 def describe(collection) -> dict[str, Any]:
     """What `hold collection show` and the tests read."""
     g = group(collection)
