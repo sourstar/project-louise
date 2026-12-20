@@ -217,3 +217,59 @@ question wait for it, or go on without it?
 | B. always wait (today) | the answer waits for the load | the best order every time | a cold reranker costs 5–24 s, and more behind other loads |
 
 If the operator says nothing: A, at 3 s.
+
+## 8. No silent CPU run (operator, 2026-12-20 ~16:00Z, relayed by München)
+
+Verbatim: "The difference between paging and parking of a model, and when can happen, or if can
+happen, that a model is silently run in CPU. It is something that, unless explicitly asked for to
+use CPU to run a model, shouldn't happen, or better, shouldn't be allowed by design."
+
+**Paging and parking: neither one runs a model on the CPU.**
+- *Paging* is done by the driver (xe), not by us. When the card is overcommitted, the driver moves
+  an idle model's card memory to host memory, and moves it back at the model's next use. The model
+  stays loaded and still computes on the card; the host only stores its bytes. It happens only
+  under query mode's "page" rule (`model_evict.rule`, operator 11-25) or embed mode's ≤30-minute
+  rule. Its cost is 0.2–0.4 s on a small model's next request and 1.3–1.8 s on the 35B. Its hazard
+  is today's: on a FULL card the copy job can hang (§1b).
+- *Parking* is ours (an engine patch, `GGML_SYCL_PARKABLE`, `park: true`). The model deliberately
+  gives back the card memory of its weights and keeps its process. The next request copies the
+  weights back to the SAME addresses: the same bytes, ~15 ms (parking-prototype.md §4a).
+
+**How a model can run on the CPU today without anyone saying so.** München's reading is right,
+checked in the code:
+
+| # | Path | Covered today? |
+|---|---|---|
+| 1 | **The whole process.** The card is missing, failed or reset, so llama.cpp or torch finds no device and loads everything on the CPU. | Covered only for VeGa-wrapped models: `vega_wrapper.placement_holds` + `device_on_*` with `ON_CARD_SHARE` 0.25. **Not covered** for the unwrapped models: speech, Parakeet, silero VAD, OmniVoice TTS, MADLAD, the rerankers, the chat models. |
+| 2 | **A part of the graph.** An op the SYCL device declines is run on the CPU by ggml's scheduler, inside a card run. It shows as `graph splits = N` > 1 in the load log. | **Not covered anywhere.** Measured by hand only (parakeet: 3 splits → 1, vision 262 → 1, `GGML_SCHED_DEBUG=1` on twins). |
+| 3 | **Layers left on the host** by llama.cpp's memory fit (on by default). | Covered by the files: the fit places layers only when `gpu_layers` is unset, and every card file sets 999 (fit_report.h `gpu_layers_from_request`). A test should hold it. |
+
+**The rule, as the design states it:** a model runs on the CPU only where its file says so — a CPU
+twin, `device:cpu`, a hidden device, or `no_op_offload`, the same reading as `declared_placement`.
+Everything else that loads off the card FAILS, loudly, by name.
+
+- **N1 (server, beside A1).** After every load whose file puts the work on the card, the server
+  reads the backend's `/proc/<pid>/fdinfo` (A1's reading). The process must hold an xe client whose
+  VRAM grew by at least `ON_CARD_SHARE` of the weights file. Otherwise the load fails ("asked for
+  the card, holds none") and the process is stopped. This covers path 1 for every backend, wrapped
+  or not. It is read at load time, not later: paging moves VRAM to GTT by design.
+  *Con:* one more refusal path — a card that has just reset refuses loads until it is back, where
+  today they ran slowly on the CPU. That refusal is the operator's rule.
+- **N2 (server).** At load, the backend's `graph splits = N` is read from the llama.cpp log, and
+  the CPU-assigned ops by name where the build can list them. The model file states the measured
+  number (env `LOUISE_GRAPH_SPLITS=N`, a YAML change per model, each measured first with
+  `GGML_SCHED_DEBUG=1`). A load with more splits than stated fails. A file with no stated number
+  is refused once N2 is live, so every card model must be measured before then.
+  *Pro:* it covers path 2, and a new engine that loses a SYCL op fails at load instead of slowing
+  silently. *Con:* one measurement per card model before N2 can be switched on, and per-model YAML
+  changes, each on the operator's word. Zero splits are not the target: the token-embedding lookup
+  stays on the host by design (`ON_CARD_SHARE`'s comment), so the rule is "exactly the measured
+  set".
+- **N3 (test).** A test over `deploy/vega/stage/models/` refuses a card file that leaves
+  `gpu_layers` unset or below the model's layer count. That holds path 3.
+- The torch backends (MADLAD, the MedCPT rerankers, DAR's card copy) name their device; N1's
+  fdinfo reading covers them as it covers llama.cpp.
+
+Standard: none fits as a whole. Kubernetes' device plugins and NVIDIA's `--gpus` refuse to start a
+container without its device, which is N1's rule at process level. Not adopted: they assume a
+device per container, and LocalAI starts every backend in one container.
