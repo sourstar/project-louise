@@ -52,3 +52,22 @@ from the shared result, never recomputed from the corpus:
 
 The genesis archive and bundle imports belong to a space: across encoders
 they are not the same work.
+
+## B1 and B2: the operator's choice A (2026-12-20, "3. A")
+
+Bytes held twice are held once too. Both changes are REST forms only:
+nothing hashed, signed or moved changes. Bundles still travel as Parquet
+with their text, and a part keeps its pieces root.
+
+- **B1.** One node-local store per filesystem, `<root>/.parts/<pieces_root>.<ext>`. Each sister's SHARD tree names its part by a symlink, the form `recreate.share_origin` already uses; never a hard link (operator, 2026-11-27). A forget removes her links only. A stored part that no tree names is reported with its size, and deleted only on the operator's yes (RULE 1). Figure containers go the same way.
+- **B2.** Chunk text held once per layer content key, in a text table beside the writing sister's vector table, keyed on the chunk id. Each sister's `chunks` table drops `text`, and every reader of `text` joins on the id. docs/09 §9.6 is amended for the rest form.
+- **Migration.** Runs with the node stopped, as one resumable step with a journal.
+  - B1 needs no extra space: the first copy is renamed into the store, on the same filesystem.
+  - B2's peak extra is the largest chunks table rewritten without `text`, plus one copy of the text per layer key.
+  - München measures the sizes per pool first.
+
+**ETA for the one sha:** about 10 working days.
+- W1–W7: ~5 days.
+- B1: ~1.5 days.
+- B2: ~2.5 days.
+- Migration: ~1 day.
