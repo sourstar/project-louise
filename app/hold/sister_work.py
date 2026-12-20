@@ -34,7 +34,9 @@ WORK: dict[str, tuple[str, str]] = {
     "embed-chunks": (TWICE, "W2: text loaded and chunks cut per sister"),
     "update-run": (SHARED, "app/hold/update.py _records_from; app/hold/parse_share.py update_group "
                            "(the writer builds the run's records once, her sisters take them)"),
-    "describe": (TWICE, "W7: step-sisters of one method read the same figures"),
+    "describe": (SHARED, "app/hold/describer.py carry_across (a reading made once, carried by read_key "
+                         "to every step-sister of the same author); app/hold/read_run.py figures_lock "
+                         "(one reader per figures folder)"),
     # -- the index maintainer (app/node/worker_maintain.py _maintain_one) ------
     "_maintain_vector_index": (OWN, "her vector table's index, in her own space"),
     "_maintain_catalog": (OWN, "her catalogue, keyed on her own rowids"),
