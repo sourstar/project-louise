@@ -779,3 +779,18 @@ Sources are read where marked **src**. The rest are web reports gathered by a he
 | D. Status quo (leave dense models in GTT) | No work | Dense models stay 5–10× slower until something evicts them again |
 
 **Recommendation: A, vendor-neutral.** Louise has no vendor in config, API or run identity, and must not gain one here. The only vendor-specific piece is how residency is READ (DRM fdinfo `drm-resident-vram0`/`drm-total-gtt`, which is a kernel standard for xe and amdgpu, and NVML for NVIDIA). That reading is behind one function. B stays a measured experiment, never a default.
+
+## 19. Shared USM on the B70 (operator via München, ~18:25Z)
+
+Source: compute-runtime at 7c5c11f (2026-12-20) and llama.cpp master `ggml-sycl.cpp`, both read. The compute-runtime in our LocalAI image was not checked against these lines.
+
+1. **What a shared allocation is on BMG, by default.** It is not migrated by xe on a GPU fault. Without `UseKmdMigration` (a debug key, default off), a shared allocation on a card with local memory has DUAL storage (`createUnifiedAllocationWithDeviceStorage`): a CPU copy plus an ordinary device BO. The runtime's own page-fault manager (SIGSEGV on CPU access) copies between the two at kernel launch. The GPU reads the device BO, and xe evicts that BO to GTT exactly as it evicts device memory today. Nothing is gained against the swap problem. The host holds a second copy of every weight.
+2. **An application prefetch does nothing.** `zeCommandListAppendMemoryPrefetch` on a shared allocation (what `sycl::queue::prefetch` calls) returns SUCCESS and does nothing unless the debug key `AppendMemoryPrefetchForKmdMigratedSharedAllocations` is set. The driver's swap (bind PREFETCH → `xe_bo_migrate`) is reached only with KMD migration ON, which is a second debug key. Not settled: whether GPU faults then migrate on this kernel (recoverable-fault VMs).
+3. **llama.cpp SYCL has no counterpart of `GGML_CUDA_ENABLE_UNIFIED_MEMORY`.** Every buffer is `malloc_device`. Shared weights would be an engine patch of ours on the allocator, beside parkable 0015.
+
+**Verdict: not viable as production.**
+- By default it changes nothing for paging, and doubles host memory.
+- The path that does reach the driver's swap takes two debug keys that Intel documents as debug, plus an engine patch.
+- Its speed and its bytes (invariant 12, XMX/oneDNN kernels on KMD-migrated memory) are unmeasured.
+
+A test on a copy would settle only the debug path. §18's choice A stands.
