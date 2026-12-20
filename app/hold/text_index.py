@@ -322,6 +322,8 @@ def invalidate() -> None:
         _members_cache.clear()
     _placements.clear()
     _bases.clear()
+    from . import parse_share
+    parse_share.invalidate()           # a parse group reads the placements too
 
 
 def members(root: Path, rel: str) -> list[str]:
@@ -616,17 +618,14 @@ def parsed(collection, uids: Iterable[str]) -> None:
 # this does not make.
 
 def copies_parse(collection) -> bool:
-    """Her rdf stage copies her writer's parse instead of parsing."""
+    """Her rdf stage copies a sister's parse instead of parsing: her parse
+    group's writer is another (app/hold/parse_share.py), whether or not she
+    reads that sister's text index. A collection that declares validity
+    copies too: its statements travel with the parse (`validity_of`)."""
+    from . import parse_share
     try:
-        r = role(collection)
+        return parse_share.copies(collection)
     except Exception:   # noqa: BLE001 — a doubt parses on its own
-        return False
-    if not r.reader or r.withheld or r.writer_manifest is None:
-        return False
-    from ..engines import validity
-    try:
-        return validity.declared(collection) is None
-    except Exception:   # noqa: BLE001
         return False
 
 
@@ -642,17 +641,25 @@ def walk_parse_again(collection) -> None:
 
 
 def parsed_by_writer(collection, uids: Iterable[str]) -> None:
-    """The writer committed these documents' parse: each sister that reads
-    her index copies it (after the commit: a reader reads committed rows)."""
-    if role(collection).reader:
-        return
-    root = _root_of(collection)
-    rs = readers(root, collection.name) if root is not None else []
+    """A collection committed these documents' parse: each sister of her
+    parse group may copy it (after the commit: a sister reads committed rows).
+    The sisters that read her text index are pushed to as well, whatever the
+    group says (a test's collections have no Codex, hence no group)."""
+    from . import parse_share
     uids = list(uids)
-    if not rs or not uids:
+    if not uids:
         return
-    for m in rs:
-        _parse_queue_of(root / m / "state" / "manifest.sqlite").push(uids)
+    to: set[str] = set()
+    try:
+        to |= {str(p) for p in parse_share.group(collection).sources}
+    except Exception:   # noqa: BLE001
+        pass
+    root = _root_of(collection)
+    if root is not None and not role(collection).reader:
+        to |= {str(root / m / "state" / "manifest.sqlite") for m in readers(root, collection.name)}
+    to.discard(str(collection.manifest_path))
+    for m in sorted(to):
+        _parse_queue_of(m).push(uids)
 
 
 _P_COLS = ("rowid AS rid, uid, native_id, content_hash, txt_hash, path, mtime, size, lang, "
@@ -691,30 +698,39 @@ def parse_pending_rows(con, collection) -> tuple[list, bool]:
     return list(rows), True
 
 
-def parse_plan(r: Role, rows: list) -> list[tuple[Any, Any]]:
-    """`(reader row, writer row)` for each row whose writer holds the same
-    record parsed, without error. Read on the writer's manifest, outside
-    the reader's write lock."""
-    if not rows or r.writer_manifest is None:
+def parse_plan(sources: Iterable[Path], rows: list) -> list[tuple[Any, Any, Path]]:
+    """`(her row, the source's row, the source's manifest)` for each row a
+    sister holds parsed, without error, as the same record version — the
+    first source in order that does (the writer is first). Read on the
+    sisters' manifests, outside her write lock."""
+    sources = [Path(p) for p in sources if p is not None]
+    if not rows or not sources:
         return []
-    wcon = writer_connection(r.writer_manifest)
     plan = []
+    cons = []
+    for p in sources:
+        try:
+            cons.append((p, writer_connection(p)))
+        except sqlite3.Error:
+            continue                   # a sister's manifest that cannot be read gives nothing
     for row in rows:
-        w = wcon.execute(_W_PARSE, (row["uid"],)).fetchone()
-        if w is None or not w["rdf_done"] or w["error"] is not None or not same_record(row, w):
-            continue
-        plan.append((row, w))
+        for p, wcon in cons:
+            w = wcon.execute(_W_PARSE, (row["uid"],)).fetchone()
+            if w is None or not w["rdf_done"] or w["error"] is not None or not same_record(row, w):
+                continue
+            plan.append((row, w, p))
+            break
     return plan
 
 
-def issues_of(r: Role, uids: list[str], checked: Iterable[str]) -> dict[str, list[tuple[str, str]]]:
-    """The issues the writer's parse recorded for `uids`, in the codes a
-    parse examines (`checked`): what the reader's own parse would record."""
+def issues_of(source: Path | None, uids: list[str], checked: Iterable[str]) -> dict[str, list[tuple[str, str]]]:
+    """The issues the source's parse recorded for `uids`, in the codes a
+    parse examines (`checked`): what her own parse would record."""
     out: dict[str, list[tuple[str, str]]] = {u: [] for u in uids}
-    if r.writer_manifest is None or not uids:
+    if source is None or not uids:
         return out
     scope = frozenset(checked)
-    wcon = writer_connection(r.writer_manifest)
+    wcon = writer_connection(Path(source))
     for k in range(0, len(uids), 500):
         part = uids[k:k + 500]
         try:
@@ -728,6 +744,39 @@ def issues_of(r: Role, uids: list[str], checked: Iterable[str]) -> dict[str, lis
             if code in scope:
                 out[uid].append((code, detail))
     return out
+
+
+def validity_of(source: Path, uid: str) -> dict[str, Any] | None:
+    """The validity a sister's parse recorded for one version, in the shape
+    `validity.record` takes (what `validity.of_doc` gave her parse): its row,
+    the Work's canonical ids, the closures and the amendments it states, the
+    manifest's declaration. None where she holds no version for it (her parse
+    stated no start): then `validity.forget`, as a parse would. Four
+    primary-key or indexed reads."""
+    wcon = writer_connection(Path(source))
+    try:
+        v = wcon.execute("SELECT work, valid_from, has_text, in_force, start_basis FROM validity "
+                         "WHERE uid=?", (uid,)).fetchone()
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e):
+            raise
+        return None
+    if v is None:
+        return None
+    from ..engines import validity
+    work = str(v["work"])
+    return {
+        "from": int(v["valid_from"]), "work": work, "start_basis": v["start_basis"],
+        "has_text": bool(v["has_text"]), "in_force": v["in_force"],
+        "keys": [r[0] for r in wcon.execute("SELECT key FROM validity_works WHERE work=? ORDER BY key",
+                                            (work,))],
+        "closes": [(r[0], int(r[1])) for r in wcon.execute(
+            "SELECT key, closed_at FROM validity_closures WHERE by_uid=? ORDER BY key", (uid,))],
+        "amends": [tuple(r) for r in wcon.execute(
+            "SELECT target, article, amending, day, kind FROM validity_amendments WHERE stated_by=? "
+            "ORDER BY target, article, amending, day, kind", (uid,))],
+        "changes_end": validity.changes_end(wcon),
+    }
 
 
 _W_ROW = ("SELECT uid, content_hash, txt_hash, path, mtime, size, fts_done, fts_version, "

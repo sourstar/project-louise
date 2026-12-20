@@ -10,7 +10,7 @@ import pytest
 
 from app.engines import collections as collections_mod, discovery
 from app.store import catalog, db, fts
-from app.hold import text_index
+from app.hold import parse_share, text_index
 from app.node import worker, worker_embed, worker_rdf, worker_shared
 
 FIXTURE_CORPUS = Path(__file__).parent / "fixtures" / "gutenberg-mini" / "corpus"
@@ -170,13 +170,8 @@ def test_a_changed_language_sends_her_index_marks_back_to_the_copy(tmp_path):
     assert tuple(row) == ("xx", 0)
 
 
-def test_a_withheld_reader_or_one_that_declares_validity_parses_on_her_own(tmp_path, monkeypatch):
+def test_a_withheld_reader_parses_on_her_own(tmp_path, monkeypatch):
     root, [(a, acon), (b, bcon)] = _sisters(tmp_path)
-    from app.engines import validity
-    monkeypatch.setattr(validity, "declared", lambda c: {"start": "x"})
-    assert not text_index.copies_parse(b)
-    assert worker_embed._next_book(bcon, db.get_scope(bcon), embed_allowed=False, collection=b)[0] == "rdf"
-    monkeypatch.undo()
     text_index.write_placement(root, "beta", "alpha/index", "abc", writer="alpha")
     import json
     pf = text_index.placement_file(root, "beta")
@@ -203,3 +198,110 @@ def test_the_reader_s_parse_queries_use_the_integer_key_or_the_uid_index(tmp_pat
                       (text_index._W_PARSE, ("u",))):
         plan = " ".join(r[-1] for r in bcon.execute("EXPLAIN QUERY PLAN " + sql, args))
         assert "TEMP B-TREE" not in plan and "SCAN documents" not in plan, plan
+
+
+# ---- W3: the parse group, beyond a shared text index (app/hold/parse_share.py)
+
+def _unplaced(tmp_path, monkeypatch, names=("alpha", "beta"), paused=()):
+    """Sisters of one parse (the same parse key) with NO text index shared:
+    different layers, say, so each writes her own index."""
+    root = tmp_path / "collections"
+    root.mkdir()
+    corpus = tmp_path / "corpus"
+    shutil.copytree(FIXTURE_CORPUS, corpus)
+    out = []
+    for n in names:
+        c = _collection(root, n, corpus)
+        (root / n).mkdir()
+        con = db.connect(c)
+        discovery.sync_collection(con, c)
+        con.commit()
+        out.append((c, con))
+    held = [c for c, _ in out]
+    monkeypatch.setattr(parse_share, "parse_key", lambda c: "one-parse")
+    monkeypatch.setattr(parse_share, "_held", lambda: list(held))
+    monkeypatch.setattr(parse_share, "_paused", lambda: set(paused))
+    text_index.invalidate()
+    return root, out
+
+
+def test_sisters_of_one_parse_without_a_shared_index_parse_once(tmp_path, monkeypatch):
+    root, [(a, acon), (b, bcon)] = _unplaced(tmp_path, monkeypatch)
+    assert not text_index.role(b).reader                       # no index shared
+    assert parse_share.group(b).writer == "alpha" and text_index.copies_parse(b)
+    assert not text_index.copies_parse(a)
+    assert worker_embed._next_book(bcon, db.get_scope(bcon), embed_allowed=False, collection=b)[0] is None
+    _parse_all(acon, a)
+    assert worker_rdf.copy_round(bcon, b) is True                # pushed by her sister's commits
+    assert _parsed(bcon) == _parsed(acon)
+    # her index is her own: her fts work is hers (no index copy)
+    assert worker_embed._next_book(bcon, db.get_scope(bcon), embed_allowed=False, collection=b)[0] == "fts"
+
+
+def test_a_paused_writer_leaves_the_parse_to_her_sister_and_takes_it_back(tmp_path, monkeypatch):
+    root, [(a, acon), (b, bcon)] = _unplaced(tmp_path, monkeypatch, paused=("alpha",))
+    assert parse_share.group(b).writer == "beta" and not text_index.copies_parse(b)
+    _parse_all(bcon, b)
+    monkeypatch.setattr(parse_share, "_paused", lambda: set())
+    text_index.invalidate()
+    assert parse_share.group(a).writer == "alpha"
+    # her copy round runs before her own parse: what beta parsed is taken
+    text_index.walk_parse_again(a)
+    assert worker_rdf.copy_round(acon, a) is True
+    assert acon.execute("SELECT COUNT(*) FROM documents WHERE rdf_done=0").fetchone()[0] == 0
+    assert _parsed(acon) == _parsed(bcon)
+
+
+def test_the_writer_is_the_first_free_name_never_a_reader_of_another_index(tmp_path):
+    from types import SimpleNamespace as NS
+    mk = lambda n: NS(name=n, manifest_path=tmp_path / n / "m.sqlite", fts_dir=None)   # noqa: E731
+    a, b, c = mk("a"), mk("b"), mk("c")
+    key = {"a": "k", "b": "k", "c": "k"}
+    import app.hold.parse_share as ps
+    orig = ps.parse_key
+    try:
+        ps.parse_key = lambda x: key[x.name]
+        assert ps._compute(c, held=[a, b, c], paused=set()).writer == "a"
+        assert ps._compute(c, held=[a, b, c], paused={"a"}).writer == "b"
+        assert ps._compute(a, held=[a, b, c], paused={"a", "b", "c"}).writer is None
+        key["b"] = "other"
+        g = ps._compute(c, held=[a, b, c], paused=set())
+        assert g.writer == "a" and g.names == ("a",)
+        key["a"] = "third"
+        assert ps._compute(c, held=[a, b, c], paused=set()).alone
+    finally:
+        ps.parse_key = orig
+
+
+def test_a_collection_that_declares_validity_copies_its_statements_with_the_parse(tmp_path, monkeypatch):
+    root, [(a, acon), (b, bcon)] = _unplaced(tmp_path, monkeypatch)
+    from app.engines import validity
+    monkeypatch.setattr(validity, "declared", lambda c: {"start": "x"})
+    monkeypatch.setattr(validity, "today", lambda c: 20261220)
+    assert text_index.copies_parse(b)
+    _parse_all(acon, a)
+    uids = [r[0] for r in acon.execute("SELECT uid FROM documents ORDER BY uid")]
+    first, second = uids[0], uids[1]
+    nid = {r[0]: r[1] for r in acon.execute("SELECT uid, native_id FROM documents")}
+    acon.execute("BEGIN IMMEDIATE")
+    validity.record(acon, first, nid[first], {
+        "from": 20200101, "work": "W1", "start_basis": None, "has_text": True, "in_force": 1,
+        "keys": ["K1", "K1b"], "closes": [("K9", 20250101)],
+        "amends": [("K7", "art1", "", 20210101, "amends")], "changes_end": False}, day=20261220)
+    acon.execute("COMMIT")
+    # beta held an old version of `second`; alpha's parse states no start for it
+    bcon.execute("BEGIN IMMEDIATE")
+    validity.record(bcon, second, nid[second], {
+        "from": 19990101, "work": "W2", "has_text": True, "keys": ["K2"], "closes": []}, day=20261220)
+    bcon.execute("COMMIT")
+    text_index.walk_parse_again(b)
+    assert worker_rdf.copy_round(bcon, b) is True
+
+    def held(con):
+        return (con.execute("SELECT uid, work, valid_from, valid_to, has_text, in_force FROM validity "
+                            "ORDER BY uid").fetchall(),
+                con.execute("SELECT key, work FROM validity_works WHERE work='W1' ORDER BY key").fetchall(),
+                con.execute("SELECT * FROM validity_closures ORDER BY key").fetchall(),
+                con.execute("SELECT * FROM validity_amendments ORDER BY target").fetchall())
+    assert [tuple(r) for part in held(bcon) for r in part] == [tuple(r) for part in held(acon) for r in part]
+    assert bcon.execute("SELECT COUNT(*) FROM validity WHERE uid=?", (second,)).fetchone()[0] == 0

@@ -190,39 +190,58 @@ _COPY_PARSE = (
 
 
 def copy_round(con, collection) -> bool:
-    """A reader's rdf stage (app/hold/text_index.py `copies_parse`): her
-    writer's parse copied onto her documents where the writer holds the same
-    record parsed — one parse of a corpus on the node however many sisters
-    hold it (operator, 2026-12-20; 02 §2.7). Her catalogue rows and
-    work_kind are made here from the copied values, her own; a document
-    whose language changed has its index marks reset, so the index copy
-    takes the writer's again (the old group's rows are the writer's to
-    delete, in the index the reader only reads). Invariant 2: the marks
-    commit with the catalogue written before them, in one `BEGIN IMMEDIATE`
-    per batch; a crash copies again. True when something was copied — a
-    walk window that copied nothing is not progress."""
-    from app.hold import text_index
+    """The rdf stage of a sister of a parse group (app/hold/parse_share.py):
+    a sister's parse copied onto her documents where that sister holds the
+    same record parsed — one parse of a corpus on the node however many
+    sisters hold it (operator, 2026-12-20; 02 §2.7). The writer runs it too,
+    before her own parse, so what a sister parsed while she was paused is
+    taken, not parsed again.
+
+    What is HERS is made here from the copied values, never copied: her
+    catalogue rows (keyed on her rowids), work_kind (her rules), and for a
+    collection that declares validity her chains (her versions, her day) —
+    its statements are copied with the parse (`text_index.validity_of`) and
+    recorded through `validity.record`, as her own parse would. A document
+    whose language changed has its index marks reset; its old groups' rows
+    are deleted here when the index is hers, and are her writer's to delete
+    when she reads a sister's index. Invariant 2: the marks commit with the
+    catalogue written before them, in one `BEGIN IMMEDIATE` per batch; a
+    crash copies again. True when something was copied — a walk window that
+    copied nothing is not progress."""
+    from app.hold import parse_share, text_index
     from app.ask import work_kind
-    if not text_index.copies_parse(collection):
+    from app.engines import validity
+    g = parse_share.group(collection)
+    if g.alone:
         return False
     rows, walked = text_index.parse_pending_rows(con, collection)
     if not rows:
         return False
     t0 = time.monotonic()
-    r = text_index.role(collection)
-    plan = text_index.parse_plan(r, rows)            # the writer's reads, outside the lock
+    plan = text_index.parse_plan(g.sources, rows)        # the sisters' reads, outside the lock
     if not plan:
         return False
     plugin = collection.plugin_instance()
     checked = plugin_io.metadata_checks(plugin)
-    found = text_index.issues_of(r, [row["uid"] for row, _w in plan], checked)
+    by_source: dict = {}
+    for row, _w, src in plan:
+        by_source.setdefault(src, []).append(row["uid"])
+    found: dict[str, list] = {}
+    for src, uids in by_source.items():
+        found.update(text_index.issues_of(src, uids, checked))
+    declares = validity.declared(collection) is not None
+    stated = {row["uid"]: text_index.validity_of(src, row["uid"]) for row, _w, src in plan} if declares else {}
+    names = dict(zip(g.sources, g.names))
     now = int(time.time())
     own = not con.in_transaction
     if own:
         con.execute("BEGIN IMMEDIATE")
     try:
-        entries, done = [], []
-        for row, w in plan:
+        entries, done, used = [], [], set()
+        left: dict[str, list[int]] = {}
+        targets: set[str] = set()
+        day = validity.today(collection) if declares else None
+        for row, w, src in plan:
             moved = bool(row["fts_done"] or (row["fts_version"] or 0) > 0) and row["lang"] != w["lang"]
             cur = con.execute(
                 _COPY_PARSE.format(fts=",fts_done=0" if moved else ""),
@@ -232,11 +251,29 @@ def copy_round(con, collection) -> bool:
                  row["path"], row["mtime"], row["size"]))
             if not cur.rowcount:
                 continue
+            if moved and not g.index_reader:
+                # her own index: the old language's groups lose the document, as
+                # stage_rdf's `left` (the writer's commit before the marks)
+                gone = set(fts.groups_for_lang(collection, row["lang"])) - \
+                    set(fts.groups_for_lang(collection, w["lang"]))
+                for grp in gone:
+                    left.setdefault(grp, []).append(int(row["native_id"]))
+            if declares:
+                meta = stated.get(row["uid"])
+                if meta is not None:
+                    validity.record(con, row["uid"], int(row["native_id"]), meta, day=day, targets=targets)
+                else:
+                    validity.forget(con, row["uid"], day=day)
             done.append(row["uid"])
+            used.add(names.get(src, str(src)))
             entries.append((int(row["rid"]), w["title"], w["authors"], w["subjects"], w["lang"]))
+        if targets:
+            validity.recompute_many(con, targets, day=day)
         if done:
             issues_mod.record_many(con, [(u, found.get(u, [])) for u in done],
                                    codes=issues_mod.declared(plugin), checked=checked, now=now)
+            for grp, ids in sorted(left.items()):
+                fts.delete_books(grp, ids, collection)
             # the catalogue before the marks commit, as stage_rdf's (invariant 2)
             catalog.write(collection, entries)
         if own:
@@ -247,11 +284,12 @@ def copy_round(con, collection) -> bool:
         raise
     if not done:
         return False
-    # committed: her index copy may take these now
+    # committed: her index copy may take these now, and her own sisters theirs
     text_index.parsed(collection, done)
     took = time.monotonic() - t0
     worker_shared._batch_log(con, "rdf", collection,
-                             f"copied {len(done)} documents' parse from {r.writer}, whose text index "
-                             f"this collection reads ({took:.2f}s{', walking' if walked else ''})",
+                             f"copied {len(done)} documents' parse from {', '.join(sorted(used))}, "
+                             f"her sister{'s' if len(used) > 1 else ''} of one parse "
+                             f"({took:.2f}s{', walking' if walked else ''})",
                              docs=len(done), secs=took, emit=True)
     return True

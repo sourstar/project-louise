@@ -23,7 +23,8 @@ SHARED, OWN, TWICE = "shared", "own", "twice"
 #: name -> (status, where it is shared / why it is her own / what fixes it)
 WORK: dict[str, tuple[str, str]] = {
     # -- the worker's stages (app/node/worker.py STAGES) --------------------
-    "rdf": (SHARED, "app/node/worker_rdf.py copy_round; app/hold/text_index.py copies_parse"),
+    "rdf": (SHARED, "app/node/worker_rdf.py copy_round; app/hold/parse_share.py (the parse key, "
+                    "with or without a shared index; validity statements with the parse)"),
     "fts": (SHARED, "app/node/worker.py _fts_copy_round; app/hold/text_index.py copy_marks"),
     "embed": (OWN, "her vectors, in her own space (02 §2.4)"),
     # -- what the stages and jobs around them do ------------------------------
