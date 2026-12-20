@@ -30,9 +30,11 @@ WORK: dict[str, tuple[str, str]] = {
     # -- what the stages and jobs around them do ------------------------------
     "acquire": (SHARED, "app/hold/recreate.py share_origin; app/engines/collections.py _one_acquirer"),
     "derived": (SHARED, "app/store/derived.py: keyed on the origin's resolved path"),
-    "scan": (SHARED, "app/engines/scan_share.py: one scan of a physical origin folder at a time "
-                     "(`turn`), the next takes her sister's hash by discovery's own gate (`taken`, "
-                     "`discovery._looks`); each walks with her own cursor (her refs, her deletions)"),
+    "scan": (SHARED, "app/engines/scan_share.py: one scan of a physical origin folder at a time, "
+                     "across processes (`turn`, a flock), the next takes her sister's hash by "
+                     "discovery's own gate (`taken`, `discovery._looks`) and the old run's unit's from a "
+                     "derived ledger under the same rule (`held_hash`); each walks with her own cursor "
+                     "(her refs, her deletions)"),
     "embed-chunks": (TWICE, "W2: text loaded and chunks cut per sister"),
     "update-run": (TWICE, "W6: each acquiring sister parses changed units"),
     "describe": (TWICE, "W7: step-sisters of one method read the same figures"),

@@ -212,22 +212,35 @@ class _Progress:
             self._thread.join(timeout=2.0)
 
 
-def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
+def sync_collection(con, collection, *, stop=None, adopt: bool = False,
+                    wait_turn: bool | None = None) -> dict:
     """`_sync_collection` in its folder's turn (app/engines/scan_share.py,
-    W1): a sister's scan of the same origin folder running here is waited
-    for, and its hashes taken, never read again. `adopt` reads no bytes and
-    takes no turn. A stop while waiting scans nothing: interrupted."""
+    W1): a sister's scan of the same origin folder, in any process, is
+    waited for and its hashes taken, never read again. Only a thread that may
+    wait does (`wait_turn`; by default the scan thread's
+    `scan_share.waiting()`, and an operator pass says True): any other caller
+    — a round of the main loop, a request — finding the turn taken scans
+    nothing now and DEFERS, as from a locked manifest: `interrupted` with its
+    `busy`, no error, scanned again next time. A stop while waiting scans
+    nothing either. `adopt` reads no bytes and takes no turn."""
     if adopt:
         return _sync_collection(con, collection, stop=stop, adopt=adopt)
     from . import scan_share
-    with scan_share.turn(collection, stop,
-                         say=lambda m: db.log_event(con, "info", "discover", f"corpus scan {m}")) as ours:
-        if ours:
+    wait = scan_share.may_wait() if wait_turn is None else bool(wait_turn)
+    with scan_share.turn(collection, stop, wait=wait,
+                         say=lambda m: db.log_event(con, "info", "discover", f"corpus scan {m}")) as t:
+        if t.ours:
             return _sync_collection(con, collection, stop=stop, adopt=adopt)
     stats = {"seen": 0, "added": 0, "changed": 0, "missing_txt": 0, "secs": 0.0, "interrupted": True}
-    db.log_event(con, "info", "discover",
-                 f"discovery interrupted (stop requested) while waiting for a sister's scan of the "
-                 f"same origin folder — nothing scanned, resumes next scan {stats}")
+    if t.stopped:
+        db.log_event(con, "info", "discover",
+                     f"discovery interrupted (stop requested) while waiting for {t.holder} of the same "
+                     f"origin folder — nothing scanned, resumes next scan {stats}")
+    else:
+        stats["busy"] = f"{t.holder} holds the origin folder's scan"[:200]
+        db.log_event(con, "info", "discover",
+                     f"corpus scan deferred: {t.holder} of the same origin folder runs; this one is not "
+                     f"waited for here, and scans again next time, taking its hashes")
     return stats
 
 
@@ -618,7 +631,7 @@ def _racy(ref, now: int) -> bool:
     return ref.mtime is not None and not scan.settled(ref.mtime, now)
 
 
-def _held_hash(plugin, ref, row) -> str | None:
+def _held_hash(plugin, ref, row, ctx: dict | None = None) -> str | None:
     """THE HELD UNIT'S HASH where the row never recorded one: a row the first
     scan wrote has no `txt_hash` (discovery hashes on a LATER pass, when its
     signature moves), so the next run of a dated dump (02 §2.7, amended
@@ -629,14 +642,22 @@ def _held_hash(plugin, ref, row) -> str | None:
     unreadable, it proves nothing, and the page is changed, as before. For a
     plugin whose next run moves a unit's locator and nothing else
     (`ORIGIN_MOVES_ALONE`, wikipedia); PubMed's update files supersede by
-    content and keep their own path (`_other_unit`, unchanged)."""
+    content and keep their own path (`_other_unit`, unchanged).
+
+    ONCE AMONG SISTERS (W1, `ctx`: `scan_share.held_context`): a sister's
+    hash of the same old unit is taken from the folder's derived ledger
+    under the racily-clean rule (`scan_share.held_hash`), else it is hashed
+    and recorded there."""
     if not getattr(plugin, "ORIGIN_MOVES_ALONE", False) or not row["path"] or row["path"] == ref.locator:
         return None
+    old = dataclasses.replace(ref, locator=row["path"])
     try:
-        held = plugin.fetch(dataclasses.replace(ref, locator=row["path"]))
+        if ctx:
+            from . import scan_share
+            return scan_share.held_hash(plugin, old, ctx, lambda: plugin.fetch(old).raw_hash)
+        return plugin.fetch(old).raw_hash
     except Exception:   # noqa: BLE001 — the old unit unreadable: no evidence
         return None
-    return held.raw_hash
 
 
 def hash_one(plugin, task: dict) -> tuple[str, str | None]:
@@ -650,7 +671,7 @@ def hash_one(plugin, task: dict) -> tuple[str, str | None]:
     # not read again, only the held unit's where that is asked
     raw_hash = task.get("taken") or plugin.fetch(ref).raw_hash
     held = task.get("held")
-    return raw_hash, (_held_hash(plugin, ref, {"path": held}) if held else None)
+    return raw_hash, (_held_hash(plugin, ref, {"path": held}, task.get("ledger")) if held else None)
 
 
 def _hashes(plugin, collection, need: list, now: int | None = None,
@@ -688,6 +709,11 @@ def _hashes(plugin, collection, need: list, now: int | None = None,
                                   looks=lambda ref, row: _looks(order, ref, row))
         if tally is not None and theirs:
             tally["hashes_taken"] = tally.get("hashes_taken", 0) + len(theirs)
+        ledger = scan_share.held_context(collection) if any(t["held"] for t in tasks) else None
+        if ledger is not None:
+            for t in tasks:
+                if t["held"]:
+                    t["ledger"] = ledger
         rest = []
         for t in tasks:
             h = theirs.get(t["uid"])

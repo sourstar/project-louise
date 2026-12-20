@@ -8,7 +8,7 @@ from __future__ import annotations
 import threading
 import time
 import traceback
-from app.engines import slice_scope
+from app.engines import scan_share, slice_scope
 from app.store import db
 from app.node import worker_shared
 from app.node import worker_models
@@ -99,10 +99,13 @@ def _scan_worker(collection, reason: str, acquire: bool, gone: threading.Event) 
     con = db.connect(collection)            # connections are thread-affine
     stop = worker_shared._AnyStop(worker_shared._stop, gone)
     try:
-        if acquire:
-            worker_acquire._discover(con, collection, reason, stop=stop)
-        else:
-            worker_acquire._scan_only(con, collection, reason, stop=stop)
+        # THE SCAN THREAD MAY WAIT for its folder's turn (app/engines/scan_share.py):
+        # it holds no round up; the main loop never waits for one
+        with scan_share.waiting():
+            if acquire:
+                worker_acquire._discover(con, collection, reason, stop=stop)
+            else:
+                worker_acquire._scan_only(con, collection, reason, stop=stop)
         _last_discover[collection.name] = time.time()
     except Exception:   # noqa: BLE001 — a scan must never take a thread down silently
         try:

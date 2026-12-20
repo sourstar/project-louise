@@ -12,6 +12,7 @@ import hashlib
 import os
 import shutil
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -224,40 +225,206 @@ def test_a_sisters_rows_are_read_by_their_key(sisters):
     assert "SEARCH" in plan and "TEMP B-TREE" not in plan and "SCAN documents" not in plan
 
 
-# ---- one scan of a folder at a time ----------------------------------------
+# ---- one scan of a folder at a time, across processes ------------------------
 
-def test_a_scan_waits_for_its_sisters_scan_of_the_same_folder(sisters, monkeypatch):
+def test_a_scan_thread_waits_for_its_sisters_scan_of_the_same_folder(sisters, monkeypatch):
     (a, b), cons, _real, _hashed = sisters
     monkeypatch.setattr(scan_share, "TURN_POLL_S", 0.01)
     ran: list[str] = []
     monkeypatch.setattr(discovery, "_sync_collection",
                         lambda con, c, **kw: ran.append(c.name) or {"seen": 0})
     stop = threading.Event()
-    said: list[str] = []
-    with scan_share.turn(a) as ours:
-        assert ours
-        def scan_b() -> None:
-            con = db.connect(b)                     # a manifest connection is its thread's
-            try:
+    said: list[dict] = []
+
+    def scan_b() -> None:
+        con = db.connect(b)                     # a manifest connection is its thread's
+        try:
+            with scan_share.waiting():          # the scan thread's, app/node/worker_scan.py
                 said.append(discovery.sync_collection(con, b, stop=stop))
-            finally:
-                con.close()
-        t = threading.Thread(target=scan_b)
-        t.start()
-        t.join(0.2)
-        assert t.is_alive() and ran == [], "her scan waits while her sister's runs"
+        finally:
+            con.close()
+    with scan_share.turn(a) as t:
+        assert t.ours
+        th = threading.Thread(target=scan_b)
+        th.start()
+        th.join(0.2)
+        assert th.is_alive() and ran == [], "her scan waits while her sister's runs"
         stop.set()
-        t.join(5)
+        th.join(5)
     assert ran == [] and said[0]["interrupted"] is True              # stopped while waiting: nothing scanned
     stop.clear()
-    discovery.sync_collection(cons["b"], b, stop=stop)                # her turn now: she scans
+    with scan_share.waiting():
+        discovery.sync_collection(cons["b"], b, stop=stop)            # her turn now: she scans
     assert ran == ["b"]
+
+
+_HOLDER = """
+import sys
+from pathlib import Path
+from app.store import derived
+with derived.writing(Path(sys.argv[1]), "a's corpus scan"):
+    print("held", flush=True)
+    sys.stdin.read()
+"""
+
+
+def test_the_turn_is_held_across_processes_and_the_main_loop_defers(sisters, monkeypatch):
+    """Another process (an operator pass) holds the folder's scan: a caller
+    that may not wait — a round of the main loop, a request — scans nothing
+    and defers, as from a locked manifest; the scan thread waits, then runs."""
+    import subprocess
+    import sys
+    (a, b), cons, _real, _hashed = sisters
+    monkeypatch.setattr(scan_share, "TURN_POLL_S", 0.01)
+    ran: list[str] = []
+    monkeypatch.setattr(discovery, "_sync_collection",
+                        lambda con, c, **kw: ran.append(c.name) or {"seen": 0})
+    lock = scan_share.lock_file(a)
+    assert lock == scan_share.lock_file(b), "one lock per physical folder, whichever root names it"
+    env = {**os.environ, "PYTHONPATH": str(Path(discovery.__file__).parents[2])}
+    holder = subprocess.Popen([sys.executable, "-c", _HOLDER, str(lock)], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, env=env, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        stats = discovery.sync_collection(cons["b"], b)              # the main loop: not waited for
+        assert ran == [] and stats["interrupted"] is True and "a's corpus scan" in stats["busy"]
+        assert "error" not in stats
+        assert not cons["b"].execute("SELECT 1 FROM events WHERE level='error' LIMIT 1").fetchone()
+        done: list[dict] = []
+
+        def scan_b() -> None:
+            con = db.connect(b)
+            try:
+                with scan_share.waiting():
+                    done.append(discovery.sync_collection(con, b))
+            finally:
+                con.close()
+        th = threading.Thread(target=scan_b)
+        th.start()
+        th.join(0.3)
+        assert th.is_alive() and ran == []
+    finally:
+        holder.stdin.close()
+        holder.wait(10)
+    th.join(10)
+    assert ran == ["b"] and done == [{"seen": 0}]
+
+
+def test_a_round_of_the_main_loop_owes_the_scan_it_deferred(sisters, monkeypatch):
+    from app.node import worker_acquire, worker_shared
+    (a, b), cons, _real, _hashed = sisters
+    monkeypatch.setattr(worker_shared, "_license_allows", lambda *a, **k: True)
+    ran: list[str] = []
+    monkeypatch.setattr(discovery, "_sync_collection",
+                        lambda con, c, **kw: ran.append(c.name) or {"seen": 0})
+    with worker_shared._scan_owed_lock:
+        worker_acquire._scan_owed.discard("b")
+    with scan_share.turn(a) as t:
+        assert t.ours
+        worker_acquire._scan_only(cons["b"], b, "interval")          # inline, on the main loop
+    assert ran == []
+    with worker_shared._scan_owed_lock:
+        assert "b" in worker_acquire._scan_owed
+        assert "deferred" in worker_acquire._scan_owed_why.get("b", "")
+        worker_acquire._scan_owed.discard("b")
+        worker_acquire._scan_owed_why.pop("b", None)
 
 
 def test_a_scan_of_another_folder_does_not_wait(tmp_path, isolated_config, monkeypatch):
     (tmp_path / "x").mkdir()
     (tmp_path / "y").mkdir()
     x, y = _collection(tmp_path, "x", tmp_path / "x"), _collection(tmp_path, "y", tmp_path / "y")
-    with scan_share.turn(x) as ours_x:
-        with scan_share.turn(y, threading.Event()) as ours_y:
-            assert ours_x and ours_y
+    with scan_share.turn(x) as tx:
+        with scan_share.turn(y, threading.Event(), wait=False) as ty:
+            assert tx.ours and ty.ours
+
+
+# ---- the held unit's hash, once ------------------------------------------------
+
+class _MovesAlone(_Plugin):
+    """A plugin whose next run moves a unit's locator and nothing else
+    (wikipedia's, wikidata's): a unit is one file, its locator."""
+    ORIGIN_MOVES_ALONE = True
+
+    def unit_files(self, locator):
+        return [locator]
+
+
+@pytest.fixture
+def moved_run(sisters):
+    """Both sisters hold every unit at the OLD run's file with no hash (a
+    first scan's rows); the new run lands beside it."""
+    made, cons, real, hashed = sisters
+    for c in made:
+        cons[c.name].execute("UPDATE documents SET txt_hash=NULL, path=? || '/old-' || native_id",
+                             (str(c.corpus_dir),))
+        cons[c.name].commit()
+    for n in ("1", "2", "3"):
+        os.rename(real / n, real / f"old-{n}")
+        _write(real / n, b"old " + n.encode(), T0 + 100)             # the next run: the same bytes
+    return made, cons, real, hashed
+
+
+def test_the_old_unit_is_hashed_once_among_sisters(moved_run, monkeypatch):
+    (a, b), cons, real, _hashed = moved_run
+    pa, pb = _MovesAlone(), _MovesAlone()
+    first = _scan(cons["a"], a, pa, monkeypatch)
+    assert sorted(pa.fetched) == sorted([str(a.corpus_dir / n) for n in ("1", "2", "3")]
+                                        + [str(a.corpus_dir / f"old-{n}") for n in ("1", "2", "3")])
+    assert first["changed"] == 0 and first["relocated"] == 3
+    second = _scan(cons["b"], b, pb, monkeypatch)
+    assert pb.fetched == [], "the new unit from her sister's row, the old one from the ledger"
+    assert second["changed"] == 0 and second["relocated"] == 3 and second["hashes_taken"] == 3
+    assert all(_row(cons["b"], n)["rdf_done"] == 1 for n in ("1", "2", "3"))
+
+
+def test_a_changed_page_of_the_moved_run_is_found_by_the_sister_too(moved_run, monkeypatch):
+    (a, b), cons, real, _hashed = moved_run
+    _write(real / "2", b"NEW 2", T0 + 100)
+    assert _scan(cons["a"], a, _MovesAlone(), monkeypatch)["changed"] == 1
+    pb = _MovesAlone()
+    assert _scan(cons["b"], b, pb, monkeypatch)["changed"] == 1 and pb.fetched == []
+    assert _row(cons["b"], "2")["rdf_done"] == 0 and _row(cons["b"], "1")["rdf_done"] == 1
+
+
+def test_an_old_unit_rewritten_in_its_second_at_its_size_is_never_taken(moved_run, monkeypatch):
+    """Her sister hashed the old unit while its second was not over; it is
+    then rewritten, same size, same mtime. She hashes it herself, racy or
+    settled by then."""
+    (a, b), cons, real, _hashed = moved_run
+    m = NOW - 1
+    _write(real / "old-1", b"old 1", m)
+    _scan(cons["a"], a, _MovesAlone(), monkeypatch)
+    _write(real / "old-1", b"OLD 1", m)                               # the bytes the row was parsed from differ
+    for later in (NOW, NOW + 60):
+        pb = _MovesAlone()
+        _scan(cons["b"], b, pb, monkeypatch, now=later)
+        assert str(b.corpus_dir / "old-1") in pb.fetched
+        assert _row(cons["b"], "1")["rdf_done"] == 0, "the old unit's own bytes decide: changed"
+        cons["b"].execute("UPDATE documents SET txt_hash=NULL, rdf_done=1, mtime=?, path=? WHERE uid='t:1'",
+                          (T0, str(b.corpus_dir / "old-1")))
+        cons["b"].commit()
+
+
+def test_an_old_unit_whose_stat_moved_is_hashed_again(moved_run, monkeypatch):
+    (a, b), cons, real, _hashed = moved_run
+    _scan(cons["a"], a, _MovesAlone(), monkeypatch)
+    _write(real / "old-1", b"OLD 1", T0 + 50)                        # settled, another stamp
+    pb = _MovesAlone()
+    _scan(cons["b"], b, pb, monkeypatch)
+    assert pb.fetched == [str(b.corpus_dir / "old-1")]
+
+
+def test_a_missing_or_unreadable_ledger_hashes(moved_run, monkeypatch):
+    (a, b), cons, real, _hashed = moved_run
+    _scan(cons["a"], a, _MovesAlone(), monkeypatch)
+    ledger = Path(scan_share.held_context(b)["ledger"])
+    assert ledger.is_file()
+    for f in ledger.parent.iterdir():
+        f.unlink()
+    ledger.mkdir()                                                     # where the ledger was: not a database
+    scan_share._ledgers.by = {}
+    pb = _MovesAlone()
+    stats = _scan(cons["b"], b, pb, monkeypatch)
+    assert sorted(pb.fetched) == sorted(str(b.corpus_dir / f"old-{n}") for n in ("1", "2", "3"))
+    assert stats["relocated"] == 3 and stats["changed"] == 0
