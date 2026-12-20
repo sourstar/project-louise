@@ -327,6 +327,21 @@ the host floor.
 other, so every switch of mode is a ~40 s cold load (n=12 and n=32). This is the operator's rule
 ("Not more than one chat model is loaded at a time, make it permanent"), and the choice goes to the
 operator.
+**DECIDED (operator, 2026-12-20 ~16:30Z, relayed by München, verbatim):** "The mode switch is not
+time critical as long as the switch of the modes happens in a clean way. The switch timing is not
+critical." So the one-chat-model group stays, and the switch's ~40 s is accepted. What a CLEAN
+switch requires, and where each requirement lands:
+- **No answer cut.** Today a busy group member is not stopped: it goes under the card gate once it
+  is idle (`enforceGroupExclusivity` with the gate on). Kept, with a test.
+- **No stop that hangs or leaves a process.** A3 (signal first, lock after) and A4 (a reaper for
+  untracked backend children). Today's MADLAD and speech orphans held the card for ~15 min.
+- **No gate held by a dead call.** A2 (a stop cancels its model's calls) and A6 (/system names the
+  gate's holders).
+- **S1, a check after the switch (app).** When the keeper's first round in the new mode ends, the
+  card's xe clients (A1's fdinfo reading) must be exactly the processes LocalAI tracks, and the old
+  mode's chat model must be gone. The System page says "switched cleanly", or names each process
+  left over. A leftover is stopped by A4's reaper, not by hand.
+
 
 **9.4** The reranker is met paged 198 times of 283 (2.9 s against 1.7 s resident). MADLAD is met
 paged 179 times of 256 (no timing recorded). Both are as the page rule intends.
