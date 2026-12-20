@@ -1,0 +1,21 @@
+2026-12-19 14:46:11 | info | embed | embedding 130 document(s) / 17158 chunks, 4 submitted and 1 prepared at a time
+2026-12-19 14:48:14 | info | embed | embedded 6 document(s) at concurrency 4: 117 chunks embedded, 192 reused in 2 min 02 s, 1.0 chunks/s
+2026-12-19 14:50:22 | info | embed | embedded 5 document(s) at concurrency 4: 153 chunks embedded, 0 reused in 2 min 07 s, 1.2 chunks/s
+2026-12-19 14:52:33 | info | embed | embedded 8 document(s) at concurrency 4: 189 chunks embedded, 0 reused in 2 min 10 s, 1.4 chunks/s
+2026-12-19 14:52:57 | info | embed | requests filled across documents: 3639 texts in 228 request(s) of up to 16
+2026-12-19 14:52:57 | info | embed | embedded 6 document(s) at concurrency 4: 301 chunks embedded, 0 reused in 24.5 s, 12.3 chunks/s
+2026-12-19 14:52:57 | warn | embed | 43 document(s) deferred: 43 × stopped between two slices of it; untouched, and retried when it answers again
+2026-12-19 14:54:18 | info | embed | embedding 130 document(s) / 18851 chunks, 4 submitted and 1 prepared at a time
+2026-12-19 14:56:33 | info | embed | embedded 6 document(s) at concurrency 4: 321 chunks embedded, 576 reused in 2 min 15 s, 2.4 chunks/s
+2026-12-19 14:58:34 | info | embed | embedded 21 document(s) at concurrency 4: 639 chunks embedded, 1152 reused in 2 min 01 s, 5.3 chunks/s
+2026-12-19 14:59:32 | info | embed | requests filled across documents: 3383 texts in 212 request(s) of up to 16
+2026-12-19 14:59:32 | info | embed | embedded 4 document(s) at concurrency 4: 57 chunks embedded, 192 reused in 58.2 s, 1.0 chunks/s
+2026-12-19 14:59:32 | warn | embed | 36 document(s) deferred: 36 × stopped between two slices of it; untouched, and retried when it answers again
+2026-12-19 15:14:13 | info | embed | embedding 130 document(s) / 21238 chunks, 4 submitted and 1 prepared at a time
+2026-12-19 15:34:54 | info | embed | requests filled across documents: 8642 texts in 543 request(s) of up to 16
+2026-12-19 15:34:54 | info | embed | embedded 75 document(s) at concurrency 4: 8642 chunks embedded, 4627 reused in 20 min 40 s, 7.0 chunks/s
+2026-12-19 15:35:26 | info | embed | embedding 130 document(s) / 16914 chunks, 4 submitted and 1 prepared at a time
+2026-12-19 15:38:18 | info | embed | embedded 4 document(s) at concurrency 4: 159 chunks embedded, 0 reused in 2 min 51 s, 0.9 chunks/s
+2026-12-19 15:40:21 | info | embed | embedded 5 document(s) at concurrency 4: 172 chunks embedded, 0 reused in 2 min 02 s, 1.4 chunks/s
+2026-12-19 15:42:27 | info | embed | embedded 9 document(s) at concurrency 4: 313 chunks embedded, 0 reused in 2 min 06 s, 2.5 chunks/s
+2026-12-19 15:44:32 | info | embed | embedded 14 document(s) at concurrency 4: 1156 chunks embedded, 0 reused in 2 min 05 s, 9.2 chunks/s

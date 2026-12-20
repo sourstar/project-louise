@@ -1,0 +1,156 @@
+=== Y24 2026-12-19T16:16..2026-12-19T16:40 local, eurlex5-nemo-1024
+eurlex5-nemo-1024: 75.3% busy (compute engine) at 10.3 chunks/s (0.78 docs/s); lost 14.8 s/min, gaps 0.3 s/min; work waiting 1409 of 1409 s, held 2821 request-s, queries 0 s; NOT alone: gutenberg-nemo held 2643 s, - held 292 s; 14,558 chunks, 1,106 documents in 1409 s
+  RAGE settings now: batch 16, concurrency 4 (what the window ran with if nothing changed since)
+  not a setting's measurement: another collection held the card in the window
+=== Y24 2026-12-19T16:16..2026-12-19T16:40 local, gutenberg-nemo
+gutenberg-nemo: 75.3% busy (compute engine) at 6.1 chunks/s (0.05 docs/s); lost 14.8 s/min, gaps 0.3 s/min; work waiting 1409 of 1409 s, held 2643 request-s, queries 0 s; NOT alone: eurlex5-nemo-1024 held 2821 s, - held 292 s; 8,665 chunks, 73 documents in 1409 s
+  RAGE settings now: batch 16, concurrency 4 (what the window ran with if nothing changed since)
+  not a setting's measurement: another collection held the card in the window
+=== B 2026-12-19T23:49..2026-12-20T01:05 local, eurlex5-nemo-1024
+eurlex5-nemo-1024: 86.3% busy (compute engine) at 7.2 chunks/s (0.40 docs/s); lost 7.5 s/min, gaps 0.3 s/min; work waiting 4420 of 4473 s, held 8570 request-s, queries 18 s; NOT alone: gutenberg-nemo held 8360 s, - held 1012 s; 32,346 chunks, 1,775 documents in 4473 s
+  RAGE settings now: batch 16, concurrency 4 (what the window ran with if nothing changed since)
+  not a setting's measurement: another collection held the card in the window
+=== B 2026-12-19T23:49..2026-12-20T01:05 local, gutenberg-nemo
+gutenberg-nemo: 86.3% busy (compute engine) at 6.1 chunks/s (0.06 docs/s); lost 7.5 s/min, gaps 0.3 s/min; work waiting 4384 of 4473 s, held 8360 request-s, queries 18 s; NOT alone: eurlex5-nemo-1024 held 8570 s, - held 1012 s; 27,267 chunks, 284 documents in 4473 s
+  RAGE settings now: batch 16, concurrency 4 (what the window ran with if nothing changed since)
+  not a setting's measurement: another collection held the card in the window
+=== B24a 2026-12-19T23:55..2026-12-20T00:19 local, eurlex5-nemo-1024
+eurlex5-nemo-1024: 84.3% busy (compute engine) at 2.5 chunks/s (0.21 docs/s); lost 9.4 s/min, gaps 0.0 s/min; work waiting 1397 of 1397 s, held 2708 request-s, queries 0 s; NOT alone: gutenberg-nemo held 2685 s, - held 368 s; 3,480 chunks, 299 documents in 1397 s
+  RAGE settings now: batch 16, concurrency 4 (what the window ran with if nothing changed since)
+  not a setting's measurement: another collection held the card in the window
+=== B24a 2026-12-19T23:55..2026-12-20T00:19 local, gutenberg-nemo
+gutenberg-nemo: 84.3% busy (compute engine) at 4.3 chunks/s (0.06 docs/s); lost 9.4 s/min, gaps 0.0 s/min; work waiting 1397 of 1397 s, held 2685 request-s, queries 0 s; NOT alone: eurlex5-nemo-1024 held 2708 s, - held 368 s; 6,057 chunks, 77 documents in 1397 s
+  RAGE settings now: batch 16, concurrency 4 (what the window ran with if nothing changed since)
+  not a setting's measurement: another collection held the card in the window
+=== T24 2026-12-20T02:10..2026-12-20T02:34 local, eurlex5-nemo-1024
+eurlex5-nemo-1024: 79.3% busy (compute engine) at 7.4 chunks/s (0.52 docs/s); lost 12.4 s/min, gaps 0.6 s/min; work waiting 1410 of 1410 s, held 2795 request-s, queries 0 s; NOT alone: gutenberg-nemo held 2752 s, - held 213 s; 10,451 chunks, 733 documents in 1410 s
+  RAGE settings now: batch 16, concurrency 4 (what the window ran with if nothing changed since)
+  not a setting's measurement: another collection held the card in the window
+=== T24 2026-12-20T02:10..2026-12-20T02:34 local, gutenberg-nemo
+gutenberg-nemo: 79.3% busy (compute engine) at 4.5 chunks/s (0.06 docs/s); lost 12.4 s/min, gaps 0.6 s/min; work waiting 1410 of 1410 s, held 2752 request-s, queries 0 s; NOT alone: eurlex5-nemo-1024 held 2795 s, - held 213 s; 6,371 chunks, 80 documents in 1410 s
+  RAGE settings now: batch 16, concurrency 4 (what the window ran with if nothing changed since)
+  not a setting's measurement: another collection held the card in the window
+=== T60 2026-12-20T02:10..2026-12-20T03:10 local, eurlex5-nemo-1024
+eurlex5-nemo-1024: 80.4% busy (compute engine) at 4.2 chunks/s (0.29 docs/s); lost 11.8 s/min, gaps 0.2 s/min; work waiting 3541 of 3541 s, held 6986 request-s, queries 0 s; NOT alone: gutenberg-nemo held 6866 s, - held 546 s; 14,782 chunks, 1,036 documents in 3541 s
+  RAGE settings now: batch 16, concurrency 4 (what the window ran with if nothing changed since)
+  not a setting's measurement: another collection held the card in the window
+=== T60 2026-12-20T02:10..2026-12-20T03:10 local, gutenberg-nemo
+gutenberg-nemo: 80.4% busy (compute engine) at 5.6 chunks/s (0.04 docs/s); lost 11.8 s/min, gaps 0.2 s/min; work waiting 3541 of 3541 s, held 6866 request-s, queries 0 s; NOT alone: eurlex5-nemo-1024 held 6986 s, - held 546 s; 19,703 chunks, 150 documents in 3541 s
+  RAGE settings now: batch 16, concurrency 4 (what the window ran with if nothing changed since)
+  not a setting's measurement: another collection held the card in the window
+=== resident now
+['vega-qwen3-embedding-4b', 'louise-rerank-medcpt', 'louise-rerank-nemotron-1b', 'vega-nemotron-3-embed-1b', 'vega-bge-m3', 'vega-medcpt-query', 'vega-medcpt-article-ov', 'louise-translate-madlad', 'audio-cpp-silero-vad', 'louise-chat-qwen3.5-9b-q4-p0', 'louise-tts-omnivoice']
+{
+  "budget": {
+    "budget_mib": 25668,
+    "context_budget": "3,262 MiB kept beside the weights for the shared context the on-demand models draw on (operator, 2026-11-24): its floor (the contexts known, 417 MiB, are under it); never under 3,262 MiB",
+    "context_budget_mib": 3262,
+    "contexts_mib": {
+      "vega-nemotron-3-embed-1b": 417
+    },
+    "line_mib": 32002,
+    "margin": "the default 3,072 MiB: nothing measured in the last 6 h",
+    "margin_mib": 3072,
+    "median_mib": 2154,
+    "memory": "/data/state/resident-budget.json",
+    "penalty": "0 MiB for the reclaimer's evictions of preloaded models, the last at 2026-12-17 08:07; halved after each 2 h without another",
+    "penalty_mib": 0,
+    "says": "the budget is 25,668 MiB for weights (the 0.98 line 32,002 MiB − growth 3,072 MiB, the default: nothing measured in the last 6 h − the shared context budget 3,262 MiB, its floor (the contexts known, 417 MiB, are under it) − 0 MiB for evictions)",
+    "taken_mib": 4308,
+    "threshold": 0.98
+  },
+  "embed_off": [
+    "gutenberg",
+    "louvre",
+    "louvre-described",
+    "met",
+    "met-described",
+    "neuris-nemo-1024",
+    "wikidata",
+    "wikipedia",
+    "wikipedia-nemo"
+  ],
+  "file": "/config/platform.toml",
+  "make_room": {
+    "context_reserve_mib": 3262,
+    "host_available_mib": 21586,
+    "host_floor_mib": 12288,
+    "over_the_card_at_most_mib": 3072,
+    "rule": "page",
+    "says": "EMBED MODE (operator, 2026-12-02): a load unloads the models not really used in the last 30 min, oldest first; what is still short pages — the models used more recently stay loaded, the driver moving their idle memory to the host — never beside work, never past the host's floor; the keeper preloads the embedders of the collections embedding all, and nothing else (operator, 2026-12-17); idle past the line, only an embedder is kept for its recent use"
+  },
+  "mode": "running",
+  "models": [
+    {
+      "collections": [
+        "eurlex5-nemo-1024",
+        "legi_f-nemo-1024",
+        "normattiva-nemo-1024"
+      ],
+      "counted_mib": 3996,
+      "holders": [
+        "worker embed eurlex5-nemo-1024",
+        "worker embed gutenberg-nemo",
+        "worker embed pid 8@4026534423"
+      ],
+      "in_budget": true,
+      "last_used": "2026-12-20 03:20:14",
+      "loaded": true,
+      "model": "vega-nemotron-3-embed-1b",
+      "over_the_card": false,
+      "parked": null,
+      "parks": false,
+      "pinned": true,
+      "rank": 1,
+      "rest_mib": 3996,
+      "roles": [
+        "encoder"
+      ],
+      "server": "http://192.168.178.10:30286",
+      "size_mib": 4413,
+      "switch": "keep_ask_resident",
+      "tier": 3,
+      "tier_says": "document encoders",
+      "why": "in the budget: 3,996 of 25,668 MiB taken with it"
+    },
+    {
+      "collections": [
+        "pubmed"
+      ],
+      "counted_mib": 311,
+      "holders": [
+        "worker embed pid 8@4026534423"
+      ],
+      "in_budget": true,
+      "last_used": "2026-12-18 05:48:31",
+      "loaded": true,
+      "model": "vega-medcpt-article-ov",
+      "over_the_card": false,
+      "parked": null,
+      "parks": false,
+      "pinned": true,
+      "rank": 2,
+      "rest_mib": 311,
+      "roles": [
+        "encoder"
+      ],
+      "server": "http://192.168.178.10:30286",
+      "size_mib": 312,
+      "switch": "keep_ask_resident",
+      "tier": 3,
+      "tier_says": "document encoders",
+      "why": "in the budget: 4,308 of 25,668 MiB taken with it"
+    }
+  ],
+  "not_served": {},
+  "preloads": true,
+  "rule": "operator, 2026-11-08: \"It applies to any collection, on demand or all embedding preloads the model. Chat, speech, rerankers, madlad are preloaded too, nothing is evicted only because it's idle, only if space is claimed\" — preloaded, not pinned: the reclaimer evicts the least-recently-used model when space is claimed; preloaded only within the budget (2026-11-08), which unloads nothing; every searched collection's query encoder, an `off` one's included (2026-11-09)",
+  "switches": {
+    "keep_ask_resident": true,
+    "preload_speech": true
+  },
+  "why": "the node is running, profile night (running): the set is preloaded"
+}
+ix-louise-rag-worker-1 cpu=335.92% mem=12.12GiB / 24GiB
+ix-localai-localai-1 cpu=115.58% mem=4.564GiB / 32GiB
+31367168
