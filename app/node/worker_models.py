@@ -159,6 +159,17 @@ MODE_ANSWER_WAIT_S = 120.0
 #: 2026-11-26: at 120 s it gave up before the pins it waited for went)
 MODE_ROOM_WAIT_S = worker_shared.PIN_IDLE_S + 60.0 + 60.0
 MODE_ROOM_POLL_S = 5.0
+#: how often a switch checks the condition it waits on — a call running, a
+#: load of the old model in flight (operator, 2026-12-20: "any useless idle
+#: time must be removed", and the 0.25 s check agreed in his session;
+#: docs/notes/voice-first.md §11, W1). Each check is a read of the claim rows
+#: in state/node.sqlite, or of this process's loads: microseconds. The room
+#: itself is asked again at MODE_ROOM_POLL_S at most, since every ask reads
+#: LocalAI's /system. So 5 s is now the pace of making room, not of noticing
+#: that a call has ended. Standard not adopted: SQLite has no cross-process
+#: notify; a Unix socket from the web process would push a call's end, not
+#: worth its code for a quarter second a switch.
+MODE_WAKE_S = 0.25
 
 
 def _rate_said(bps: int | None) -> str:
@@ -311,14 +322,14 @@ def _mode_models(before: str, mode: str, *, wait_s: float = MODE_ANSWER_WAIT_S,
         return out
     until = time.monotonic() + wait_s
     while question() and time.monotonic() < until and not worker_shared._stop.is_set() and not newer():
-        sleep(1.0)
+        sleep(MODE_WAKE_S)
     # A LOAD OF THE OLD MODEL STILL RUNNING (an earlier switch's, the keeper's):
     # unloaded now, `unload` finds it not listed and does nothing, and its load
     # then ends on a card the new model shares (the fourth read, run: both chat
     # models resident in embed mode). Waited for, within its load bound
     loading = clock() + model_load.load_timeout_s(old)
     while model_load.in_flight(server, old) and clock() < loading and not worker_shared._stop.is_set() and not newer():
-        sleep(1.0)
+        sleep(MODE_WAKE_S)
     try:
         # what it holds NOW (a model at rest holds far under its largest); its
         # largest only where it was not read
@@ -387,7 +398,7 @@ def _mode_models(before: str, mode: str, *, wait_s: float = MODE_ANSWER_WAIT_S,
                 waited_busy, room = True, None
                 if clock() >= until:
                     break
-                sleep(MODE_ROOM_POLL_S)
+                sleep(MODE_WAKE_S)
                 continue
             waited_busy = False
             if room is None or room.fits is False:
@@ -404,7 +415,7 @@ def _mode_models(before: str, mode: str, *, wait_s: float = MODE_ANSWER_WAIT_S,
             if busy():
                 waited_busy, room = True, None
                 if clock() < until:
-                    sleep(MODE_ROOM_POLL_S)
+                    sleep(MODE_WAKE_S)
                     continue
             break
         # a refusal that unloaded or parked something has made what room it can:

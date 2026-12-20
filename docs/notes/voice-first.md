@@ -405,7 +405,7 @@ waits. What is spent for nothing:
 | **The claim linger, 300 s** | Corpus work stays aside for 5 min after a question's last step, page ping included (operator 11-09, spec 6) | **Up to 5 min of corpus work per question when the reader has already closed the page** | W2 |
 | **The card gate, 5 min** | A load waits until no request runs on any model. It is a bound, but a call that never returns (12-20: MADLAD's hung copy job) holds a unit until the bound | **Up to 5 min per load beside a hung call**, and parked returns wait behind every running call (§9.1) | A2 + G1 |
 
-- **W1, WAKE ON THE CONDITION, NOT ON THE CLOCK.** The switch runs in the worker, and the calls it
+- **W1, WAKE ON THE CONDITION, NOT ON THE CLOCK — BUILT (operator, 2026-12-20: "I agree changing the check from 5 seconds to 0.25 seconds"; `worker_models.MODE_WAKE_S`).** The switch runs in the worker, and the calls it
   waits on run in the web process, so an in-process event cannot see them end. The claims are
   rows in `state/node.sqlite`.
   - Fix: the polls read the claim every 0.25 s, a SQLite read of microseconds. The room is still

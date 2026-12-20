@@ -20,6 +20,13 @@ measured (published figures disagree).
 
 ### 2026-12-20
 
+- **A MODE SWITCH NOTICES THE END OF WHAT IT WAITS FOR WITHIN 0.25 s (W1; operator, 2026-12-20: "I
+  agree changing the check from 5 seconds to 0.25 seconds").** `_mode_models` checked every 1 s for an
+  answer or a load in flight, and every 5 s for a call running beside the room. It now checks every
+  `MODE_WAKE_S` = 0.25 s; each check is a read of the claim rows. The room itself is still asked at
+  most every 5 s (`MODE_ROOM_POLL_S`), because each ask reads LocalAI's /system. Idle spent for
+  nothing: ≤ 5 s → ≤ 0.25 s per wait. docs/notes/voice-first.md §11. Branch `voice-first`.
+
 - **A LOAD THAT IS NO QUESTION'S NO LONGER UNLOADS THE CONVERSATION'S MODELS (architecture, B3;
   docs/notes/voice-first.md §10.1).** 2026-12-17 19:52:32, in query mode: a translation load that no
   question asked for found the host too short to page (MemAvailable ~20 GB, floor 12 GiB). It
