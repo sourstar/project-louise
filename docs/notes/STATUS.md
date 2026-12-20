@@ -34,13 +34,44 @@ measured (published figures disagree).
   kept of it, each a test: a name another program owns is pinned (tests/test_deploy_middleware.py);
   outside the tests, a string that says a moved module is named with what reads it; the files whose
   bytes are an identity are not the mover's to re-word. And one that is not a test: "confirmed" names
-  what was RUN, and what a deploy runs on the host is run by nothing but a deploy. OPEN: a
-  like-for-like hour of the card (gutenberg read 3.3 chunks a second against 11.9 in the first 20
-  minutes after the restart; München measures).
+  what was RUN, and what a deploy runs on the host is run by nothing but a deploy.
+- **AFTER THE LANDING, THE PAIR ON THE CARD READ 27 % FEWER CHUNKS A SECOND THAN THE AFTERNOON BEFORE,
+  AND IT WAS NOT THE LANDING (München's three windows; architecture).** 16.4 → 11.9 over 24 minutes,
+  9.8 over the hour. The tree before the landing, the same pair that evening: 13.3 over 76 minutes,
+  6.8 in one 24-minute slice, 6.4 to 24.6 by ten minutes. In both the app stands at the encoder's
+  gate (4 in service, 4 waiting, all the time) and the rate is the encoder's seconds a request, which
+  follow what the documents are. WHAT COST TIME: three hours on a unit that cannot answer — chunks a
+  second of two collections over other documents — against a baseline two deploys old. The bench's
+  own line said so ("not a setting's measurement: another collection held the card"), and
+  measuring.md §6 ("one job on the machine"). What is kept: the lines of a past window are in the
+  manifests' `events` and the node's (they outlive the container); the comparison that is fair is
+  the tree before against the tree after, on the same day; and the bench now says what a window
+  carried (`bench-counts-characters`: characters a second, a chunk, and per request-second held, in
+  the card record from the deploy that carries it; docs/notes/measuring.md §14). CLOSED by six
+  hours of the pair on the layout (01:10 to 07:10 UTC): 3.23 and 3.29 chunks a request-second,
+  12.7 chunks a second for the pair against 13.3 over the 76 minutes before — inside the tree
+  before's own range, which is as far as these rows read (docs/notes/architecture-layout.md §11,
+  "The number").
 - **`schedule-report --rates` READS THE LIVE COUNTS (`rates-read-the-live-counts`).** It printed
   nothing the night of the landing: two whole reads of every manifest before its first line, and a
   rate divided by the seconds asked for while its counts stood a pass apart. Not the layout's. Now
   one row a manifest, each rate over the time between its own two readings.
+- **A STEP-SISTER'S RECIPE THROUGH THE TEMPLATE ENDED ON `NameError` (`names-read-are-bound`).**
+  `app/hold/template.py` read `json` and never imported it, since 2026-12-16: `template.from_recipe`
+  on her plugin's recipe raised at the line that copies `step_of`. Nothing reached it — her own
+  verb builds her Codex another way (app/hold/step_create.py) — and no test took the branch, so
+  it stood. Found by reading the tree with pyflakes after the landing, not by a failure. Beside
+  it, names read only by annotations and bound nowhere in six modules (`Any`, `Path`, `threading`,
+  `deque`, `_AnyStop`): harmless while annotations are deferred, and two of them were left by the
+  layout's move of the worker's stages. What is kept: `tests/test_names_are_bound.py` holds every
+  module of app/, deploy/ and tools/ (tools/measure/ aside) to it, by the compiler's symbol tables
+  and the syntax tree; pyflakes is the standard tool and is named there with what adopting it takes.
+- **`schedule-report --shares` READS THE NODE'S OWN LOG (`shares-read-the-nodes-lines`).** It said
+  "nothing logged yet" the night of the landing, on a node that publishes its shares every ten
+  minutes: it read each collection's manifest for the `sched` lines the worker has written to
+  state/node.sqlite since 2026-11-28. The third reader that move left behind (`node show` and a
+  question's trace: 2026-12-18), and the one with no test. Not the layout's. Now `db.node_lines`,
+  and a test that nothing in app/ or tools/ asks a table of events for a node stage by its own SQL.
 
 ### 2026-12-19
 

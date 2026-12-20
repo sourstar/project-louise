@@ -95,7 +95,7 @@ def _switch_event(switch: str, name: str) -> threading.Event:
     raise KeyError(f"no event carries the switch {switch!r} in this process")
 
 
-def _fetch_stop(fetcher: str, name: str, *more: threading.Event) -> "_AnyStop":
+def _fetch_stop(fetcher: str, name: str, *more: threading.Event) -> "worker_shared._AnyStop":
     """THE STOP A FETCH OF COLLECTION `name` ENDS AT, COMPOSED FROM ITS ROW
     (app/fetch_switches.toml `in_flight`, in the row's order — the first set
     is the one `fired` names): the ONE place a fetch's stop is put together

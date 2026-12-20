@@ -315,28 +315,26 @@ def shares(names, limit: int = 12) -> None:
     scheduler's accounting lives in the worker process (app/engines/sched.py), and
     a second process cannot see it. The worker publishes a line per
     resource every SHARES_LOG_INTERVAL_S; this prints the most recent ones.
+
+    READ WHERE THEY ARE WRITTEN (2026-12-20): the node's own log
+    (state/node.sqlite, `db.node_lines`), where the worker has written its
+    `sched` lines since 2026-11-28. This read each collection's manifest
+    until then and after — the third reader left behind by that move, with
+    `node show` and a question's trace (2026-12-18) — and said "nothing
+    logged yet" on a node that logs every ten minutes (München, the night
+    the layout landed). The lines are the node's: collections named on the
+    command line keep the lines that name one of them.
     """
     print("=== shares (from the worker log; app/engines/sched.py accounting):")
-    seen = 0
-    for name in _names(names):
-        col = next((c for c in c_mod.load_all() if c.name == name), None)
-        if col is None:
-            continue
-        con = db.connect(col)
-        try:
-            rows = list(con.execute(
-                "SELECT ts, message FROM events WHERE stage='sched' "
-                "ORDER BY ts DESC LIMIT ?", (limit,)))
-        except Exception as e:            # noqa: BLE001 — an old manifest
-            print(f"  {name}: {e}")
-            continue
-        finally:
-            con.close()
-        for ts, message in rows:
-            print(f"  [{ts}] {message}")
-            seen += 1
-        if rows:
-            break            # node-wide state: one collection's log has it all
+    wanted = list(names or ())
+    # the lines of one publication are a dozen; a named collection is in a
+    # few of them, so read further back to find `limit` of its own
+    rows = db.node_lines("sched", limit=limit * 20 if wanted else limit)
+    if wanted:
+        rows = [r for r in rows if any(n in r[2] for n in wanted)][:limit]
+    seen = len(rows)
+    for ts, _level, message in rows:
+        print(f"  [{ts}] {message}")
     if not seen:
         print("  nothing logged yet — the worker publishes every "
               f"{worker_publish.SHARES_LOG_INTERVAL_S:.0f}s once a rotation has run,"
