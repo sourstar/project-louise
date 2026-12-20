@@ -2347,9 +2347,21 @@ min). Here, on the same tree, the whole suite: 18,237 passed, 42 skipped,
   time lost (13.0 s a minute against 18.5), eurlex5 at 8.8 chunks a second
   against 7.7 — and gutenberg at 3.3 against 11.9. Twenty minutes after a
   restart, on other documents: figures against text, or a scan still ahead
-  of the stream, would each explain it, and neither is measured. That the
-  embed stage's statements are the ones they were (474 of 474) is an
-  expectation, not the measurement. Asked of München: a full hour of both
+  of the stream, would each explain it, and neither is measured. *Read
+  meanwhile, here:* every function of `app/` at 07a03637 against the
+  layout's, the move itself set aside (imports at any depth, the split
+  worker's qualifiers, a moved file's path or name inside a string,
+  docstrings). 461 differ as text and 147 still differ then, with 13
+  module-level values, 11 of them the folder a file is found from. None of
+  them is in the embed stream: its selection, its cut, the encoder's call,
+  the write and the mark are the statements they were. What the landing
+  did change on the worker's side: which switches stop a fetch (stage 3);
+  the request's level put on a model call that named none, a header no
+  server of the node reads; the withdrawal of a not-indexable document
+  through the one removal step, one more indexed read of the vector table
+  a withdrawal. And no state of the split worker is assigned in one module
+  and held as a copy in another. That is a reading of the code, not the
+  node's number. Asked of München: a full hour of both
   days, each collection's row and the card's shares, text told from
   figures. A tenth less, text against text, is a regression of the landing
   and is taken before anything else.
