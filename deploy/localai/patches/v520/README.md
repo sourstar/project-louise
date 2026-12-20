@@ -487,7 +487,7 @@ Not checked here: anything on the node. Owed after the build: the "evicting mode
 while the describer is loaded, the "tracking it again" line when an eviction met a load, never two members of the
 group in `/system`, and the worker's next start.
 
-## An embeddings answer states its tokens: server 0022 (2026-12-20), a candidate
+## An embeddings answer states its tokens: server 0022 (live 2026-12-20)
 
 The operator: the speed is shown in tokens a second ("C work on it"), for a collection and for the whole node. The
 unit is the standard one, `usage.prompt_tokens` of an embeddings answer, and the node's answers carried none: the
@@ -512,9 +512,25 @@ Checked here (Go 1.26, tags `nosqlite,purego_utp`, the protobuf files generated 
 - `core/backend`, `core/http/endpoints/openai` (upstream's `embeddings_usage_test.go` among its specs),
   `core/http/endpoints/jina` (its `rerank_usage_test.go`) and `core/http/endpoints/ollama` pass.
 
-Not checked here: anything on the node. Owed after the build, before the swap: one `/v1/embeddings` answer of each
-encoder model carries `usage.prompt_tokens`, through the wrapper too (a batch of n texts states the sum), and the
-calibration gate of each live space passes as before the swap. It leaves the series at the next base: v5.3.0 has it.
+On the node (München, 2026-12-20, on the operator's word): built from this tree — in its words, "vet ok, pkg/model
+-race 370/372 + 2/372, core/config, core/backend, endpoints openai/ollama/jina ok" — and swapped at 13:36 UTC:
+image `965ae764437b`, `v5.2.0-22-g912973e4e`; the server before it is kept as
+`louise-localai:rollback-0021-e8cb186aa962`. One tagged text each, through VeGa: nemotron-3-embed-1b 10 tokens,
+qwen3-embedding-4b 11, bge-m3 15, medcpt-query 14.
+
+THE SWAP MADE NO NEW RUN, AND OWED NO GATE. Every space kept the run it had. That is by design: a run is its driver,
+its engine and its weights (docs/09 §9.3, §9.12), a backend engine is the BACKEND's tree and VeGa's wrapper, and the
+model runner is outside it (operator, 2026-10-08: no pinning — "the runner fetches it, upgrades it and moves its
+tags as it likes"). What a server could do to a vector is caught without it: a changed load option or env is a new
+run by itself (the wrapper writes them from what it launched), and every answer is bound by its receipt to its
+input and its vector, checked before the write. What nothing checks is a per-request field other than the text, and
+0022 changes none: its diff in `core/backend/embeddings.go` is the return path alone. This section said the gates
+were owed after the swap; that was wrong.
+
+What 0022 cannot give: the count of a backend that sets no `prompt_tokens`. llama.cpp's sets it; our Python
+backends did not (pubmed's document encoder answered with no usage) until they state it themselves
+(deploy/localai/backends, 2026-12-20) — and THAT is a new backend tree, so new runs and their gates.
+Not checked: that a batch of n texts states the sum. It leaves the series at the next base: v5.3.0 has it.
 
 ## Q8_0 past the 8-bit kernels through oneDNN (`engine-520-q8-dnn`, 2026-12-12)
 

@@ -1,6 +1,8 @@
 # AN EMBEDDINGS ANSWER STATES ITS TOKENS (2026-12-20; the operator: the speed is shown in tokens a second, "C work on
-# it"): server-groups.series (the tree after 0021, d00e3bee, the live server v5.2.0-21-ga3ebf6778) plus 0022. A
-# CANDIDATE until it is built and swapped on the operator's word: nothing here is on the node.
+# it"): server-groups.series (the tree after 0021, d00e3bee, the server until then, v5.2.0-21-ga3ebf6778) plus 0022.
+# LIVE ON THE NODE since 2026-12-20 13:36 UTC (München, on the operator's word: image 965ae764437b,
+# v5.2.0-22-g912973e4e, this tree). The swap made no new run and owed no gate: the runner is outside a run's
+# identity (docs/09 §9.3, "A backend engine"), and every answer is bound by its receipt.
 # 0022 is LocalAI's own commit, not ours: 1c60b399 on master (its #13671, 2026-12-08), released in v5.3.0
 # (2026-12-18), carried with `git cherry-pick -x` and unchanged — `git patch-id --stable` gives d36ceba72438a967 for
 # upstream's commit and for the one in this tree, and the mail keeps its author and its trailers. v5.2.0's backend

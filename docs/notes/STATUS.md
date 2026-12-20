@@ -133,9 +133,13 @@ measured (published figures disagree).
   Unknown is never zero: one answer without tokens and the window has no rate of them. **Amended:**
   docs/07 `schedule-report` (`--throughput` added, `--bench` says tokens). **Not changed:** the RAGE
   settings' `measured` record (09 §9.19, `chunks_per_s`) — a format, the operator's to change.
-  **Owed on the node:** LocalAI v5.2.0 drops the count; its own fix is server patch 0022
-  (`server-usage.series`, tree `8ed4caee`), a candidate until built, swapped and the gates passed.
-  Until then every line says "tokens not stated". The peer's Dockerfile follows the node's server.
+  **On the node:** LocalAI v5.2.0 dropped the count; its own fix is server patch 0022
+  (`server-usage.series`, tree `8ed4caee`), LIVE since 13:36 UTC (München, on the operator's "A": image
+  `965ae764437b`). THE SWAP MADE NO NEW RUN AND OWED NO GATE: the runner is outside a run's identity,
+  by design (the entry above; deploy/localai/patches/v520/README.md). I had written that the gates were
+  owed after it, and the operator planned on that ("do the qualification again"): wrong, and corrected.
+  The llama.cpp encoders state their tokens; a backend that states none reads "tokens not stated". The
+  peer's Dockerfile names the node's server (`deploy/localai-desktop/Dockerfile.localai`).
 
 ### 2026-12-19
 

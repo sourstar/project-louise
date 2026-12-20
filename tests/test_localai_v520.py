@@ -954,7 +954,8 @@ def test_0021_tracks_a_model_again_once_its_load_answers():
 
 
 # An embeddings answer states its tokens (the operator, 2026-12-20: the speed in tokens a second): the groups server
-# plus 0022, which is LocalAI's own commit (1c60b399, its #13671, in v5.3.0), carried and not changed. A candidate.
+# plus 0022, which is LocalAI's own commit (1c60b399, its #13671, in v5.3.0), carried and not changed. Live on the
+# node since 2026-12-20; its swap made no new run (the runner is outside a run's identity) and the README says so.
 SERVER_USAGE = PATCHES / "v520" / "server-usage.series"
 SERVER_0022 = "v520/server/0022-fix-embeddings-rerank-report-embedding-usage-and-tol.patch"
 UPSTREAM_USAGE = "1c60b3994888185f30959d0726ab2520d2b4cf6f"
@@ -965,7 +966,9 @@ def test_the_usage_server_is_the_groups_server_plus_localai_s_own_commit():
     assert usage[0] == groups[0] == BASE
     assert usage[1] == groups[1] + [SERVER_0022]
     header = " ".join(SERVER_USAGE.read_text(encoding="utf-8").replace("\n# ", " ").split())
-    assert "A CANDIDATE until it is built and swapped on the operator's word" in header
+    assert "LIVE ON THE NODE since 2026-12-20 13:36 UTC" in header
+    assert "The swap made no new run and owed no gate" in header
+    assert "THE SWAP MADE NO NEW RUN, AND OWED NO GATE." in README
     assert "The tree after 0022 is 8ed4caee." in header and "d36ceba72438a967" in header
     assert "| P1 + 21 | `8ed4caee` (`d00e3bee` before 0022) |" in README
     text = (PATCHES / SERVER_0022).read_text(encoding="utf-8")

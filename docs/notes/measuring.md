@@ -352,8 +352,9 @@ docs/notes/architecture-layout.md §11, "The number"). Nothing had regressed.
   is counted where the answer is read, kept per server, model and collection,
   and written each second into the card record under its gate. LocalAI
   v5.2.0 drops the backend's count in its HTTP layer; its own fix (#13671,
-  in v5.3.0) is server patch 0022 of `server-usage.series`, and until that
-  server runs every answer is "untold" and the lines say so.
+  in v5.3.0) is server patch 0022 of `server-usage.series`, live on the node
+  since 2026-12-20. An answer of a server or a backend that states none is
+  "untold", and the lines say so.
   - **Unknown is never zero.** A window's tokens a second is given only
     where every answer of it stated its tokens; otherwise the row says how
     many texts did, and gives tokens a text and per request-second over
