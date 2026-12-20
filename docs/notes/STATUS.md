@@ -34,9 +34,20 @@ measured (published figures disagree).
   kept of it, each a test: a name another program owns is pinned (tests/test_deploy_middleware.py);
   outside the tests, a string that says a moved module is named with what reads it; the files whose
   bytes are an identity are not the mover's to re-word. And one that is not a test: "confirmed" names
-  what was RUN, and what a deploy runs on the host is run by nothing but a deploy. OPEN: a
-  like-for-like hour of the card (gutenberg read 3.3 chunks a second against 11.9 in the first 20
-  minutes after the restart; München measures).
+  what was RUN, and what a deploy runs on the host is run by nothing but a deploy.
+- **AFTER THE LANDING, THE PAIR ON THE CARD READ 27 % FEWER CHUNKS A SECOND THAN THE AFTERNOON BEFORE,
+  AND IT WAS NOT THE LANDING (München's three windows; architecture).** 16.4 → 11.9 over 24 minutes,
+  9.8 over the hour. The tree before the landing, the same pair that evening: 13.3 over 76 minutes,
+  6.8 in one 24-minute slice, 6.4 to 24.6 by ten minutes. In both the app stands at the encoder's
+  gate (4 in service, 4 waiting, all the time) and the rate is the encoder's seconds a request, which
+  follow what the documents are. WHAT COST TIME: three hours on a unit that cannot answer — chunks a
+  second of two collections over other documents — against a baseline two deploys old. The bench's
+  own line said so ("not a setting's measurement: another collection held the card"), and
+  measuring.md §6 ("one job on the machine"). What is kept: the lines of a past window are in the
+  manifests' `events` and the node's (they outlive the container); the comparison that is fair is
+  the tree before against the tree after, on the same day; and the bench is to count what a request
+  carries. Still asked: six hours of the pair beside the 76 minutes (docs/notes/architecture-layout.md
+  §11, "The number").
 - **`schedule-report --rates` READS THE LIVE COUNTS (`rates-read-the-live-counts`).** It printed
   nothing the night of the landing: two whole reads of every manifest before its first line, and a
   rate divided by the seconds asked for while its counts stood a pass apart. Not the layout's. Now
