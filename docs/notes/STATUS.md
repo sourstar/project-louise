@@ -18,6 +18,30 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-20
+
+- **THE LAYOUT OF app/ IS LIVE (architecture; operator: "A", then "Make a snapshot and deploy tonight").**
+  Deploy 4e885a51 (tree ac79ed21) at 01:07 UTC, `main` = c3997c86: seven layers with the imports going
+  down and the debt pinned (142 + 15), the doors' tables, one step under the six verbs that remake a
+  collection, every module in its layer's package and its old name still answering
+  (docs/notes/architecture-layout.md; §11 has the evening). WHAT COST TIME: the first deploy (ef3d2da)
+  passed its gate and stopped on the host. The module mover had re-worded `app.config` — a method of
+  the TrueNAS middleware — as if it were our module, in five deploy scripts AND in the test that plays
+  the middleware to them, so every test passed, the gate's 13,655 too. The deploy rolled itself back;
+  three hours. The audit of every string the movers changed found three more kinds (the web's target
+  `app.api:app`; comments in the bytes an engine's `image` is hashed from; comments in 23 model
+  files) and a wrapper package that would not have imported. None of those reached the node. What is
+  kept of it, each a test: a name another program owns is pinned (tests/test_deploy_middleware.py);
+  outside the tests, a string that says a moved module is named with what reads it; the files whose
+  bytes are an identity are not the mover's to re-word. And one that is not a test: "confirmed" names
+  what was RUN, and what a deploy runs on the host is run by nothing but a deploy. OPEN: a
+  like-for-like hour of the card (gutenberg read 3.3 chunks a second against 11.9 in the first 20
+  minutes after the restart; München measures).
+- **`schedule-report --rates` READS THE LIVE COUNTS (`rates-read-the-live-counts`).** It printed
+  nothing the night of the landing: two whole reads of every manifest before its first line, and a
+  rate divided by the seconds asked for while its counts stood a pass apart. Not the layout's. Now
+  one row a manifest, each rate over the time between its own two readings.
+
 ### 2026-12-19
 
 - **ONLY A MAKER MAKES A COLLECTION'S FOLDER, AND NO THREAD OF THE NODE WRITES INTO ONE BEHIND ITS
