@@ -601,22 +601,32 @@ BOUND_FACTOR = 3.0
 BOUND_FLOOR_S = 30.0
 
 
-def bounds(profile: dict, source: str, previous: dict | None = None) -> dict:
+def bounds(profile: dict, source: str, previous: dict | None = None, *,
+           earlier: bool = True) -> dict:
     """app/model_loads.json from a profile: per model the slowest cold start
     measured (this profile's, or the earlier first load from disk) and the
     load bound app/engines/model_load.py gives it. A model of the `previous`
     file this profile did not measure keeps its row, naming the file it came
-    from: a profile of some models never drops the others' bounds."""
+    from: a profile of some models never drops the others' bounds.
+
+    `earlier=False` (`--today`): a model this profile measured is bounded by
+    this profile alone — its first cold start, made after a cold boot, is
+    the load from disk on today's machine (München, 2026-12-21: the B70's
+    link went to 32 GT/s x16 and the operator asked for the timings again;
+    the earlier first loads were read on the link before)."""
     out: dict[str, Any] = {
         "source": source,
         "rule": (f"load_timeout_s = max({BOUND_FLOOR_S:g}, {BOUND_FACTOR:g} x cold_max_s), "
-                 f"rounded up to 5 s; cold_max_s = the slowest of this profile's cold starts "
-                 f"and the first load from disk in docs/notes/vega.md §11-§12"),
+                 f"rounded up to 5 s; cold_max_s = the slowest of this profile's cold starts"
+                 + (" and the first load from disk in docs/notes/vega.md §11-§12" if earlier else
+                    " (its first one after a cold boot: the load from disk)")
+                 + ("; a model it did not measure keeps the previous file's row" if previous
+                    else "")),
         "models": {}}
     for model, row in sorted((profile.get("models") or {}).items()):
         colds = [c["s"] for c in row.get("cold", []) if c.get("status") == 200]
-        earlier = EARLIER_FIRST_LOADS_S.get(model)
-        slowest = max(colds + ([earlier] if earlier else []), default=None)
+        first = EARLIER_FIRST_LOADS_S.get(model) if earlier else None
+        slowest = max(colds + ([first] if first else []), default=None)
         if slowest is None:
             continue
         bound = max(BOUND_FLOOR_S, BOUND_FACTOR * slowest)
@@ -631,11 +641,13 @@ def bounds(profile: dict, source: str, previous: dict | None = None) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     if argv is None and len(sys.argv) > 1 and sys.argv[1] == "bounds":
-        # tools/profile_models.py bounds PROFILE.json OUT.json [PREVIOUS.json]
-        src, dst, *prev = sys.argv[2:]
+        # tools/profile_models.py bounds PROFILE.json OUT.json [PREVIOUS.json] [--today]
+        rest = [a for a in sys.argv[2:] if a != "--today"]
+        src, dst, *prev = rest
         previous = json.loads(Path(prev[0]).read_text()) if prev else None
-        Path(dst).write_text(json.dumps(bounds(json.loads(Path(src).read_text()), src, previous),
-                                        indent=1) + "\n", encoding="utf-8")
+        Path(dst).write_text(json.dumps(bounds(json.loads(Path(src).read_text()), src, previous,
+                                               earlier="--today" not in sys.argv),
+                                        indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         return 0
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base", default="http://127.0.0.1:30286")

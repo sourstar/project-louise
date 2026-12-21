@@ -119,3 +119,11 @@ def test_a_profile_of_some_models_keeps_the_others_bounds_and_the_35b_load_from_
         "measured now: the slowest of today's and the first load from disk"
     assert got["louise-chat-qwen3.6-35b-a3b"] == {"cold_max_s": 99.2, "load_timeout_s": 300}
     assert got["louise-speech-b70"] == {"cold_max_s": 20.0, "load_timeout_s": 60}
+
+
+def test_today_a_measured_model_is_bounded_by_this_profile_alone():
+    profile = {"models": {"louise-chat-qwen3.6-35b-a3b": {"cold": [{"s": 37.4, "status": 200},
+                                                                   {"s": 8.0, "status": 200}]}}}
+    got = pm.bounds(profile, "gen5.json", None, earlier=False)
+    assert got["models"]["louise-chat-qwen3.6-35b-a3b"] == {"cold_max_s": 37.4, "load_timeout_s": 115}
+    assert "load from disk" in got["rule"] and "vega.md" not in got["rule"]
