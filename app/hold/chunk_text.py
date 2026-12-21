@@ -690,8 +690,39 @@ def migrate(root: Path, name: str, *, dry_run: bool = True, log: Callable[[str],
     if dry_run:
         out["freed_bytes"] = sum(t.get("freed_bytes", 0) for t in tables)
         out["peak_extra_bytes"] = max((t.get("peak_extra_bytes", 0) for t in tables), default=0)
+        # what cannot be counted yet: a table of hers, or of her writer's,
+        # without `source_hash` matches nothing in this survey and would only
+        # after `prepare` (sisters_migrate.prepare) — the size the operator
+        # says yes to must be the size `apply` deletes (CLAUDE.md RULE 1)
+        unsized = unsized_tables(root, name, c, w)
+        if unsized:
+            out["unsized"] = unsized
     else:
         _journal(root, name).unlink(missing_ok=True)
+    return out
+
+
+def lacking_sources(collection) -> list[str]:
+    """Her vector tables (their folders) that hold rows and no `source_hash`
+    column: no text of theirs can be shown to be a sister's."""
+    from app.engines import embeddings
+    return [str(v.lance_dir) for v in _views(collection)
+            if (ds := _dataset(v)) is not None and embeddings.SOURCE_COLUMN not in ds.schema.names]
+
+
+def unsized_tables(root: Path, name: str, c, writer: str) -> dict[str, list[str]]:
+    """{collection: tables without `source_hash`} for her and her writer:
+    what a dry run cannot size until `hold vectors source-hashes` ran on them."""
+    out: dict[str, list[str]] = {}
+    mine = lacking_sources(c)
+    if mine:
+        out[name] = mine
+    try:
+        theirs = lacking_sources(LOAD(Path(root), writer))
+    except Exception:   # noqa: BLE001 — eligibility loaded her already; nothing to add
+        theirs = []
+    if theirs:
+        out[writer] = theirs
     return out
 
 

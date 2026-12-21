@@ -6660,11 +6660,19 @@ def cmd_sisters_migrate(a) -> int:
     from app.hold import sisters_migrate
     root = Path(a.root) if a.root else node_create._default_root()
     names = [n for n in (a.collections or "").split(",") if n] or None
+    more = f" --collections {a.collections}" if a.collections else ""
+    if getattr(a, "prepare", False):
+        log = lambda m: print(m, file=sys.stderr)       # noqa: E731
+        _print(sisters_migrate.prepare(root, names=names, log=log,
+                                       lock=lambda n: _take_write_lock(root, n, "hold sisters migrate --prepare",
+                                                                       exit_code=2)))
+        return 0
     if not a.apply:
         out = sisters_migrate.plan(root, names=names)
-        _print({**out, "dry_run": True,
-                "next": f"louise hold sisters migrate --apply --confirm-bytes {out['freed_bytes']}"
-                        + (f" --collections {a.collections}" if a.collections else "")})
+        nxt = (f"louise hold sisters migrate --prepare{more}  (adds source_hash to "
+               f"{', '.join(sorted(out['unsized']))}; deletes nothing), then this dry run again"
+               if out["unsized"] else f"louise hold sisters migrate --apply --confirm-bytes {out['freed_bytes']}{more}")
+        _print({**out, "dry_run": True, "next": nxt})
         return 0
     if a.confirm_bytes is None:
         print("louise: `--apply` needs `--confirm-bytes`, the dry run's freed_bytes: a deletion is the "
@@ -10256,6 +10264,9 @@ def build_parser() -> argparse.ArgumentParser:
     root_arg(p)
     p.add_argument("--collections", default=None, help="comma-separated (default: every held collection)")
     p.add_argument("--apply", action="store_true", help="run it (the node stopped)")
+    p.add_argument("--prepare", action="store_true",
+                   help="first, where the dry run names tables it cannot size: source_hash added "
+                        "(deletes nothing; the node stopped)")
     p.add_argument("--confirm-bytes", type=int, default=None, dest="confirm_bytes",
                    help="the dry run's freed_bytes: the operator's yes with its size")
     p.set_defaults(fn=cmd_sisters_migrate)

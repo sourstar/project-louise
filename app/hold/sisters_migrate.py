@@ -39,7 +39,12 @@ def plan(root: Path, *, names: list[str] | None = None) -> dict[str, Any]:
     b2 = chunk_text.survey(root)
     readers = {n: r for n, r in b2.get("readers", {}).items() if n in names}
     b2_freed = sum(int(r.get("freed_bytes", 0) or 0) for r in readers.values())
+    unsized: dict[str, list[str]] = {}
+    for r in readers.values():
+        for n, tables in (r.get("unsized") or {}).items():
+            unsized.setdefault(n, sorted(set(unsized.get(n, [])) | set(tables)))
     return {
+        "unsized": unsized,
         "collections": names,
         "b1": b1, "b2": {**b2, "readers": readers},
         "b1_freed_bytes": int(b1.get("freed", 0)), "b2_freed_bytes": b2_freed,
@@ -59,6 +64,10 @@ def apply(root: Path, *, confirm_bytes: int, names: list[str] | None = None,
     from . import chunk_text, part_store
     root = Path(root)
     p = plan(root, names=names)
+    if p["unsized"]:
+        raise Refused(f"{', '.join(sorted(p['unsized']))}: vector tables without source_hash, so the plan "
+                      f"cannot count what B2 would delete there: run `louise hold sisters migrate --prepare` "
+                      f"(adds the column, deletes nothing), then the dry run again; nothing was changed")
     if int(confirm_bytes) != p["freed_bytes"]:
         raise Refused(f"the plan frees {p['freed_bytes']} bytes now, not {confirm_bytes}: run the dry run "
                       f"again and confirm its number; nothing was changed")
@@ -70,3 +79,32 @@ def apply(root: Path, *, confirm_bytes: int, names: list[str] | None = None,
     for n in sorted(p["b2"]["readers"]):
         out["b2"][n] = chunk_text.migrate(root, n, dry_run=False, log=log)
     return out
+
+
+def prepare(root: Path, *, names: list[str] | None = None,
+            lock: Callable[[str], Any] = lambda n: None,
+            log: Callable[[str], None] = print) -> dict[str, Any]:
+    """The step before the yes: `hold vectors source-hashes` (app/hold/
+    vector_sources.py `apply`) on every table the plan cannot size — a
+    reader's or her WRITER's (the node, 2026-12-21: wikipedia's and
+    gutenberg's tables, written before the column, matched none of their
+    readers' rows, so B2 counted 0). It adds a column and deletes nothing;
+    the dry run after it counts what B2 frees. The node stopped, each
+    collection's write lock taken first."""
+    from app.store import db
+    from . import chunk_text, lock as lock_mod, vector_sources
+    root = Path(root)
+    p = plan(root, names=names)
+    out: dict[str, Any] = {}
+    for n in sorted(p["unsized"]):
+        lock(n)
+    for n in sorted(p["unsized"]):
+        c = chunk_text.LOAD(root, n)
+        con = db.connect(c)
+        try:
+            log(f"[sisters] {n}: source_hash on {len(p['unsized'][n])} table(s), nothing deleted")
+            out[n] = vector_sources.apply(root, n, c, con, state_dir=lock_mod.state_dir(root, n), log=log)
+        finally:
+            con.close()
+    chunk_text.invalidate()
+    return {"prepared": out, "next": "louise hold sisters migrate (the dry run, now sized)"}

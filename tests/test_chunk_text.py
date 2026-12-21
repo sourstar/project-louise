@@ -399,7 +399,7 @@ def _all(c) -> dict:
 def test_the_dry_run_says_per_table_what_is_freed_and_the_peak_and_writes_nothing(held_reader):
     before = _all(held_reader.b)
     got = chunk_text.migrate(held_reader.root, "b", dry_run=True)
-    assert got["writer"] == "a" and got["record"] == "would be written"
+    assert got["writer"] == "a" and got["record"] == "would be written" and "unsized" not in got
     [t] = got["tables"]
     n1 = sum(1 for i in before if i.startswith("gutenberg:1:"))
     assert t["drop_rows"] == n1 and t["kept_text_bytes"] > 0 and t["freed_bytes"] > 0
@@ -450,6 +450,16 @@ def test_restore_gives_her_texts_back_and_removes_her_record(held_reader):
     got = chunk_text.restore(held_reader.root, "b", dry_run=False)
     assert got["record"] == "removed" and _all(held_reader.b) == before
     assert chunk_text.depends(held_reader.root, "a", "forget") is None
+
+
+def test_a_writer_without_source_hash_is_named_unsized_by_the_dry_run(held_reader):
+    """The node, 2026-12-21: wikipedia's and gutenberg's tables predate the
+    column, so none of their readers' texts matched and B2 counted 0 — the
+    dry run names them instead of stating a size it cannot know."""
+    ds = embeddings._conn(held_reader.a).open_table(embeddings.TABLE).to_lance()
+    ds.drop_columns([embeddings.SOURCE_COLUMN])
+    got = chunk_text.migrate(held_reader.root, "b", dry_run=True)
+    assert got["freed_bytes"] == 0 and list(got["unsized"]) == ["a"]
 
 
 def test_a_reader_without_a_writer_keeps_her_own_texts(held_reader, monkeypatch):
