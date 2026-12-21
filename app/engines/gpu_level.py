@@ -25,9 +25,16 @@ log line says so each time a level is applied.
 RECONCILED. The governor's loop (app/engines/gpu_governor.py) gives the level for
 now every tick; `reconcile` compares it with what this module last wrote
 and writes only a difference — Kubernetes' reconciliation loop. Nothing is
-read from the card per tick: its files are read once at start, then only
-written (the October hangs, docs/notes/STATUS.md: no new wakes, never a
-forcewake).
+read from the card per tick: its files are read once at start, and once
+after each write (the October hangs, docs/notes/STATUS.md: no new wakes,
+never a forcewake; a write is rare and touches the card anyway).
+
+READ BACK (2026-12-20, the 260 W test: the B70's xe clamps `power1_cap` to
+230 W, while the governor's log and status said 260 W for 60 s). What the
+card holds after a write is what the status shows, and a value the card
+changed is said in the log and the status (`clamped`): "asked 260 W, the
+card holds 230 W". The level counts as applied all the same — the card's
+answer is the most it gives, and asking again every tick changes nothing.
 
 UNDER THE HOLD. The driver refuses `min_freq > max_freq`. A `max_freq`
 below the query hold's `min_freq` is not written while the hold is on: it
@@ -201,6 +208,20 @@ class LevelApplier:
         self.spec: dict[str, Any] = {}
         self.pending: str | None = None
         self.error: str | None = None
+        self.clamped: dict[str, str] = {}       # knob -> "asked X, the card holds Y"
+
+    def _write(self, path: Path, value: int, unit: Callable[[int], str]) -> tuple[int, str]:
+        """Write `value`, read back what the card holds (READ BACK): the value
+        held, and the log's words for the write — with the card's own value
+        where it changed ours. OSError from the write goes to the caller."""
+        path.write_text(str(value))
+        held = _num(path)
+        if held is None or held == value:
+            self.clamped.pop(path.name, None)
+            return value, f"{path.name} {unit(value)}"
+        said = f"asked {unit(value)}, the card holds {unit(held)}"
+        self.clamped[path.name] = said
+        return held, f"{path.name} {said} (clamped by the card)"
 
     # ---------------------------------------------------------------- start
     def _adopt(self, levels: list[Level]) -> None:
@@ -251,9 +272,8 @@ class LevelApplier:
         # 1. the power limit, where writable
         if self.power_ok and want_power is not None and want_power != self.power_now:
             try:
-                self.pmax.write_text(str(want_power))
-                self.power_now = want_power
-                wrote.append(f"{self.plimit} {_w(want_power)}")
+                self.power_now, said = self._write(self.pmax, want_power, _w)
+                wrote.append(said)
             except OSError as e:
                 if e.errno not in _NOT_WRITABLE:
                     return self._refuse(f"cannot write {self.plimit} {want_power}: {type(e).__name__}: {e}")
@@ -275,21 +295,20 @@ class LevelApplier:
                 else:
                     want_clock = max(want_clock, floor_now)
                     try:
-                        (self.freq / "max_freq").write_text(str(want_clock))
+                        self.clock_now, said = self._write(self.freq / "max_freq", want_clock,
+                                                           lambda v: f"{v} MHz")
                     except OSError as e:
                         return self._refuse(f"cannot write max_freq {want_clock}: {type(e).__name__}: {e}")
-                    self.clock_now = want_clock
-                    holder.set_cap(want_clock)
-                    wrote.append(f"max_freq {want_clock} MHz")
+                    holder.set_cap(self.clock_now)
+                    wrote.append(said)
         # 3. the fan, only where the driver lets software cap it
         if self.fan_file is not None:
             want_fan = (level.fan_max_rpm if level is not None and level.fan_max_rpm
                         else self.fan_start)
             if want_fan is not None and want_fan != self.fan_now:
                 try:
-                    self.fan_file.write_text(str(want_fan))
-                    self.fan_now = want_fan
-                    wrote.append(f"{self.fan_file.name} {want_fan} rpm")
+                    self.fan_now, said = self._write(self.fan_file, want_fan, lambda v: f"{v} rpm")
+                    wrote.append(said)
                 except OSError as e:
                     return self._refuse(f"cannot write {self.fan_file.name}: {type(e).__name__}: {e}")
         name = level.name if level is not None else None
@@ -334,25 +353,22 @@ class LevelApplier:
         done = []
         if self.power_ok and self.power_own is not None and self.power_now != self.power_own:
             try:
-                self.pmax.write_text(str(self.power_own))
-                self.power_now = self.power_own
-                done.append(f"{self.plimit} {_w(self.power_own)}")
+                self.power_now, said = self._write(self.pmax, self.power_own, _w)
+                done.append(said)
             except OSError as e:
                 self.log(f"cannot restore {self.plimit}: {type(e).__name__}: {e}")
         if self.clock_ok and self.clock_own is not None and self.clock_now != self.clock_own:
             target = max(self.clock_own, holder.current_min())
             try:
-                (self.freq / "max_freq").write_text(str(target))
-                self.clock_now = target
-                holder.set_cap(target)
-                done.append(f"max_freq {target} MHz")
+                self.clock_now, said = self._write(self.freq / "max_freq", target, lambda v: f"{v} MHz")
+                holder.set_cap(self.clock_now)
+                done.append(said)
             except OSError as e:
                 self.log(f"cannot restore max_freq: {type(e).__name__}: {e}")
         if self.fan_file is not None and self.fan_start is not None and self.fan_now != self.fan_start:
             try:
-                self.fan_file.write_text(str(self.fan_start))
-                self.fan_now = self.fan_start
-                done.append(f"{self.fan_file.name} {self.fan_start} rpm")
+                self.fan_now, said = self._write(self.fan_file, self.fan_start, lambda v: f"{v} rpm")
+                done.append(said)
             except OSError as e:
                 self.log(f"cannot restore {self.fan_file.name}: {type(e).__name__}: {e}")
         if done:
@@ -368,4 +384,5 @@ class LevelApplier:
                 "power_note": self.power_why,
                 "max_freq_mhz": self.clock_now,
                 "fan": f"{self.fan_mode} {self.fan_now} rpm" if self.fan_file is not None else self.fan_mode,
+                "clamped": dict(self.clamped) or None,
                 "pending": self.pending, "error": self.error}
