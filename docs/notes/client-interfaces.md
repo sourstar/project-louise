@@ -1,7 +1,10 @@
 # The clients of Louise: API only, the Ask page, the debug tab, the car
 
 DESIGN (2026-12-21, the operator's questions in the architecture session).
-Nothing here is built. The decisions the operator has taken are marked; the
+Nothing here is built. **Planned (operator, 2026-12-21): "After Christmas we
+design the API only approach, the new web GUI, and the Android app."** The
+phone client is Android first: of §6, Android Auto and Android's background
+location apply; CarPlay waits. The decisions the operator has taken are marked; the
 rest are proposals with their pros and cons, and the open questions are in
 §7.
 
