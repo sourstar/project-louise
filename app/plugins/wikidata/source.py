@@ -214,6 +214,17 @@ class WikidataSource:
     #: an unchanged entity keeps its record, a changed one is parsed again
     #: (2026-12-18: the 2026-11 update kept every entity's previous line)
     ORIGIN_MOVES_ALONE = True
+
+    def unit_files(self, locator: str) -> list[str] | None:
+        """THE FILE AN ENTITY IS READ FROM: its dated dump — for the held
+        unit's ledger (app/engines/scan_share.py `held_hash`). None for a
+        locator that names no absolute dump (parser 3's keyed origin)."""
+        try:
+            dump, _index = split_locator(str(locator))
+        except ValueError:
+            return None
+        return [str(dump)] if dump.is_absolute() else None
+
     #: 09 §9.4's reason of a deletion the manifest holds: `pruned` for an
     #: entity D1 now prunes (RAGE's deletion signal, app/rage/gone.py)
     tombstone_reason = staticmethod(_rage_tombstone_reason)

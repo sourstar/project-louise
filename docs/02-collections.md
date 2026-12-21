@@ -1272,6 +1272,26 @@ her sister's vectors are carried, and nothing in the copy may say one is
 held (hold/carry.py, amendment A1i). Her documents are then embedded in her
 own space.
 
+**SISTERS SHARE EVERYTHING THEY CAN SHARE, AND ANY WORK IS DONE ONCE**
+(*amended 2026-12-20*, operator, non-negotiable: "le sorelle condividono
+tutto il materiale che possono condividere, e se ci sono lavori in corso da
+fare, questo viene fatto una sola volta … per l'RDF come per qualunque altra
+funzione"). On one node, no stage and no derived artefact is computed twice
+for sisters where its result is a function of what they share: the records,
+the parse, the cleaning, the issues, the text index, the files cache and the
+derived packs (keyed on the origin's physical identity), and the chunks where
+the layers match. One sister computes it; the others take it by the same
+identity test the text index uses (`same_record` under the share's identity),
+and make from it only what is their own (their catalogue rows, keyed on their
+rowids; their work_kind; their vectors, in their own space). A sister that
+waits for her sister's work is DEFERRED, never in error, and costs nothing per
+round. The parse is the second shared stage after the index: her rdf stage
+copies her sister's (app/hold/text_index.py `copies_parse`). What each stage
+shares, and what it cannot, is listed in docs/notes/sisters-share-the-work.md;
+a stage that does work per collection over a corpus a sister also holds states
+there why it cannot share, and a test holds the list to the code
+(tests/test_sisters_share_the_work.py).
+
 The test is the records, not the declaration: a sister's `records_root`
 equals her sister's at every snapshot they share (§2.2), and her parts
 are byte-identical, because nothing a sister may change is written into

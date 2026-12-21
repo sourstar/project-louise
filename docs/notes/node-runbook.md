@@ -197,6 +197,13 @@ byte-identical (`tools/measure/records_ab.py`).
 | 08:00–12:00, 13:30–16:30 day | 12 cores (8 until 2026-11-02) | 230 W | `all` |
 | 06:00–08:00, 12:00–13:30, 16:30–22:30 QUIET | 12 cores (stopped until 2026-11-02) | 230 W, serving searches only | none: the worker's processing suspended |
 
+  - **230 W is the B70's firmware maximum** (München, 2026-12-20, on the operator's
+    "A"): `power1_cap` written to 260 W read back 230 W every 5 s for 60 s — xe
+    clamps it (`power1_crit` 460 W; no `power1_max`, no `power1_rated_max`).
+    Draws above 230 W are short excursions; PL1 bounds the average. The governor
+    now reads a knob back after each write and says a clamp ("asked 260 W, the
+    card holds 230 W") in its log, its status and the System tab
+    (app/engines/gpu_level.py, READ BACK).
   - The quiet limit is the B70's `power1_cap` (xe hwmon, PL1), the only lever on its
     noise: its blower has no pwm (firmware-controlled), and `fancontrol.py` reads its
     rpm but never sets it. A power limit changes how fast a vector comes, never its

@@ -54,7 +54,15 @@ def test_her_room_counts_her_sister_s_groups_where_they_live(tmp_path):
     assert recreate.to_copy(alone, "old", "sis", index_by_path=True, parts=("index",))["index"] == 100
 
 
-def test_a_sister_s_room_counts_the_seed_s_bytes_and_nothing_once_seeded(pair):  # noqa: F811
+@pytest.fixture
+def apart(monkeypatch):
+    """The two SHARD trees on two filesystems: no store between them, so a
+    seed copies (B1, app/hold/part_store.py; one store, and it links)."""
+    from app.hold import part_store
+    monkeypatch.setattr(part_store, "shares_store", lambda a, b: False)
+
+
+def test_a_sister_s_room_counts_the_seed_s_bytes_and_nothing_once_seeded(pair, apart):  # noqa: F811
     from app.hold import seed, snapshot as sn
     root, _old, _new = pair
     src = sn.load(root / "old" / "shard" / "snapshots" / "2026-08.json")
@@ -67,7 +75,13 @@ def test_a_sister_s_room_counts_the_seed_s_bytes_and_nothing_once_seeded(pair): 
         "a resumed seed counts what is left"
 
 
-def test_a_re_creation_s_room_counts_its_seed_and_its_bundle_tree(pair):  # noqa: F811
+def test_a_sister_sharing_the_store_needs_no_room_for_her_seed(pair):  # noqa: F811
+    """B1: her parts are links to the bytes her sister holds, held once."""
+    root, _old, _new = pair
+    assert recreate.to_copy(root, "old", "new", parts=(recreate.SHARD_PARTS,)) == {"shard": 0}
+
+
+def test_a_re_creation_s_room_counts_its_seed_and_its_bundle_tree(pair, apart):  # noqa: F811
     """Finding E: case A counts the SHARD's parts (the seed is a copy) and
     `state/bundles`, before anything is copied."""
     from app.hold import seed, snapshot as sn

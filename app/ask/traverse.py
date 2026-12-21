@@ -52,10 +52,35 @@ def ensure_schema(con: sqlite3.Connection) -> sqlite3.Connection:
     return con
 
 
-def index_edges(con, shard_dir: Path, snapshot: sn.Snapshot | None) -> dict[str, int]:
+def _sister_edges(sisters, root: str) -> list[tuple[str, str, str, str]] | None:
+    """The edges a sister indexed from a relation shard of this very root —
+    the same bytes, so the same edges — or None where none has (02 §2.7:
+    sisters share what they can; the root is the shard's content address).
+    One read transaction per sister, so the mark and its rows are one state."""
+    from app.hold import text_index
+    for m in sisters:
+        try:
+            wcon = text_index.writer_connection(Path(m))
+            wcon.execute("BEGIN")
+            try:
+                hit = wcon.execute("SELECT shard FROM relations_indexed WHERE root=? LIMIT 1", (root,)).fetchone()
+                rows = None if hit is None else [tuple(r) for r in wcon.execute(
+                    "SELECT from_uid, to_id, type, snapshot FROM relations WHERE shard=?", (hit[0],))]
+            finally:
+                wcon.commit()
+        except sqlite3.Error:
+            continue                      # not indexed there, or not readable: nothing taken
+        if rows is not None:
+            return rows
+    return None
+
+
+def index_edges(con, shard_dir: Path, snapshot: sn.Snapshot | None, *, sisters=()) -> dict[str, int]:
     """Every relation shard the snapshot lists and the SHARD holds, indexed
     once per root: a shard already indexed at that root is skipped, one
-    re-issued is replaced whole (delete-then-insert on the shard)."""
+    re-issued is replaced whole (delete-then-insert on the shard). A shard
+    a sister (`sisters`: their manifests) indexed at the same root is
+    copied from her rows, never read again (`_sister_edges`)."""
     from app.pack import records as pack_records
     ensure_schema(con)
     out = {"shards": 0, "edges": 0, "skipped": 0}
@@ -69,12 +94,18 @@ def index_edges(con, shard_dir: Path, snapshot: sn.Snapshot | None) -> dict[str,
         if done.get(r.path) == r.root:
             out["skipped"] += 1
             continue
-        rows = []
-        for edge in pack_records.iter_records(p):
-            try:
-                rows.append((str(edge["from"]), str(edge["to"]), str(edge["type"]), str(edge["snapshot"]), r.path))
-            except (KeyError, TypeError):
-                continue
+        theirs = _sister_edges(sisters, r.root) if sisters else None
+        if theirs is not None:
+            rows = [(*e, r.path) for e in theirs]
+            out["copied"] = out.get("copied", 0) + 1     # said only where a sister gave any
+        else:
+            rows = []
+            for edge in pack_records.iter_records(p):
+                try:
+                    rows.append((str(edge["from"]), str(edge["to"]), str(edge["type"]), str(edge["snapshot"]),
+                                 r.path))
+                except (KeyError, TypeError):
+                    continue
         # one transaction per shard: delete-then-insert, the mark last (invariant
         # 2); a writer that reads first takes BEGIN IMMEDIATE (CLAUDE.md), on a
         # connection not already inside one

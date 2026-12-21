@@ -130,6 +130,43 @@ def test_a_card_with_power1_cap_alone_is_limited_through_it(tmp_path):
     assert _n(h / "power1_crit") == 460 * W, "the critical limit is never written"
 
 
+class _Clamping(type(Path())):
+    """A sysfs file whose driver keeps a value at most `top` (xe's power1_cap
+    on the node's B70, 2026-12-20: 260 W written, 230 W held)."""
+    top = 230 * W
+
+    def write_text(self, data, *args, **kwargs):
+        return super().write_text(str(min(int(data), self.top)), *args, **kwargs)
+
+
+def test_a_value_the_card_clamps_is_read_back_and_said(tmp_path):
+    # 2026-12-20 (München, the 260 W test): the governor logged and showed
+    # 260 W for 60 s while the card held 230 W
+    d, h = _card(tmp_path), _hwmon(tmp_path, power=None, rated=None)
+    (h / "power1_cap").write_text(f"{230 * W}\n")
+    log = _Log()
+    a, g = gpu_level.LevelApplier(d, h, log=log), Governor(d)
+    a.pmax = _Clamping(a.pmax)
+    a.reconcile(GpuLevel("full", power_limit="260W"), g, "night")
+    s = a.status()
+    assert s["power_w"] == 230.0, "the status shows what the card holds, not what was asked"
+    assert s["clamped"] == {"power1_cap": "asked 260 W, the card holds 230 W"}
+    assert "power1_cap asked 260 W, the card holds 230 W (clamped by the card)" in log[-1]
+    n = len(log)
+    assert a.reconcile(GpuLevel("full", power_limit="260W"), g, "night") is False
+    assert len(log) == n, "applied: the card's answer is not asked again every tick"
+    a.reconcile(GpuLevel("quiet", power_limit="110W"), g, "quiet")
+    assert a.status()["clamped"] is None and _n(h / "power1_cap") == 110 * W, \
+        "a value the card keeps clears the clamp"
+    from app.surfaces import web
+    body = web.TEMPLATES.get_template("_fragments/gpu.html").render(
+        state="unset", url="", governor={
+            "state": "running", "pinned": False, "rest_mhz": 400, "max_mhz": 2800,
+            "hold_mhz": 1400, "level": {**s, "fan": "firmware-controlled"}})
+    assert "power limit 230.0 W" in body, "power1_cap is a power limit, not 'no writable limit'"
+    assert "power1_cap clamped by the card" in body and "asked 260 W, the card holds 230 W" in body
+
+
 def test_no_profile_writes_nothing(tmp_path):
     d, h = _card(tmp_path), _hwmon(tmp_path, power=180 * W)
     a = gpu_level.LevelApplier(d, h, log=_Log())

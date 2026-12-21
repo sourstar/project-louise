@@ -20,8 +20,9 @@
   {% set lv = governor.level %}
   {% if lv and (lv.name or lv.error) %}
   <div class="note gpu-level" title="A limit changes how fast a vector comes, never its bytes.">level <b>{{ lv.name or "none" }}</b>:
-    {% if lv.via == "power1_max" %}power limit {{ lv.power_w }} W{% elif lv.via == "max_freq" %}clock ceiling {{ lv.max_freq_mhz }} MHz{% else %}no writable limit{% endif %}
+    {% if lv.via in ("power1_max", "power1_cap") %}power limit {{ lv.power_w }} W{% elif lv.via == "max_freq" %}clock ceiling {{ lv.max_freq_mhz }} MHz{% else %}no writable limit{% endif %}
     · fan {{ lv.fan }}{% if lv.pending %} · {{ lv.pending }}{% endif %}
+    {% for knob, said in (lv.clamped or {}).items() %} · <span class="badge warn">{{ knob }} clamped by the card</span> {{ said }}{% endfor %}
     {% if lv.error %}<span class="badge err">level not applied</span> {{ lv.error }}{% endif %}</div>
   {% endif %}
 {% endif %}

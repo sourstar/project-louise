@@ -438,3 +438,75 @@ runs = "pass"
 cost = "work"
 fill = { marks = 900 }
 params = ["$now", "$uids"]
+
+# ── sisters share the work (02 §2.7; app/store/sister_queries.py) ─────────────
+[[query]]
+sql = "store.sister_queries:PARSE_ROW"
+runs = "round"
+cost = "work"
+params = ["$uid"]
+
+[[query]]
+sql = "store.sister_queries:PARSE_WALK"
+runs = "round"
+cost = "window"
+params = ["$lo", "$hi", "$limit"]
+
+[[query]]
+sql = "store.sister_queries:PARSE_SOURCE"
+runs = "round"
+cost = "work"
+params = ["$uid"]
+
+[[query]]
+sql = "store.sister_queries:OWN_ROW"
+runs = "round"
+cost = "work"
+params = ["$uid", "$retries"]
+
+[[query]]
+sql = "store.sister_queries:TOP"
+runs = "round"
+cost = "work"
+params = []
+
+[[query]]
+sql = "store.sister_queries:COPY_PARSE"
+runs = "round"
+cost = "work"
+fill = { fts = "" }
+params = ["t", "a", "en", "s", "b", "w", "fact", "", 1, "$now", "$rowid", "$uid", "$none", "$none", "$none", "$none", "$none"]
+
+[[query]]
+sql = "store.sister_queries:RECORD_ROW"
+runs = "round"
+cost = "work"
+params = ["$uid"]
+
+[[query]]
+sql = "store.sister_queries:RECORDS_BY_UIDS"
+runs = "round"
+cost = "work"
+fill = { marks = 500 }
+params = ["$uids"]
+
+[[query]]
+sql = "store.sister_queries:RESET_RDF_BY_UIDS"
+runs = "round"
+cost = "work"
+fill = { marks = 500 }
+params = ["$uids"]
+
+[[query]]
+sql = "store.sister_queries:EMBEDDED_HASHES"
+runs = "round"
+cost = "work"
+fill = { marks = 500 }
+params = ["$uids"]
+
+[[query]]
+sql = "store.sister_queries:ROWS_BY_UIDS"
+runs = "round"
+cost = "work"
+fill = { marks = 500 }
+params = ["$uids"]

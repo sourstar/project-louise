@@ -352,7 +352,7 @@ def build(root, ref: str, *, corpus_dir=None, snapshot_id: str | None = None,
         held = con.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
         if not held:
             log(f"[records build] {name}: manifest is empty, scanning {corpus_dir}")
-            discovery.sync_collection(con, src)
+            discovery.sync_collection(con, src, wait_turn=True)    # an operator pass waits its turn (W1)
             held = con.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
     finally:
         con.close()

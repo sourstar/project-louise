@@ -36,7 +36,12 @@ completeness gate. What it adds:
   (`dispatch.question_quiet_s`); one already loaded is read as before.
 - A STREAMED READING, CANCELLED FOR A QUESTION (R1): the gate measured that
   mode (`gate_passed(..., stream=True)`).
-- ONE READER AT A TIME: `read_run.read_lock`, also taken by the hand command.
+- ONE READER AT A TIME: `read_run.read_lock`, also taken by the hand command;
+  and ONE READER PER FIGURES FOLDER (`read_run.figures_lock`): a step-sister
+  of the same source waits her turn, and carries what was read meanwhile.
+- A READING MADE ONCE ON THE NODE (W7, docs/notes/sisters-share-the-work.md):
+  a figure another step-sister read under a method of the same author and
+  read key is carried from her (`describer.carry_across`), the model not asked.
 """
 from __future__ import annotations
 
@@ -62,6 +67,9 @@ INDEX_KEEP = 4
 #: THE WAKE RULE (module docstring): how long the node has had no question
 #: before a describer not loaded is woken (operator, 2026-12-15, "A")
 WAKE_QUIET_S = 1800.0
+#: how long her step-sisters' listing is kept (it reads every collection's
+#: file and each step-sister's Codex: once a minute, never once a turn)
+SISTERS_TTL_S = 60.0
 
 STAGE = "stage"
 
@@ -78,6 +86,8 @@ class Unit:
 class Prep:
     kind: str                    # carried | faulted | waiting | fault | read
     data: bytes = b""
+    #: the step-sister a carried reading came from ("" for her own)
+    sister: str = ""
     prepared: dsc.Prepared | None = None
     fault: str = ""
     stamp: list[int] | None = None
@@ -107,7 +117,8 @@ class ReadProducer:
                  stop: Callable[[], bool] = lambda: False,
                  reload: Callable[[], None] | None = None,
                  landed: Callable[[], None] = lambda: None,
-                 quiet: Callable[[], float] = lambda: math.inf) -> None:
+                 quiet: Callable[[], float] = lambda: math.inf,
+                 sisters: Callable[[dict[str, Any]], list[dsc.Sister]] | None = None) -> None:
         self.root = Path(root)
         self.name = name
         self.corpus_root = Path(corpus_root)
@@ -131,6 +142,12 @@ class ReadProducer:
         #: seconds since a person's last question ended, node-wide
         #: (`dispatch.question_quiet_s`): THE WAKE RULE
         self.quiet = quiet
+        #: the step-sisters whose readings are carried here, for her method
+        #: (`read_run.step_sisters`), asked at each turn's start
+        self.sisters = sisters or (lambda m: read_run.step_sisters(self.root, self.name, m))
+        self._sisters: list[dsc.Sister] = []
+        self._sisters_at = -math.inf
+        self._folder_cm = None
         self._state: dict[str, Any] | None = None
         self._walk = None
         self._back: list[Unit] = []
@@ -247,6 +264,23 @@ class ReadProducer:
         except read_run.ReadBusy as e:
             self._lock_cm = None
             return str(e)
+        try:
+            self._folder_cm = read_run.figures_lock(self.root, self._source, self.name)
+            self._folder_cm.__enter__()
+        except read_run.ReadBusy as e:
+            self._folder_cm = None
+            self._release()
+            return str(e)
+        if time.monotonic() - self._sisters_at >= SISTERS_TTL_S:
+            try:
+                self._sisters = list(self.sisters(self._method))
+            except Exception as e:                       # noqa: BLE001 — none known: she reads her own
+                self.log("warn", f"her step-sisters could not be listed ({type(e).__name__}: {e}): "
+                                 f"nothing is carried from them this turn")
+                self._sisters = []
+            self._sisters_at = time.monotonic()
+        # a method changed since (her Codex re-read above): none of another author is kept
+        self._sisters = [x for x in self._sisters if dsc.same_author(self._method, x.method)]
         self._gate = g
         self._faulted = dsc.read_errors(read_run.errors_path(self.root, self.name))
         self._describer = dsc.Describer(self.server, self.model, self._method, post=self.post,
@@ -533,6 +567,9 @@ class ReadProducer:
             return Prep("faulted")
         if dsc.carry(self.corpus_root, f, self._method):
             return Prep("carried")
+        sister = dsc.carry_across(self.corpus_root, f, self._method, self._sisters)
+        if sister is not None:
+            return Prep("carried", sister=sister)
         stamp, index = self._container_index(unit.container)
         if index is None or figs_mod.bare(f.figure_sha256) not in index:
             return Prep("waiting", stamp=stamp)
@@ -583,6 +620,12 @@ class ReadProducer:
         if prep.kind == "carried":
             s["carried"] = int(s.get("carried") or 0) + 1
             self._turn["carried"] += 1
+            if prep.sister:
+                # a reading new in her corpus: the worker owes her a scan
+                try:
+                    self.landed()
+                except Exception as e:   # noqa: BLE001 — written; its scan is the interval's then
+                    self.log("warn", f"telling the worker a reading landed failed: {type(e).__name__}: {e}")
         elif prep.kind == "fault":
             self._fault(unit, prep.fault)
         elif prep.kind == "waiting":
@@ -678,9 +721,16 @@ class ReadProducer:
                                  + ("; cancelled for a question" if res.cancelled else "")
                                  + ("; stood aside for a question" if res.stood_aside else ""))
         finally:
-            if self._lock_cm is not None:
-                self._lock_cm.__exit__(None, None, None)
-                self._lock_cm = None
+            self._release()
+
+    def _release(self) -> None:
+        """Her locks given back, the folder's first."""
+        if self._folder_cm is not None:
+            self._folder_cm.__exit__(None, None, None)
+            self._folder_cm = None
+        if self._lock_cm is not None:
+            self._lock_cm.__exit__(None, None, None)
+            self._lock_cm = None
 
 
 def _check_said(c: dict) -> str:

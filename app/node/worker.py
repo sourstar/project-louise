@@ -718,6 +718,9 @@ def _run_step(con, collection, stage, row) -> bool:
     try:
         if stage == "rdf" and worker_shared._committed.rdf:
             text_index.parsed(collection, worker_shared._committed.rdf)
+            # a writer's parse: each sister reading her index copies it
+            # (text_index.copies_parse, worker_rdf.copy_round)
+            text_index.parsed_by_writer(collection, worker_shared._committed.rdf)
         elif stage == "fts" and worker_shared._committed.fts:
             text_index.indexed(collection, worker_shared._committed.fts)
     except Exception:   # noqa: BLE001 — a push lost is a walk at the next start, never a failure
@@ -777,6 +780,8 @@ def _run_one_step(con, collection, last_idle_log: dict,
         if stage == "embed" and not _embedding_allowed(con, collection):
             return False        # rdf/fts continue on the pipeline thread, or the profile's pause ends
     else:
+        if worker_rdf.copy_round(con, collection):
+            return True             # a reader's rdf stage: her writer's parse, copied
         if _fts_copy_round(con, collection):
             return True             # a reader's index stage (app/hold/text_index.py)
         stage, row = worker_embed._next_book(con, scope, collection=collection)
@@ -1061,6 +1066,7 @@ def _pipeline_worker(collection, gone: threading.Event) -> None:
     # a reader of a shared text index walks its pending rows once: the
     # pushes of its writer's commits are in memory, and a stop loses them
     text_index.walk_again(collection)
+    text_index.walk_parse_again(collection)
     last_idle = 0.0
     try:
         while not worker_shared._stop.is_set() and not gone.is_set():
@@ -1151,6 +1157,8 @@ def _pipeline_worker(collection, gone: threading.Event) -> None:
                     continue
                 # a sister reading a shared text index: its writer's marks
                 # copied, as its index stage (app/hold/text_index.py)
+                if worker_rdf.copy_round(con, collection):
+                    continue
                 if _fts_copy_round(con, collection):
                     continue
                 scope = db.get_scope(con)

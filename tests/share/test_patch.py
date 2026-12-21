@@ -143,7 +143,11 @@ def test_the_fetch_tries_a_patch_first_and_a_miss_costs_the_download(node, monke
     assert (d / f"records/{SLICE}/00001.2026-08.jsonl.zst").read_bytes() == files[1], \
         "the 2026-08 version kept under its superseded name"
 
-    (d / p1).write_bytes(files[1])                    # back to the old version, its mark removed
+    # back to the old version, its mark removed: the PATH replaced, as every
+    # writer of a SHARD does — never written through, which would change the
+    # part the node's store holds (B1, app/hold/part_store.py)
+    (d / p1).unlink()
+    (d / p1).write_bytes(files[1])
     holdings.unmark(con, p1)
 
     def bad(f, out, sid):
