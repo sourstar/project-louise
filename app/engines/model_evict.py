@@ -568,26 +568,56 @@ def rule() -> tuple[str, int, int | None]:
     return m.make_room, m.page_floor_gib * GIB, m.page_over_gib * GIB
 
 
-def committed(server: str) -> int | None:
+def committed(server: str, but: Iterable[str] = ()) -> int | None:
     """The card as its loaded models could fill it: each at the LARGEST it
     was seen holding (a paged-out model reads small now, and a model whose
     context is made on demand holds it only while it works), those on
-    another card left out; None where the runner gives no sizes."""
+    another card left out, and `but` (the chat models the load itself
+    unloads: `group_mates`); None where the runner gives no sizes."""
     from app.engines import model_load, resident
     held = model_load.held_sizes(server, max_age_s=model_load.INTERACTIVE_TTL_S)
     if held is None:
         return None
     mem = resident._memory_now()
     away = model_load.parked(server)
+    but = set(but)
     # a parked model at what its process holds now: its weights do not come
     # back by themselves — a return is a load, and room is made for it
     return sum(int(size or 0) if m in away else
                max(int(size or 0), mem.sizes.get((server, m)) or 0, model_load.size_vram(server, m) or 0)
-               for m, (_pid, size) in held.items() if (server, m) not in mem.elsewhere)
+               for m, (_pid, size) in held.items() if (server, m) not in mem.elsewhere and m not in but)
+
+
+def group_mates(server: str, loading: Iterable[str], held: dict[str, tuple[int | None, int]],
+                cpu: dict[str, float], pins: Iterable[tuple[str, str]],
+                elsewhere: Iterable[tuple[str, str]], parked: Iterable[str]) -> dict[str, int]:
+    """THE CHAT MODELS THE LOAD ITSELF UNLOADS: `{model: bytes on the card}`
+    of each idle chat model on `server`'s card when a chat model is loaded.
+    ONE CHAT MODEL AT A TIME (operator, 2026-12-14; app/engines/chat_group.py)
+    is LocalAI's own `concurrency_groups`: the load of one evicts every other
+    of the group first (pkg/model/watchdog.go `EnforceGroupExclusivity`), so
+    their memory is the load's room as surely as the card's free bytes —
+    whoever protects them, whatever their use, since LocalAI asks neither.
+    Before, the room counted them as staying (13:23Z, 2026-12-21, query mode:
+    the 35B's room left out qwen3.5-9b's 9.7 GB, found the rest would page past
+    the host's floor, and the follow-ups waited 30 s and were dropped). Only an
+    IDLE one, not pinned by work, on this card and not parked: a busy one
+    LocalAI waits for (its loader retries), so it stays work beside the load,
+    and a pinned one is Louise's work. Pure."""
+    from app.engines import chat_group
+    loading = set(loading)
+    if not any(chat_group.is_chat(m) for m in loading):
+        return {}
+    pins, elsewhere, parked = set(pins), set(elsewhere), set(parked)
+    return {m: int(size) for m, (_pid, size) in held.items()
+            if m not in loading and size and chat_group.is_chat(m)
+            and cpu.get(m, 0.0) <= BUSY_CPU_PERCENT and (server, m) not in pins
+            and (server, m) not in elsewhere and m not in parked}
 
 
 def _page(server: str, *, need: int, free: int, total: int, used: int, t: float, for_what: str,
-          loading: Iterable[str], then: str = "room is made by unloading, as before") -> Outcome | None:
+          loading: Iterable[str], then: str = "room is made by unloading, as before",
+          but: Iterable[str] = ()) -> Outcome | None:
     """PAGE INSTEAD OF UNLOAD (the module's docstring): the Outcome of a
     load let over the line, or None where today's rule applies. `then`: what
     follows a refusal, in the line that says it."""
@@ -601,7 +631,7 @@ def _page(server: str, *, need: int, free: int, total: int, used: int, t: float,
         return None                               # said when it failed
     short = need - free
     reserve = resident.CONTEXT_RESERVE
-    held = committed(server)
+    held = committed(server, but)
     # what the driver counts now stands under the sum: memory on the card that is no model of this runner
     over = None if held is None else max(held, used) + need - total
     # read and PROMISED under one lock: a second leg reads the host with this one's bytes counted out
@@ -811,6 +841,20 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
             free = int(t * total) - used
         if need <= free:
             return Outcome(True, need, free)
+        # THE CHAT MODELS THE LOAD UNLOADS ITSELF (`group_mates`): their bytes are the load's room
+        mates: dict[str, int] = {}
+        if card is not None:
+            got_held = model_load.held_sizes(server, max_age_s=model_load.INTERACTIVE_TTL_S)
+            if got_held:
+                mates = group_mates(server, exclude, got_held, model_load.held_cpu(server),
+                                    model_pins.recorded() or (), resident._memory_now().elsewhere,
+                                    model_load.parked(server))
+        credit = sum(mates.values())
+        free, used = free + credit, used - credit
+        with_mates = (f" (with {', '.join(sorted(mates))}'s {credit // MIB:,} MiB, unloaded by the load itself: "
+                      f"one chat model at a time)") if mates else ""
+        if mates and need <= free:
+            return Outcome(True, need, free, why="the chat model the load replaces gives its room" + with_mates)
         # NOTHING PAGES BESIDE WORK (operator, 2026-11-30, "D+A"; the B70 that
         # morning: a 21 GB load into 2,240 MiB free, and two encoders' pools
         # growing together past the margin, each paged buffers that RUNNING jobs
@@ -834,7 +878,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
             then = "it stays unloaded until it can be paged"
             paged = None if unload or embed else _page(
                 server, need=need, free=free, total=total, used=used, t=t, for_what=for_what,
-                loading=tuple(exclude), then=then)
+                loading=tuple(exclude), then=then, but=mates)
             if paged is not None:
                 return paged
             host = host_short(need - free)
@@ -858,7 +902,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         if (page or query_mode()) and not unload and not embed and not no_page and (
                 (not working and not preempt) or (q_pages and not beside)):
             paged = _page(server, need=need, free=free, total=total, used=used, t=t, for_what=for_what,
-                          loading=tuple(exclude))
+                          loading=tuple(exclude), but=mates)
             if paged is not None:
                 return paged
         # THE one `/system` read — or the cold load's own, a moment ago
@@ -887,7 +931,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
                          unadmitted=m in unadmitted)
                   for m, (_pid, size) in held.items()
                   if (server, m) in known and (server, m) not in keep and (server, m) not in pins
-                  and (server, m) not in mem.elsewhere and not gate_twin.is_twin(m)]
+                  and (server, m) not in mem.elsewhere and not gate_twin.is_twin(m) and m not in mates]
     except Exception as e:   # noqa: BLE001 — nothing known: the load goes as before
         return Outcome(None, need, why=f"{type(e).__name__}: {str(e)[:200]}")
     now = time.time()
@@ -945,7 +989,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
             host = "" if working else host_short(need - free)
         return Outcome(False, need, free, working=working, host=host, why=(
             f"{for_what} needs {need // MIB:,} MiB, {max(0, free) // MIB:,} MiB free under the "
-            f"{t:.2f} line, and the models that may give way to it hold "
+            f"{t:.2f} line{with_mates}, and the models that may give way to it hold "
             f"{sum(v.size for v in order) // MIB:,} MiB"
             + (" — kept: " + ", ".join(f"{v.model} ({_kept_why(v, horizon if line is None else line(v), cpu, preempt=preempt, own=own(v))})"
                                        for v in newer) if newer else "")
@@ -976,7 +1020,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
     if page_rest and not left_working and free + freed < need:
         # A QUESTION'S: what giving way left short pages — before any model just parked is stopped
         paged_now = _page(server, need=need, free=free + freed, total=total, used=used - freed, t=t,
-                          for_what=for_what, loading=tuple(exclude))
+                          for_what=for_what, loading=tuple(exclude), but=mates)
     # WHAT THE CHECK ABOVE COUNTED IS MADE. It counted each victim at all it
     # holds; a park gives back only the weights (bge-m3: 603 of 939 MB — its
     # process keeps the rest). Where the parks left the room short, the
@@ -1017,8 +1061,8 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         # what the unloads left short pages: the models used in the last
         # RECENT_S stay loaded (operator, 2026-12-02)
         paged_now = _page(server, need=need, free=free + freed, total=total, used=used - freed, t=t,
-                          for_what=for_what, loading=tuple(exclude))
-    said = f"{need // MIB:,} MiB needed, {max(0, free) // MIB:,} MiB were free under the {t:.2f} line"
+                          for_what=for_what, loading=tuple(exclude), but=mates)
+    said = f"{need // MIB:,} MiB needed, {max(0, free) // MIB:,} MiB were free under the {t:.2f} line{with_mates}"
     if away_now:
         _say("info", f"card: parked {', '.join(f'{v.model} ({_ago(now, v.last_used)}, {moved // MIB:,} MiB to host memory{_in_s(server, v.model)})' for v, moved in away_now)} "
                      f"for {for_what} — {said}; its process stays and its next request brings the weights "

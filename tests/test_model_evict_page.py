@@ -1093,3 +1093,60 @@ def test_in_embed_mode_the_conversation_rule_does_not_apply(card):
     _used(louise_chat_35b=1 / 60)
     out = model_evict.make_room(S, need=8_000 * MIB, horizon=time.time(), for_what="m", exclude=("m",))
     assert out.fits and r.unloaded == ["louise-chat-35b"], "custom mode: the 2026-11-16 rule, unchanged"
+
+
+# ---- one chat model at a time: the load's own room (2026-12-21) ----------------------------------
+
+CHAT_9B, CHAT_35B = "louise-chat-qwen3.5-9b-q4-p0", "louise-chat-qwen3.6-35b-a3b"
+
+
+def _the_card_of_13_23(query, **kw) -> Runner:
+    """The B70 at 13:23Z, 2026-12-21, query mode: the 9B chat model of embed mode
+    still loaded (9.7 GB), an idle embedder, the voices of the question, ~1.5 GB
+    free under the line; the host 26 GB available."""
+    r = query({CHAT_9B: 9_749, "vega-qwen3-embedding-4b": 4_852, "louise-tts-omnivoice": 2_741,
+               "louise-speech-b70": 2_522}, extra_mib=9_659, **kw)
+    _used(vega_qwen3_embedding_4b=1)
+    query.host["available"] = 26_023 * MIB
+    return r
+
+
+def _the_questions_load(**kw):
+    own = {(S, CHAT_9B), (S, "louise-tts-omnivoice"), (S, "louise-speech-b70")}
+    return model_evict.make_room(S, need=24_339 * MIB, horizon=NOW, for_what=CHAT_35B, exclude=(CHAT_35B,),
+                                 page=True, preempt=True, question=True, protect=own, **kw)
+
+
+def test_the_chat_model_a_chat_load_replaces_gives_its_room(query):
+    """ONE CHAT MODEL AT A TIME is LocalAI's `concurrency_groups` (app/engines/
+    chat_group.py): loading the 35B evicts the 9B first, whoever protects it.
+    The room counted the 9B as staying: what was left would have paged past
+    the host's floor, the load waited its 30 s and the follow-ups were dropped
+    (München, 13:23Z). Its 9.7 GB are the load's room; Louise unloads nothing
+    of it — LocalAI does, with the load."""
+    r = _the_card_of_13_23(query)
+    out = _the_questions_load()
+    assert out.fits and not out.deferred and not out.host, out.why
+    assert CHAT_9B not in r.unloaded, "LocalAI's group unloads it with the load, not Louise"
+    assert model_evict.group_mates(S, (CHAT_35B,), model_load.held_sizes(S), {}, (), (), ()) == \
+        {CHAT_9B: 9_749 * MIB}
+
+
+def test_a_busy_chat_model_is_work_beside_the_load_and_gives_no_room(query):
+    """LocalAI's group WAITS for a busy one (its loader retries): until it ends
+    its memory is held, and it is work beside the load — nothing pages beside it."""
+    r = _the_card_of_13_23(query, cpu={CHAT_9B: 90.0})
+    out = _the_questions_load()
+    assert out.fits is False and CHAT_9B not in r.unloaded
+    assert f"{CHAT_9B}'s" not in out.why, "a busy one is not counted as given"
+
+
+def test_only_a_chat_load_counts_its_group_mates_and_never_a_pinned_parked_or_elsewhere_one():
+    held = {CHAT_9B: (1, 9_000), "louise-describe-x": (2, 5_000), "vega-bge-m3": (3, 1_000),
+            "louise-sum-y": (4, 2_000), "louise-chat-z": (5, 3_000), "louise-chat-w": (6, 0)}
+    got = model_evict.group_mates(S, (CHAT_35B,), held, {"louise-chat-z": 50.0},
+                                  pins={(S, "louise-sum-y")}, elsewhere=set(), parked=set())
+    assert got == {CHAT_9B: 9_000, "louise-describe-x": 5_000}, "busy, pinned and empty ones are not given"
+    assert model_evict.group_mates(S, ("vega-bge-m3",), held, {}, (), (), ()) == {}, "an encoder evicts no chat model"
+    assert model_evict.group_mates(S, (CHAT_35B,), held, {}, (), {(S, CHAT_9B)}, {"louise-describe-x"}) == \
+        {"louise-sum-y": 2_000, "louise-chat-z": 3_000}, "on another card or parked: not this load's room"

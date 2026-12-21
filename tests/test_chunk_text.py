@@ -337,6 +337,29 @@ def test_the_chunk_key_is_the_cut_and_never_the_encoder():
     assert chunk_text.chunk_key(SimpleNamespace(codex=None)) is None
 
 
+def test_sisters_share_an_origin_and_the_record_keeps_the_chunk_key():
+    """München's dry run of 2026-12-21: louvre-described was elected
+    met-described's writer — one plugin, one cut, two corpora."""
+    L = layers_mod.Layer(chunker="fixed", version=2, rule="default", params={"tokens": 256, "overlap": 32})
+    met, louvre = (SimpleNamespace(codex=_codex([L], origin=o)) for o in ("met", "louvre"))
+    assert chunk_text.chunk_key(met) == chunk_text.chunk_key(louvre), "the same cut"
+    assert chunk_text.group_key(met) != chunk_text.group_key(louvre), "never sisters"
+    assert chunk_text.group_key(met) == chunk_text.group_key(SimpleNamespace(codex=_codex([L], origin="met",
+                                                                                           encoder="nemotron")))
+    assert chunk_text.group_key(SimpleNamespace(codex=None)) is None
+
+
+def test_a_collection_of_another_origin_is_never_her_writer_and_nothing_is_written(held_reader, monkeypatch):
+    monkeypatch.setattr(chunk_text, "_origin", lambda c: {"a": "met", "b": "louvre"}[c.name])
+    got = chunk_text.survey(held_reader.root)
+    assert got["readers"] == {} and sorted(got["own"]) == ["a", "b"], got
+    assert chunk_text.writer_for(held_reader.b) is None
+    out = chunk_text.migrate(held_reader.root, "b", dry_run=False)
+    assert "own" in out and chunk_text.record(held_reader.root, "b") is None, out
+    chunk_text.write_record(held_reader.root, "b", "a", "k")    # a record written before the rule
+    assert chunk_text.migrate(held_reader.root, "b", dry_run=True)["own"] == "a holds another origin: OWN"
+
+
 def test_the_writer_is_one_answer_for_every_member(tmp_path):
     root = tmp_path / "collections"
     root.mkdir()

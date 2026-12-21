@@ -12,6 +12,15 @@ update: those decide vectors and which documents are held, never a chunk's
 text. Each document is still taken only where both rows name the SAME record
 (`content_hash`, 09 §9.5: "the same hash means the same chunks").
 
+SISTERS SHARE AN ORIGIN (`group_key`, 2026-12-21: München's dry run of the
+migration named louvre-described met-described's writer — one plugin, one
+cut, two corpora). The writer is elected among the collections of one chunk
+key AND one origin (the Codex's `origin`, as the parse share and the text
+index key it): no row of two corpora ever matches, but a reader's record
+binds her writer (a rename, a forget, a carry or a refit of the writer
+refuses while she depends on her), and a binding with nothing shared is a
+false one. A record keeps the chunk key alone, as written.
+
 THE WRITER, one per key on the node: the sister some reader already reads
 from; else the sister whose text index her sisters read; else the first of
 the group by name. Every member computes the same answer. A reader's choice
@@ -85,6 +94,22 @@ def chunk_key(collection) -> str | None:
     except Exception:   # noqa: BLE001 — a layer that cannot be read is never shared
         return None
     return text_index._digest(body)
+
+
+def _origin(collection) -> Any:
+    """Her corpus: the Codex's `origin`, as the text index reads it."""
+    from . import text_index
+    return text_index._plain(getattr(getattr(collection, "codex", None), "origin", None))
+
+
+def group_key(collection) -> str | None:
+    """The key of her sisters for the text once: the chunk key and the
+    ORIGIN (the module's docstring); None where the chunk key is."""
+    from . import text_index
+    key = chunk_key(collection)
+    if key is None:
+        return None
+    return text_index._digest({"chunk": key, "origin": _origin(collection)})
 
 
 def _held(root: Path, name: str) -> bool:
@@ -205,12 +230,12 @@ def writer_for(collection) -> str | None:
         return None
     name = collection.name
     rec = record(root, name)
-    key = chunk_key(collection)
     if rec is not None:
         # her record's writer while it still cuts as she does: a refit of her
         # layers leaves her own texts hers (her older NULL rows still read
         # theirs, by id and record, app/engines/chunk_text.py)
-        return rec["writer"] if _held(root, rec["writer"]) and rec.get("key") == key else None
+        return rec["writer"] if _held(root, rec["writer"]) and rec.get("key") == chunk_key(collection) else None
+    key = group_key(collection)
     if key is None or readers(root, name):
         return None
     now = time.monotonic()
@@ -218,7 +243,7 @@ def writer_for(collection) -> str | None:
         hit = _groups.get(str(root))
     if hit is None or now - hit[0] >= GROUP_TTL_S:
         try:
-            members = [(c.name, chunk_key(c)) for c in LOAD_HELD(root)]
+            members = [(c.name, group_key(c)) for c in LOAD_HELD(root)]
         except Exception:   # noqa: BLE001 — a doubt: she writes her own
             return None
         hit = (now, elect(root, members))
@@ -564,8 +589,11 @@ def _eligibility(root: Path, name: str, collection) -> tuple[str | None, str | N
     if layers_mod.has_pair_layer(collection):
         return None, "a pair layer: its chunks are kept by their record (OWN)"
     try:
-        if chunk_key(LOAD(root, w)) != chunk_key(collection):
+        theirs = LOAD(root, w)
+        if chunk_key(theirs) != chunk_key(collection):
             return None, f"{w}'s layers cut other chunks: OWN"
+        if _origin(theirs) != _origin(collection):
+            return None, f"{w} holds another origin: OWN"
     except Exception as e:   # noqa: BLE001
         return None, f"{w} does not load ({type(e).__name__}): nothing is decided"
     return w, None
@@ -910,20 +938,20 @@ def restore(root: Path, name: str, *, dry_run: bool = True, log: Callable[[str],
 
 
 def survey(root: Path) -> dict[str, Any]:
-    """Every held collection by chunk key: the writer of each group and, for
+    """Every held collection by chunk key and origin (`group_key`): the writer of each group and, for
     each other member, `migrate`'s dry run; a collection alone in its key is
     listed as OWN."""
     root = Path(root)
     invalidate()
     held = LOAD_HELD(root)
-    keyed = [(c.name, chunk_key(c)) for c in held]
+    keyed = [(c.name, group_key(c)) for c in held]
     writers = elect(root, keyed)
     out: dict[str, Any] = {"writers": {}, "readers": {}, "own": []}
     for c, (n, k) in zip(held, keyed):
         if k is None or k not in writers:
             out["own"].append(n)
         elif writers[k] == n and record(root, n) is None:
-            out["writers"][n] = k
+            out["writers"][n] = chunk_key(c)          # the key her readers' records keep
         else:
             out["readers"][n] = migrate(root, n, dry_run=True)
     return out
