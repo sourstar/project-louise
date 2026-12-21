@@ -35,7 +35,7 @@
   "known_usecases": [
     "chat"
   ],
-  "mmap": true,
+  "mmap": false,
   "mmproj": "",
   "name": "louise-chat-qwen3.5-9b-q4-p0",
   "options": [

@@ -13,7 +13,7 @@
     },
     "flash_attention": "on",
     "gpu_layers": 999,
-    "mmap": true,
+    "mmap": false,
     "options": [
       "use_jinja:true",
       "parallel:1",

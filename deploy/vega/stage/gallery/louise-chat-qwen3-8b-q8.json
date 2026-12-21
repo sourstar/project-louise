@@ -23,7 +23,7 @@
     "known_usecases": [
       "chat"
     ],
-    "mmap": true,
+    "mmap": false,
     "mmproj": "",
     "options": [
       "parallel:1",
