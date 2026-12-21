@@ -74,6 +74,13 @@ def test_the_translator_and_the_encoders_are_not_chat_models():
     assert chat_group.is_chat("someone-elses-chat", ["chat", "vision"])
 
 
+def test_an_ocr_model_is_not_a_chat_model_though_it_declares_chat():
+    """Operator, 2026-12-21: "these are ocr, not chat"."""
+    assert not chat_group.is_chat("louise-ocr-qwen3-vl-8b", ["chat"])
+    assert not chat_group.is_chat("louise-ocr-glm-ocr-it")
+    assert chat_group.is_chat("louise-describe-qwen4-35b-a3b", ["chat"]), "the describer stays one"
+
+
 class _Answer:
     def __init__(self, status: int, body: dict) -> None:
         self.status_code, self._body = status, body

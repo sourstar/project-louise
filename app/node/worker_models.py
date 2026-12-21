@@ -271,7 +271,8 @@ def _mode_models(before: str, mode: str, *, wait_s: float = MODE_ANSWER_WAIT_S,
     left is unloaded (LocalAI's `/backend/shutdown`, `model_load.unload` —
     its memory is what the switch is for), after any answer in flight has
     ended or `wait_s` has passed and any load of it has ended, and the chat
-    model of the mode entered is loaded (`llm.warm`) once its room is made
+    model of the mode entered — never in embed mode (2026-12-17), where it loads at
+    the first question — is loaded (`llm.warm`) once its room is made
     from the models used least recently — asked again until it is, within
     `room_wait_s`, never beside a call running (`busy`), never sent into a
     card that cannot hold it. A newer switch (`gen`) or a store no longer on
@@ -360,6 +361,16 @@ def _mode_models(before: str, mode: str, *, wait_s: float = MODE_ANSWER_WAIT_S,
             if card is None or card[1] <= card_before[1] - gives // 2:
                 break
             sleep(model_evict.ROOM_POLL_S)
+    if mode == node_mode.EMBED:
+        # INTO EMBED MODE NOTHING IS LOADED (operator, 2026-12-17, verbatim: "In embed
+        # mode chat related models shall not even be preloaded"; app/engines/resident.py
+        # keeps to it, this switch did not until 2026-12-21): the card is the
+        # embedders' and the OCR passes' ("during OCR we might not even need a chat
+        # model loaded"; "It falls under the embedding kind of activity"); the small
+        # chat model loads at the first question, late, and gives the card back after
+        log(f"{mode} mode: {old} {'unloaded' if out['unloaded'] else 'was not unloaded'}; {new} is not "
+            f"preloaded — it loads at the first question")
+        return out
     # THE ROOM FIRST, AND WAITED FOR (München, 2026-11-26, the switch to query
     # mode at 10:44:41Z): the room for the 35B was asked while the embed mode's
     # batches still pinned their encoders — "10,172 MiB over the line", nothing

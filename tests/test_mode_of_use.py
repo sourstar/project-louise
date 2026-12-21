@@ -1127,3 +1127,23 @@ def test_the_row_of_before_is_written_for_a_reader_of_the_code_before(isolated_c
     finally:
         con.close()
     assert float(rows["interactive_until"]) == until and float(rows["interactive_until:7@5"]) == until
+
+
+def test_into_embed_mode_the_chat_model_is_unloaded_and_nothing_is_preloaded(platform, monkeypatch, capsys):
+    """Operator, 2026-12-17: "In embed mode chat related models shall not even be
+    preloaded"; 2026-12-21, of OCR: "during OCR we might not even need a chat model
+    loaded", "It falls under the embedding kind of activity". The switch into embed
+    mode unloaded the large model and then warmed the small one; it now leaves the
+    card to the embedders, and the small one loads at the first question."""
+    from app.engines import llm
+    platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
+    runner = _Runner(monkeypatch, loaded=("chat-35b",))
+    node_mode.switch("embed", by="test")
+    asked = _rooms(monkeypatch, True)
+    warmed = []
+    monkeypatch.setattr(llm, "warm", lambda *a, **k: warmed.append(a))
+    got = worker_models._mode_models("query", "embed", question=lambda: False, sleep=lambda s: None,
+                                     busy=lambda: False)
+    assert runner.calls[0] == ("unload", "chat-35b") and got["unloaded"] is True
+    assert warmed == [] and asked == [] and got["loaded"] is False, "no room made, nothing loaded"
+    assert "chat-9b is not preloaded — it loads at the first question" in capsys.readouterr().out

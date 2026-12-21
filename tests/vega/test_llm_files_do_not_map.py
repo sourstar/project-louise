@@ -18,7 +18,8 @@ import pytest
 import yaml
 
 STAGE = Path(__file__).resolve().parents[2] / "deploy" / "vega" / "stage"
-LLM = ("louise-chat-", "louise-describe-", "louise-sum-", "louise-translate-")
+LLM = ("louise-chat-", "louise-describe-", "louise-sum-", "louise-translate-",
+       "louise-ocr-")      # the OCR models staged from the node, 2026-12-21
 
 
 def _llm_files() -> list[Path]:
@@ -34,7 +35,8 @@ def _body(path: Path) -> dict:
 
 def test_the_language_model_files_are_found():
     names = [p.name for p in _llm_files()]
-    assert len(names) >= 40
+    assert len(names) >= 55
+    assert {"louise-ocr-glm-ocr-it.yaml", "louise-ocr-qwen3-vl-8b.yaml"} <= set(names)
     assert "louise-chat-qwen3.6-35b-a3b.yaml" in names and "louise-chat-qwen3.6-35b-a3b.json" in names
 
 
