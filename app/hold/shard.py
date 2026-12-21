@@ -748,7 +748,8 @@ def promote(src: Path, target: Path, *, shard_dir: Path | None = None,
     (app/pack/records.py `content_key`). A path is always REPLACED, never
     written through: a stored file behind a link never changes."""
     from . import part_store
-    stored = shard_dir is not None and part_store.reachable(Path(shard_dir))
+    stored = (shard_dir is not None and part_store.is_part_name(Path(target).name)
+              and part_store.reachable(Path(shard_dir)))
     root = new_root if (new_root and root_verified) else None
     if shard_dir is not None and Path(target).is_file():
         if root is None and new_root is None:

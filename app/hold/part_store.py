@@ -117,6 +117,13 @@ def shares_store(a: Path, b: Path) -> bool:
     return store_of(a) == store_of(b) and reachable(a) and reachable(b)
 
 
+def is_part_name(name: str) -> bool:
+    """A record part, a relations part or a figures container by its name
+    (`SUFFIXES`): what the store holds. A snapshot's other files (its
+    `validation.json`, small) stay plain files in each tree."""
+    return any(name.endswith(s) for s in SUFFIXES)
+
+
 def suffix_of(name: str) -> str:
     """`.jsonl.zst`, `.fig.zst`, `.parquet` — what a stored file keeps of its
     path's name (a superseded version's snapshot id is not part of it)."""

@@ -370,13 +370,28 @@ def lock_file(collection) -> Path | None:
     """The folder's turn: `<LOUISE_ROOT>/collections/.locks/scan-<tag>-….lock`,
     keyed on the resolved folder (`derived.key`) and the rest of `key`."""
     k = key(collection)
-    if k is None:
+    home = _collections_dir(collection)
+    if k is None or home is None:
         return None
-    from . import collections
     from ..store import derived
     folder, plugin, parser, source = k
-    return (collections.louise_root() / "collections" / LOCKS_DIR
+    return (home / LOCKS_DIR
             / f"scan-{derived.key(Path(folder))}-{plugin}-{parser}-{source}.lock")
+
+
+def _collections_dir(collection) -> Path | None:
+    """`<LOUISE_ROOT>/collections`, read off where the collection was loaded
+    (its manifest is `<root>/collections/<name>/state/manifest.sqlite`): a
+    function below the node layer takes the root, it never reads the
+    environment's (architecture-layout.md §5.4). None for a collection not
+    held in a node's folder — it has no sister to share a turn with."""
+    m = getattr(collection, "manifest_path", None)
+    if m is None:
+        return None
+    m = Path(m)
+    if m.name != "manifest.sqlite" or m.parent.name != "state" or len(m.parents) < 3:
+        return None
+    return m.parents[2]
 
 
 @dataclasses.dataclass(frozen=True)

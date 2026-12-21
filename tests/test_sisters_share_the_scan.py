@@ -44,9 +44,13 @@ def _h(data: bytes) -> str:
 
 
 def _collection(tmp_path, name, root):
+    # held as a node holds her: `<root>/collections/<name>/state/manifest.sqlite`
+    # (the folder's turn lies in `<root>/collections/.locks`, scan_share.lock_file)
+    state = tmp_path / "collections" / name / "state"
+    state.mkdir(parents=True, exist_ok=True)
     return collections_mod.Collection(
         name=name, plugin="deposit", profile=None, embed_mode_default=None, corpus_dir=root,
-        manifest_path=tmp_path / name / "manifest.db", fts_dir=tmp_path / name / "fts",
+        manifest_path=state / "manifest.sqlite", fts_dir=tmp_path / name / "fts",
         lance_dir=tmp_path / name / "lancedb")
 
 

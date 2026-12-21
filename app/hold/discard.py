@@ -118,6 +118,21 @@ def _keep(d: Path, rel: str, here: Path, root_: str, size: int, kept: dict[str, 
                  "at": Path(os.path.relpath(here, shard_dir)).as_posix(), "shared_with": shared_with}
 
 
+def _move(src: Path, dst: Path) -> None:
+    """`src` to `dst`, within the SHARD's filesystem. A part HELD BY THE
+    NODE'S STORE (B1, app/hold/part_store.py) is a RELATIVE link, which a
+    rename to another depth would leave dangling: `dst` is made a link to the
+    same stored file, then `src` goes — no byte moves, and a re-run after a
+    stop in between finds both naming the same bytes. Anything else: a rename."""
+    from . import part_store
+    held = part_store.stored_target(src)
+    if held is None:
+        os.replace(src, dst)
+        return
+    part_store.link(dst, held)
+    Path(src).unlink()
+
+
 def _check_kept(d: Path, name: str, snapshot_id: str) -> None:
     """Each part the discard left in place is still the file it left (its
     identity), else still its bytes (its pieces root): a part replaced at
@@ -254,7 +269,7 @@ def discard(root: Path, name: str, snapshot_id: str, *, con, node_con=None,
                 _keep(dest, rel, src, *entries[rel], kept,
                       "the records build since the snapshot (state/build/manifest.json)")
             else:
-                os.replace(src, dest / rel)
+                _move(src, dest / rel)
     if kept:
         _write_kept(dest, kept)
     relation_paths = [r.path for r in snap.relations]
@@ -332,15 +347,15 @@ def repair(root: Path, name: str, snapshot_id: str, *, dry_run: bool = True) -> 
         return out
     for rel in back:
         (shard_dir / rel).parent.mkdir(parents=True, exist_ok=True)
-        os.replace(dest / rel, shard_dir / rel)
+        _move(dest / rel, shard_dir / rel)
     kept = kept_in_place(dest)
     for rel in both:
         (shard_dir / rel).parent.mkdir(parents=True, exist_ok=True)
-        os.replace(dest / rel, shard_dir / rel)
+        _move(dest / rel, shard_dir / rel)
         _keep(dest, rel, shard_dir / rel, *old[rel], kept,
               f"the latest snapshot {latest.snapshot_id}")
         _write_kept(dest, kept)
     for rel in aside:
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)
-        os.replace(shard_mod.superseded_name(shard_dir / rel, snapshot_id), dest / rel)
+        _move(shard_mod.superseded_name(shard_dir / rel, snapshot_id), dest / rel)
     return out

@@ -212,7 +212,7 @@ def _copy(src: Path, dst: Path, root: str, *, trees: tuple[Path, Path] | None = 
     if not src.is_file():
         raise CodexError(f"{src}: the source snapshot names this part and the source "
                          f"SHARD does not hold it")
-    if trees is not None and part_store.shares_store(*trees):
+    if trees is not None and part_store.is_part_name(dst.name) and part_store.shares_store(*trees):
         held = part_store.stored_target(src)
         got = part_store.root_of_stored(held) if held is not None else (hashed or shard_mod.pieces_root_of(src))
         if got != root:

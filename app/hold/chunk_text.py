@@ -424,9 +424,9 @@ def _load(root: Path, name: str):
     (`records.local_collection`) — `deposit.held_file`'s one rule."""
     from app.engines import collections as collections_mod
     from . import collection as col, deposit, records as rec
-    node_root = collections_mod.louise_root() / "collections"
-    if Path(root).resolve() == node_root.resolve():
-        return collections_mod._load_one(deposit.held_file(root, name))
+    held = deposit.held_file(root, name)
+    if held != Path(root) / f"{name}.toml":       # the node's own root: its CONFIG_DIR
+        return collections_mod._load_one(held)
     return rec.local_collection(root, name, col.read(root, name, exact=True))
 
 

@@ -370,3 +370,17 @@ def test_a_part_cache_is_built_only_from_the_bytes_its_name_says(root, monkeypat
     stale = SimpleNamespace(slice="lang=en", n=1, root="sha256:" + "cd" * 32, path=REC)
     assert cache.build(_tree(root, "a"), cache.store(_tree(root, "a")), stale, lambda r: {"x": 1}) is None
     assert not cache.file(cache.store(_tree(root, "a")), stale).exists()
+
+
+def test_a_snapshot_file_that_is_not_a_part_stays_a_plain_file(root):
+    """The full suite of e8815a64: a fetched SHARD's `validation.json` was
+    promoted into the store and named by a link out of the collection's
+    folder. The store holds parts and figures containers (`SUFFIXES`) only."""
+    _tree(root, "b").mkdir(parents=True)
+    staged = root / "b" / "staged.json"
+    staged.write_bytes(b'{"ok": true}')
+    target = _tree(root, "b") / "validation.json"
+    shard_mod.promote(staged, target, shard_dir=_tree(root, "b"))
+    assert target.is_file() and not target.is_symlink() and target.read_bytes() == b'{"ok": true}'
+    assert not (root / ".parts").exists() or not any((root / ".parts").iterdir())
+    assert ps.is_part_name(REC) and ps.is_part_name(FIG) and not ps.is_part_name("validation.json")
