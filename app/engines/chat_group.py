@@ -28,6 +28,11 @@ chat. Nothing else is in the group: the translator (MADLAD, `completion`), the
 rerankers, the encoders, the voices — each would unload the chat model at
 every question.
 
+THE ROOM COUNTS IT (2026-12-21, München's 13:23Z: the 35B's room counted
+the 9B as staying, and the follow-ups were dropped): a chat model's load is
+given the memory of the idle chat models it evicts (app/engines/model_evict.py
+`group_mates`).
+
 ENFORCED: test (tests/test_large_chat_group.py: every staged chat model file,
 models/ and gallery/, names the group, and nothing else does) and at the
 worker's start (`say_outside`: the SERVED file of each chat model platform.toml
