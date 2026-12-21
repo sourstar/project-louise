@@ -1,0 +1,36 @@
+# Staged from the node's live file (München, 2026-12-21: /mnt/ssd5/apps/localai/models, verbatim
+# in its values; written here in this directory's JSON form).
+{
+  "backend": "vega-louise-llama-cpp",
+  "chat_template_kwargs": {
+    "enable_thinking": false
+  },
+  "context_size": 4096,
+  "env": {
+    "GGML_SYCL_ENABLE_DNN": "0",
+    "GGML_SYCL_FA_ONEDNN": "0",
+    "NEO_CACHE_DIR": "/data/louise-cache/neo-cache"
+  },
+  "flash_attention": "on",
+  "gpu_layers": 999,
+  "known_usecases": [
+    "chat"
+  ],
+  "mmap": false,
+  "name": "index-translate-9b",
+  "options": [
+    "use_jinja:true",
+    "parallel:1",
+    "cache_ram:0"
+  ],
+  "parameters": {
+    "batch": 512,
+    "model": "llama-cpp/models/index-translate-9b/Index-Translate-9B.Q8_0.gguf",
+    "seed": 0,
+    "temperature": 0
+  },
+  "template": {
+    "use_tokenizer_template": true
+  },
+  "threads": 6
+}

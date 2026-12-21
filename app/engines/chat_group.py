@@ -29,6 +29,8 @@ rerankers, the encoders, the voices — each would unload the chat model at
 every question. NOR THE OCR MODELS (operator, 2026-12-21, verbatim: "these are
 ocr, not chat"): a file named `louise-ocr-*` is not a chat model, whatever
 uses it declares (they declare chat: it is how LocalAI serves a vision model).
+NOR THE TRANSLATION MODELS (the same day, asked whether translation is chat:
+"Nope"): `louise-translate-*`, `hy-mt2-*`, `index-translate-*`.
 
 THE ROOM COUNTS IT (2026-12-21, München's 13:23Z: the 35B's room counted
 the 9B as staying, and the follow-ups were dropped): a chat model's load is
@@ -47,12 +49,12 @@ from typing import Any
 
 GROUP = "louise-large-chat"
 PREFIXES = ("louise-chat-", "louise-describe-", "louise-sum-")
-NOT_CHAT = ("louise-ocr-",)
+NOT_CHAT = ("louise-ocr-", "louise-translate-", "hy-mt2-", "index-translate-")
 
 
 def is_chat(name: str, usecases: Iterable[str] | None = None) -> bool:
     """A chat model, by its name or by the uses its file declares; never an
-    OCR model, by its name."""
+    OCR or a translation model, by its name."""
     if name.startswith(NOT_CHAT):
         return False
     return name.startswith(PREFIXES) or "chat" in {str(u) for u in (usecases or ())}
