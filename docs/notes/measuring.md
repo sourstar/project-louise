@@ -375,3 +375,38 @@ docs/notes/architecture-layout.md §11, "The number"). Nothing had regressed.
     than length): read tokens a text beside the rate.
   - **Not in the record:** what another process embeds (an operator's pass,
     a question's query in the web process). The record is the worker's.
+
+## 15. Added 2026-12-21 — a production rate is compared with the same feed alone
+
+The operator, verbatim: "About the stand alone embedding speed test vs the
+real embedding scenario, the only comparison that makes sense is one with
+EUR-Lex same embedding: 1. Run the real embedding, recording what has been
+processed 2. Run the stand alone embedding of the very same feed. This
+applies to any collection when an embedding performance improvement has to
+be investigated."
+
+The night before, the raw engine ran wikidata's 2,000 chunks at 13,588–
+13,874 tokens a second and production read ~10,400 on other collections'
+texts. Tokens a second is not one number across texts (§14: the cost of a
+token grows with its text's length), so the two said nothing about the
+production path.
+
+- **Record the feed live.** `louise dev feed-record <collection> --minutes N`
+  (app/engines/feed_record.py) writes every request the collection's embed
+  stream sends, as sent — the body byte for byte, the untagged texts, the
+  lane, the send time, the seconds to its answer, the tokens it stated — in
+  a capped file, by its own thread. It starts within one rollover (~2 min).
+- **Replay the same feed alone.** With the node paused (one job on the
+  machine, §6): `python -m tools.measure.feed_replay FEED.jsonl` sends the
+  same requests in the same order on as many lanes, through the same door
+  (VeGa's wrapper), and prints both rates in tokens (characters where the
+  answers stated none), production's share of the replay, and per lane the
+  encoder's seconds against the seconds between an answer and the next
+  send. `--raw URL --model M` replays the untagged texts straight to the
+  engine: the wrapper's share against the app's.
+- **A feed with holes is not the same feed.** The recorder never makes a
+  request wait: a full queue drops a line and counts it in the last line;
+  the replay refuses such a feed unless `--allow-holes`.
+- **Any collection, any improvement.** A change to the embedding path is
+  measured as its feed before and after, each against its own replay, never
+  against a benchmark on other texts.

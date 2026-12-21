@@ -737,6 +737,12 @@ louise dev                                                             operator 
                                                                        as primary-key ranges (one per digit count), so give it tight (wikidata's properties:
                                                                        1000000000:1000099999); --ids: uids or native ids, one a line. Writes the queue only, in
                                                                        short windows; nothing to stop (app/engines/embed_first.py)
+  feed-record <collection> [--minutes N] [--out FILE] [--max-mb N]   the collection's embedding requests recorded as sent (operator, 2026-12-21; measuring.md
+              [--stop]                                                 §15): one JSON line a request — its body, untagged texts, lane, send time, seconds to
+                                                                       answer, stated tokens — for `python -m tools.measure.feed_replay`, the very same feed
+                                                                       replayed alone. Writes the control file the embed stream reads within one rollover
+                                                                       (default 30 min, the file capped at 2048 MB, under <root>/measure/feed/); --stop ends it
+                                                                       (app/engines/feed_record.py)
   fetch-first <collection> (--ids FILE | --clear)                      these Met objects fetched before the rest (operator, 2026-12-07): the next acquisition pass
                                                                        takes the CSV, then the listed objects in the list's order, then the rest, each through
                                                                        its own unit fetch (images first, the JSON last, the budget); a held one is not asked
