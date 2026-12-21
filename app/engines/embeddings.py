@@ -30,7 +30,7 @@ import pyarrow.compute as pc
 from . import collections as collections_mod
 from ..store import config, vector_parts
 from ..store import stats as stats_mod          # `stats` is this module's own function, below
-from . import httpc, model_load
+from . import feed_record, httpc, model_load
 from ..rage import dispatch
 from ..rage import keep as rage_keep
 from ..format import layers as layers_mod
@@ -236,6 +236,20 @@ def _note_stated(recipe: "collections_mod.EmbedRecipe", batch: list, answer,
         stats_mod.recorder().record_stated(
             recipe.url, recipe.model or "", dispatch.current()[1] or "-",
             tokens=stated_tokens(answer), texts=len(batch), seconds=seconds)
+    except Exception:   # noqa: BLE001
+        pass
+
+
+def _feed(recipe: "collections_mod.EmbedRecipe", url: str, body: dict, batch: list,
+          sent: float, took: float, response, answer) -> None:
+    """The request into the collection's feed record, where one is armed
+    (app/engines/feed_record.py: a dict lookup otherwise). Never fails it."""
+    try:
+        name = dispatch.current()[1] or ""
+        if name in feed_record._armed:
+            feed_record.note(name, url=url, body=body, sent=sent, took=took,
+                             status=getattr(response, "status_code", 0),
+                             tokens=stated_tokens(answer), plain=[_flat(t) for t in batch])
     except Exception:   # noqa: BLE001
         pass
 
@@ -572,25 +586,28 @@ def _request_sent(batch: list[Item], timeout: float,
             # its context after this answer (app/rage/keep.py); any other is
             # sent nothing more than before
             with rage_keep.request(recipe.url, recipe.model, ready) as kept:
-                began = time.monotonic()
-                r = _post(recipe, f"{recipe.url}/v1/embeddings",
-                          json={**_body(recipe, batch), **kept.body},
+                body = {**_body(recipe, batch), **kept.body}
+                sent, began = time.time(), time.monotonic()
+                r = _post(recipe, f"{recipe.url}/v1/embeddings", json=body,
                           timeout=timeout, headers=level)
                 took = time.monotonic() - began
                 httpc.raise_for_status(r)
             answer = _parsed(r, recipe, lambda x: x.json())
+            _feed(recipe, f"{recipe.url}/v1/embeddings", body, batch, sent, took, r, answer)
             data = _parsed(r, recipe, lambda x: sorted(answer["data"],
                                                        key=lambda d: d["index"]))
             _note_run(r, runs)
             vectors = _parsed(r, recipe, lambda x: [d["embedding"] for d in data])
             _note_stated(recipe, batch, answer, took)
             return vectors
-        began = time.monotonic()
-        r = _post(recipe, f"{recipe.url}/api/embed", json=_body(recipe, batch),
+        body = _body(recipe, batch)
+        sent, began = time.time(), time.monotonic()
+        r = _post(recipe, f"{recipe.url}/api/embed", json=body,
                   timeout=timeout, headers=level)
         took = time.monotonic() - began
         httpc.raise_for_status(r)
         answer = _parsed(r, recipe, lambda x: x.json())
+        _feed(recipe, f"{recipe.url}/api/embed", body, batch, sent, took, r, answer)
         vectors = _parsed(r, recipe, lambda x: answer["embeddings"])
         _note_run(r, runs)
         _note_stated(recipe, batch, answer, took)
@@ -737,8 +754,9 @@ def _request_vouched(batch: list[Item], timeout: float,
             # inputs and `encoding_format` in this body, nothing else)
             with rage_keep.request(recipe.url, recipe.model,
                                    time.monotonic() if ready is None else ready) as kept:
-                began = time.monotonic()
-                r = _post(recipe, f"{recipe.url}/v1/embeddings", json={**body, **kept.body},
+                sent_body = {**body, **kept.body}
+                sent, began = time.time(), time.monotonic()
+                r = _post(recipe, f"{recipe.url}/v1/embeddings", json=sent_body,
                           timeout=timeout, headers=level)
                 took = time.monotonic() - began
                 if r.status_code >= 400:
@@ -768,6 +786,7 @@ def _request_vouched(batch: list[Item], timeout: float,
     # what the encoder evaluated, vouched or not: it is the card's work, and
     # an answer asked again is work done twice
     _note_stated(recipe, batch, answer, took)
+    _feed(recipe, f"{recipe.url}/v1/embeddings", sent_body, batch, sent, took, r, answer)
     if any(_invalid(v) for v in floats):
         return floats
     try:

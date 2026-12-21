@@ -8,7 +8,7 @@ from __future__ import annotations
 import threading
 from collections import Counter
 import time
-from app.engines import collections as collections_mod, parallel, embeddings, encoder_timeouts, model_pins
+from app.engines import collections as collections_mod, parallel, embeddings, encoder_timeouts, feed_record, model_pins
 from app.store import config, db, stats
 from app.format import layers as layers_mod
 from app.node import origin_missing, sizing, stage_progress
@@ -1522,6 +1522,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             tally = embeddings.EmbedCounts()
         started = time.monotonic()
         deadline = time.time() + getattr(config, "EMBED_STREAM_S", 120.0)
+        feed_record.watch(collection)      # a feed record asked or ended (measuring.md §15)
         # what is marked is out of the selection by itself; `seen` keeps only
         # what is not yet, so it never grows with the stream's length
         seen.intersection_update(set(in_flight.values()) | set(awaiting.values()) | writing_uids
@@ -1531,6 +1532,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     left = {r["uid"] for r in settle_empty([q[0] for q in queue], first_held)}
     queue = [q for q in queue if q[0]["uid"] in left]
     pin = _pin_begin(collection, recipe)
+    feed_record.watch(collection)
     try:
         if coalesce:
             co = embeddings.Coalescer(recipe, size=size, lanes=slots, name=collection.name)
