@@ -294,6 +294,45 @@ def busy_since(url: str, since: float | None) -> dict:
     return _get_json(url.rstrip("/") + "/busy" + query)
 
 
+#: THE CARD'S BUSY NOW (operator, 2026-12-22: "Calculate busy over the last
+#: 60 seconds"), beside its power and clock: the throughput line's figure is
+#: the last 10 minutes' (app/rage/bench.py `NOW_S`, read every 300 s), which
+#: next to a power of the last seconds read as a contradiction — 91 % busy
+#: at 12 W with the clock idle
+RECENT_BUSY_S = 60.0
+
+
+def recent_busy(samples: dict) -> dict[str, tuple[float, float]]:
+    """Each card's mean busy share over the samples given (GET /busy's
+    answer), weighted by the seconds each covers: {pdev: (busy, seconds)}.
+    A sample with no figure (a baseline, a blind card: `busy` or `dt` None)
+    covers nothing — unknown is never 0; a card none of whose samples has a
+    figure is left out."""
+    out: dict[str, tuple[float, float]] = {}
+    for pdev, rows in (samples.get("cards") or {}).items():
+        busy_s = seconds = 0.0
+        for s in rows or ():
+            b, dt = s.get("busy"), s.get("dt")
+            if b is None or not dt or dt <= 0:
+                continue
+            busy_s += float(b) * float(dt)
+            seconds += float(dt)
+        if seconds > 0:
+            out[pdev] = (busy_s / seconds, seconds)
+    return out
+
+
+def recent_busy_of(url: str, now: float, window_s: float = RECENT_BUSY_S) -> dict[str, tuple[float, float]]:
+    """`recent_busy` over the probe's last `window_s`; {} where the probe
+    has no sampler or cannot be asked (the panel shows what it can)."""
+    if not url:
+        return {}
+    try:
+        return recent_busy(busy_since(url, now - window_s))
+    except Exception:   # noqa: BLE001 — telemetry never fails a page
+        return {}
+
+
 def host_memory(meminfo: str = "/proc/meminfo") -> dict[str, int] | None:
     """The host's RAM, `{total, available}` in bytes (a container reads the
     host's /proc/meminfo), or None where it cannot be read."""

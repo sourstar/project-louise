@@ -82,7 +82,9 @@
   <div>{% if s.fans %}fan {{ s.fans|join(' / ') }} RPM{% endif %}
     {% for label, t in s.temps %} · {{ label }} {{ '%.0f'|format(t) }} °C{% endfor %}
     {% if s.power_w is not none %} · {{ '%.0f'|format(s.power_w) }} W{% if s.power_cap_w %} of {{ '%.0f'|format(s.power_cap_w) }} W cap{% endif %}{% endif %}
-    {% if s.clock_mhz is not none %} · clock {% if s.clock_mhz %}{{ s.clock_mhz }}{% if s.clock_max_mhz %} of {{ s.clock_max_mhz }}{% endif %} MHz{% else %}idle{% endif %}{% endif %}</div>
+    {% if s.clock_mhz is not none %} · clock {% if s.clock_mhz %}{{ s.clock_mhz }}{% if s.clock_max_mhz %} of {{ s.clock_max_mhz }}{% endif %} MHz{% else %}idle{% endif %}{% endif %}
+    {% set bn = (busy_now or {}).get(d.pdev) if busy_now is defined else none %}
+    {% if bn %} · <span title="the compute engine's busy share over the last {{ busy_now_s }} s the probe has a figure for ({{ '%.0f'|format(bn[1]) }} s)">busy {{ '%.0f'|format(bn[0] * 100) }} % over {{ busy_now_s }} s</span>{% endif %}</div>
   {% endif %}
   {% if governor and d is sameas gov_card %}{{ governor_block() }}{% set ns.gov_shown = true %}{% endif %}
   {% set main_card = devices|selectattr('vram_total')|list|sort(attribute='vram_total')|last %}

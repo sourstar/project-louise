@@ -4471,6 +4471,11 @@ def system_gpu_fragment(request: Request):
     return TEMPLATES.TemplateResponse(request, "_fragments/gpu.html",
                                        probed
                                        | {"throughput": rage_bench.shown(),
+                                          # beside each card's power and clock: its busy
+                                          # over the last 60 s (app/engines/gpu.py)
+                                          "busy_now": (gpu.recent_busy_of(config.GPU_PROBE_URL, time.time())
+                                                       if probed.get("state") == "ok" else {}),
+                                          "busy_now_s": int(gpu.RECENT_BUSY_S),
                                           "governor": gpu.governor_shown(probed.get("devices")),
                                           "cards": cards,
                                           "paging": lambda d: gpu.paging(d, host, floor),

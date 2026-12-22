@@ -34,17 +34,26 @@ def client(isolated_config, monkeypatch):
         yield c
 
 
-def _probe(monkeypatch, snapshot: gpu.GpuSnapshot) -> list[str]:
+def _probe(monkeypatch, snapshot: gpu.GpuSnapshot, busy: dict | None = None) -> list[str]:
+    """The probe: /gpu answers the snapshot, /busy the samples given (none
+    by default)."""
     asked: list[str] = []
     monkeypatch.setattr(config, "GPU_PROBE_URL", "http://gpu-probe:8080")
-    monkeypatch.setattr(gpu, "_get_json", lambda url: asked.append(url) or gpu.to_json(snapshot))
+
+    def answer(url: str) -> dict:
+        asked.append(url)
+        if "/busy" in url:
+            return {"period_s": 1.0, "now": 0.0, "cards": busy or {}}
+        return gpu.to_json(snapshot)
+    monkeypatch.setattr(gpu, "_get_json", answer)
     return asked
 
 
 def test_the_panel_shows_the_card_its_memory_and_each_model(client, monkeypatch):
     asked = _probe(monkeypatch, gpu.GpuSnapshot(devices=(ARC,)))
     html = client.get("/admin/system/gpu").text
-    assert asked == ["http://gpu-probe:8080/gpu"]
+    assert asked[0] == "http://gpu-probe:8080/gpu"
+    assert [u for u in asked[1:] if not u.startswith("http://gpu-probe:8080/busy?since=")] == []
     assert "Battlemage G31 [Arc Pro B70]" in html and "Intel Corporation" in html
     # the node's figures, 2026-09-18: the driver's own used, and free from it
     # compact (operator, 2026-12-03): used/total; the free is in the legend
@@ -355,3 +364,52 @@ def test_the_paging_figures_and_who_gets_none(tmp_path):
     meminfo.write_text("MemTotal:  2048 kB\nMemAvailable: 1024 kB\n")
     assert gpu.host_memory(str(meminfo)) == {"total": 2048 * 1024, "available": 1024 * 1024}
     assert gpu.host_memory(str(tmp_path / "none")) is None
+
+
+# ---- the card's busy over the last 60 s, beside its power and clock ---------
+
+def _sample(busy, dt=1.0):
+    return {"t": 0.0, "dt": dt, "busy": busy, "source": "pmu", "engines": {}, "processes": []}
+
+
+def test_recent_busy_is_weighted_by_the_seconds_each_sample_covers():
+    got = gpu.recent_busy({"cards": {"0000:03:00.0": [
+        _sample(1.0, 1.0), _sample(0.0, 3.0),      # a stalled probe's long second counts 3
+        _sample(None, 1.0), _sample(0.5, None),    # a blind second, a baseline: no figure
+    ]}})
+    assert got == {"0000:03:00.0": (0.25, 4.0)}
+
+
+def test_a_card_with_no_figure_is_left_out_never_zero():
+    assert gpu.recent_busy({"cards": {"0000:03:00.0": [_sample(None), _sample(0.4, None)]}}) == {}
+    assert gpu.recent_busy({}) == {}
+
+
+def test_an_unreachable_probe_gives_no_recent_busy(monkeypatch):
+    def refused(url):
+        raise httpx.ConnectError("refused")
+    monkeypatch.setattr(gpu, "_get_json", refused)
+    assert gpu.recent_busy_of("http://gpu-probe:8080", 1000.0) == {}
+    assert gpu.recent_busy_of("", 1000.0) == {}
+
+
+def test_the_card_line_shows_its_busy_over_the_last_60_s(client, monkeypatch):
+    """Operator, 2026-12-22: "Calculate busy over the last 60 seconds" — the
+    10-minute figure beside a power of the last seconds read as 91 % busy at
+    12 W with the clock idle."""
+    from dataclasses import replace
+    card = replace(ARC, sensors=gpu.GpuSensors(fans=(436,), temps=(("pkg", 50.0),),
+                                               power_w=12.0, power_cap_w=230.0, clock_mhz=0))
+    asked = _probe(monkeypatch, gpu.GpuSnapshot(devices=(card,)),
+                   busy={"0000:03:00.0": [_sample(0.0)] * 50 + [_sample(0.3)] * 10})
+    html = client.get("/admin/system/gpu").text
+    assert any(u.startswith("http://gpu-probe:8080/busy?since=") for u in asked)
+    assert "12 W of 230 W cap" in html and "clock idle" in html
+    assert "busy 5 % over 60 s" in html
+
+
+def test_without_a_figure_the_card_line_shows_no_busy(client, monkeypatch):
+    from dataclasses import replace
+    card = replace(ARC, sensors=gpu.GpuSensors(power_w=12.0, clock_mhz=0))
+    _probe(monkeypatch, gpu.GpuSnapshot(devices=(card,)), busy={"0000:03:00.0": [_sample(None)]})
+    assert "% over 60 s" not in client.get("/admin/system/gpu").text
