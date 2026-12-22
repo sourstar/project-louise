@@ -400,3 +400,21 @@ def test_where_no_gt_sleeps_the_close_bought_nothing_and_they_reopen(tmp_path):
     assert pmu.state == "c6"
     tick(c6_ms=0)                                        # NEVER_SLEPT_S after the close
     assert pmu.state == "engines" and len(perf.open_engines()) == 4, "never left unmeasured while awake"
+
+
+def test_the_media_gt_asleep_says_nothing_of_a_compute_gt_at_work(tmp_path):
+    """The node, 2026-12-22: the counters closed in an idle spell, gt1 (media)
+    slept, gt0 never did, and the card embedding at 2800 MHz and 90 W read
+    "busy 0 %" — the zeros were gt1's vcs alone. A second has no figure until
+    the compute GT sleeps, and the counters reopen NEVER_SLEPT_S after the
+    close where it has not."""
+    pmu, perf, tick = _sleepy(tmp_path, engines=frozenset({(0, 4, 0), (0, 0, 0), (1, 2, 0)}))
+    tick.to_sleep()
+    tick(c6_ms=0, gt1_ms=1000)                           # the baseline
+    for _ in range(int(pm.NEVER_SLEPT_S) - 2):
+        assert tick(c6_ms=0, gt1_ms=1000) is None, "gt0 awake and unmeasured: no figure, never 0"
+    assert pmu.state == "c6"
+    tick(c6_ms=0, gt1_ms=1000)                           # NEVER_SLEPT_S after the close
+    assert pmu.state == "engines" and len(perf.open_engines()) == 6
+    tick()                                               # the reopened counters' baseline
+    assert tick(active=900_000_000)["ccs"] == pytest.approx(0.9)
