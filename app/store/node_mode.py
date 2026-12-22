@@ -271,12 +271,16 @@ def apply_budget(manager, con: sqlite3.Connection | None = None) -> str:
     `transfer.manager.get_manager`. Returns the mode."""
     mode = current(con)
     pc = platform_config.seen()
-    if manager.platform is not pc:
-        # platform.toml changed (or this manager was built from its own read):
-        # `[budget]` and its schedule are desired state, applied on a TOML edit
-        # like every other (invariant 10) — the node, 2026-12-22: `[budget]
-        # schedule = "else full"` waited for a worker restart
+    last = getattr(manager, "_file_seen", None)
+    if last is not None and last is not pc:
+        # platform.toml CHANGED since this manager last looked: `[budget]` and
+        # its schedule are desired state, applied on a TOML edit like every
+        # other (invariant 10) — the node, 2026-12-22: `[budget] schedule =
+        # "else full"` waited for a worker restart. The first look only
+        # records: a manager is built from the file (or given its platform by
+        # its caller), and that stands until the file changes
         manager.reload_platform(pc)
+    manager._file_seen = pc
     down, up = pc.modes.budget(mode)
     manager.set_mode_budget(down, up)
     return mode

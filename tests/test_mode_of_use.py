@@ -1171,3 +1171,6 @@ def test_a_budget_schedule_edited_in_platform_toml_applies_without_a_restart(tmp
     again = manager.platform
     node_mode.apply_budget(manager)
     assert manager.platform is again, "an unchanged file is not applied again"
+    given = TransferManager(platform=platform_config.PlatformConfig())
+    node_mode.apply_budget(given)
+    assert given.platform.bandwidth.down_max_bps is None, "a caller's own platform stands until the file changes"
