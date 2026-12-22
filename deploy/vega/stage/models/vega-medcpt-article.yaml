@@ -18,7 +18,7 @@
   "threads": 6,
   "gpu_layers": 999,
   "flash_attention": "on",
-  "mmap": true,
+  "mmap": false,
   "parameters": {
     "model": "weights/medcpt/MedCPT-Article-Encoder-f16.gguf",
     "batch": 512,

@@ -1147,3 +1147,30 @@ def test_into_embed_mode_the_chat_model_is_unloaded_and_nothing_is_preloaded(pla
     assert runner.calls[0] == ("unload", "chat-35b") and got["unloaded"] is True
     assert warmed == [] and asked == [] and got["loaded"] is False, "no room made, nothing loaded"
     assert "chat-9b is not preloaded — it loads at the first question" in capsys.readouterr().out
+
+
+def test_a_budget_schedule_edited_in_platform_toml_applies_without_a_restart(tmp_path, monkeypatch):
+    """The node, 2026-12-22: `[budget] schedule = "else full"` was read at the
+    worker's start alone. The round's `apply_budget` now gives the manager the
+    file as it is, by its content: an edit of one size within one tick too."""
+    from app.store import node_mode, platform_config
+    from app.transfer.manager import TransferManager
+    path = tmp_path / "platform.toml"
+    monkeypatch.setattr(platform_config, "platform_path", lambda: path)
+    monkeypatch.setattr(platform_config, "_SEEN", (None, None))
+    path.write_text('[budget]\ndown_max = "8MB"\nschedule = "else 50%"\n')
+    manager = TransferManager(platform=platform_config.load())
+    node_mode.apply_budget(manager)
+    first = manager.platform
+    assert first.bandwidth.schedule.factor_at(0) == 0.5
+    st = path.stat()
+    path.write_text('[budget]\ndown_max = "8MB"\nschedule = "else full"\n')    # one size
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))                         # one tick
+    node_mode.apply_budget(manager)
+    assert manager.platform is not first and manager.platform.bandwidth.schedule.factor_at(0) == 1.0
+    again = manager.platform
+    node_mode.apply_budget(manager)
+    assert manager.platform is again, "an unchanged file is not applied again"
+    given = TransferManager(platform=platform_config.PlatformConfig())
+    node_mode.apply_budget(given)
+    assert given.platform.bandwidth.down_max_bps is None, "a caller's own platform stands until the file changes"

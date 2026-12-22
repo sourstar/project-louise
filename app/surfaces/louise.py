@@ -7989,9 +7989,10 @@ def cmd_embedder_check(a) -> int:
     held, so a hand gate of a paused collection sorted after it never got
     through). The worker gates what it holds itself — its settle asks every
     held version-3 collection after a run change. The collection NAMED on
-    the command line is never skipped: held, the call exits 3 as before,
-    naming the holder (`node pause <collection>` releases it). Nothing left
-    to check: 3.
+    the command line is never skipped: held, it PASSES where the worker has
+    gated the run answering now (`_gated_by_worker`, read only), and exits 3
+    otherwise as before, naming the holder (`node pause <collection>`
+    releases it). Nothing left to check: 3.
     """
     # a CANDIDATE model (`--model`, `--query-model`) is gated for the one
     # collection named: no held collection is on it yet
@@ -8011,7 +8012,14 @@ def cmd_embedder_check(a) -> int:
             rc = _embedder_check_one(a, name, codex, served=checked > 0, roles=roles)
         except lock_mod.Held as e:
             if len(members) == 1 or name == named or e.holder.get("what") != lock_mod.WORKER:
-                raise
+                gated = _gated_by_worker(a, name, codex, roles) if e.holder.get("what") == lock_mod.WORKER \
+                    else None
+                if gated is None:
+                    raise
+                print(f"PASS  {name} is held by the worker, which has gated the run answering now: "
+                      + ", ".join(f"{role} run {run[:12]}" for role, run in gated))
+                checked += 1
+                continue
             print(f"  skipped     the worker holds {name}: it gates it itself after a run change "
                   f"(`node pause {name}` to gate it here)")
             skipped.append(name)
@@ -8028,6 +8036,42 @@ def cmd_embedder_check(a) -> int:
                  f"skipped, held by the worker: {', '.join(skipped)}" if skipped else
                  f"{len(members)} collection(s) on the embedder, one gate of its run"))
     return worst
+
+
+def _gated_by_worker(a, name: str, codex, only_roles: list[str] | None) -> list[tuple[str, str]] | None:
+    """[(role, run id)] where THIS collection keeps a passing statement of the
+    run answering now on every side the call asks, None otherwise. Read only:
+    the collection is the worker's, so nothing is written (no borrow, no
+    re-check, no set-aside) — the worker gates what it holds itself.
+
+    München, 2026-12-22: a chain's gate of a collection the worker held
+    deferred for ever ("is held by the node"), exit 3 each try, while the
+    worker had gated the same run itself. A run it has not gated still exits
+    3, naming the holder (`node pause <collection>` to gate it here)."""
+    from app.engines import embeddings, run_check
+    from app.hold import runs as hold_runs
+    if not hold_runs.applies(codex) or getattr(a, "model", None) or getattr(a, "query_model", None) \
+            or getattr(a, "remeasure", False):
+        return None
+    roles = (["document"] + (["query"] if codex.space.query.encoder is not None else [])
+             + (["figures"] if getattr(codex.space, "figures", None) is not None else []))
+    if only_roles is not None:
+        roles = [r for r in roles if r in only_roles]
+    try:
+        recipe = _recipe_for(codex, name)
+        who = run_check.signer()
+        out = []
+        for role in roles:
+            side = embeddings.figures_side(recipe) if role == "figures" else recipe
+            run_id = run_check.answering_run(side, query=role == "query",
+                                             probe_item=run_check.probe_for(codex, role))
+            body = hold_runs.statements(a.root, name, codex, role, signer=who).get(run_id)
+            if body is None or not hold_runs.passing(body, codex):
+                return None
+            out.append((role, run_id))
+        return out or None
+    except Exception:                       # noqa: BLE001 — nothing known: the refusal stands
+        return None
 
 
 def _named_collection(root, arg: str) -> str | None:

@@ -11,7 +11,7 @@
   "context_size": 8192,
   "threads": 8,
   "gpu_layers": 0,
-  "mmap": true,
+  "mmap": false,
   "parameters": {
     "model": "weights/llama-embed/Qwen3-Embedding-4B-Q4_K_M.gguf",
     "batch": 8192,

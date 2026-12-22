@@ -51,8 +51,10 @@ def test_a_vega_file_leaves_nothing_to_localai(path):
 @pytest.mark.parametrize("name", ["louise-rerank-medcpt",  # madlad-torch: removed by #1309
                                   "vega-dar-legal-it", "vega-dar-legal-it-cpu", "vega-jina-v3",
                                   "vega-jina-v3-query", "vega-medcpt-article-ov", "vega-medcpt-article-ov-cpu"])
-def test_the_files_that_left_mmap_say_what_v5_0_1_sent(name):
-    """v5.0.1 sent MMap true for a file with no `mmap` (its model defaults; the
-    node's runs say MMap 1): the value they now state. False would move the run."""
+def test_the_files_that_left_mmap_say_what_the_node_runs(name):
+    """v5.0.1 sent MMap true for a file with no `mmap`; these files stated it
+    from 2026-12-08. The operator, 2026-12-22, "remove mmap for any model": the
+    node's files say false and their runs were gated again by München
+    (tests/vega/test_llm_files_do_not_map.py)."""
     body = yaml.safe_load((MODELS / f"{name}.yaml").read_text(encoding="utf-8"))
-    assert body["mmap"] is True
+    assert body["mmap"] is False

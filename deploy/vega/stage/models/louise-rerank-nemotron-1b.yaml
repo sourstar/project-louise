@@ -32,7 +32,7 @@
   },
   "flash_attention": "on",
   "gpu_layers": 999,
-  "mmap": true,
+  "mmap": false,
   "name": "louise-rerank-nemotron-1b",
   "options": [
     "fit:off",

@@ -23,6 +23,7 @@ With no platform.toml present, bandwidth is UNLIMITED and the schedule is
 always-full — an existing deployment upgrades with zero behavior change, the
 same philosophy collections.py follows for a missing collections/ directory.
 """
+import hashlib
 import os
 import re
 import tomllib
@@ -1231,20 +1232,29 @@ def load() -> PlatformConfig:
     return _load_one(path)
 
 
-_SEEN: tuple = (None, None)     # ((path, mtime_ns, size), PlatformConfig)
+_SEEN: tuple = (None, None)     # ((path, sha256 of its bytes), PlatformConfig)
+
+
+def identity(path: Path) -> tuple[str, str]:
+    """(path, sha256 of its bytes): what the file IS, by its content (CLAUDE.md,
+    "a file's change is judged by its content, never by its size and tick"; two
+    edits of one size within one tick kept the old file before). The file is a
+    few KB: reading it is cheaper than the parse it decides. Raises OSError."""
+    return str(path), hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def seen() -> PlatformConfig:
-    """`load()`, re-read only when the file changed (its path, mtime and
-    size): for a reader on a hot path — the worker's round reads `[modes]`
-    (app/store/node_mode.py), as `config._file_models` reads `[models]`. A file that
-    does not load gives the last one that did, the defaults where there was
-    none: the System page says a broken file, a round does not stop on it."""
+    """`load()`, re-parsed only when the file changed (its content): for a
+    reader on a hot path — the worker's round reads `[modes]` and `[budget]`
+    (app/store/node_mode.py), as `config._file_models` reads `[models]`. The
+    same object comes back while the file is the same, so a caller can tell a
+    change by identity. A file that does not load gives the last one that did,
+    the defaults where there was none: the System page says a broken file, a
+    round does not stop on it."""
     global _SEEN
     path = platform_path()
     try:
-        st = path.stat()
-        key = (str(path), st.st_mtime_ns, st.st_size)
+        key = identity(path)
     except OSError:
         return PlatformConfig()
     if _SEEN[0] != key:

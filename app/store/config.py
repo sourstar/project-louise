@@ -130,20 +130,18 @@ GPU_PROBE_URL = os.getenv("GPU_PROBE_URL", "").rstrip("/")
 # now") is a creation default, written into the Codex and the file by
 # `hold collection new` (app/hold/default_space.py, 02 §2.4).
 ENV_CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3.6-35b-a3b:latest")
-_MODELS_SEEN: tuple = (None, None)     # ((path, mtime_ns, size), ModelsConfig)
+_MODELS_SEEN: tuple = (None, None)     # ((path, sha256 of its bytes), ModelsConfig)
 
 
 def _file_models():
     """platform.toml's `[models]`, re-read only when the file changed (its
-    mtime and size): a translation reads TRANSLATE_MODEL several times a call.
+    content, `platform_config.identity`): a translation reads TRANSLATE_MODEL several times a call.
     A file that does not load gives no override — the environment's models,
     never a failed chat."""
     global _MODELS_SEEN
     from . import platform_config
     try:
-        p = platform_config.platform_path()
-        st = p.stat()
-        key = (str(p), st.st_mtime_ns, st.st_size)
+        key = platform_config.identity(platform_config.platform_path())
     except OSError:
         return None
     if _MODELS_SEEN[0] != key:
