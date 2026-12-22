@@ -355,9 +355,22 @@ EMBED_STREAM_S = float(os.getenv("EMBED_STREAM_S", "120"))
 # one-document commit left a fragment that every later read scans.
 EMBED_BATCH_DOCS = int(os.getenv("EMBED_BATCH_DOCS", "128"))
 EMBED_COMMIT_S = float(os.getenv("EMBED_COMMIT_S", "10"))
-# Rescan the corpus for new/changed books: always at worker startup, then every
-# N minutes while running (0 = only at startup / manual rescan).
+# Ask each origin what it has new (a fetch started): at worker startup, then
+# every N minutes while running (0 = only at startup / manual rescan).
 DISCOVER_INTERVAL_MIN = int(os.getenv("DISCOVER_INTERVAL_MIN", "360"))
+# THE CYCLE OF A MADE COLLECTION — the fetch from its source and the whole
+# corpus walk — is the collection's own `[fetch] refresh` (weekly | monthly |
+# off), its plugin's template's where its file states none: weekly for the
+# legal plugins, monthly for the rest (operator, 2026-12-22: "Run these scans
+# monthly, not every 6 hours"; "Weekly for legal, monthly for the rest. The
+# update frequency from source can be set by each peer, or not be set at all
+# relying on the p2p seeding"; app/acquire/fetch_settings.py `refresh_of`).
+# EUR-Lex's no-change walk of 933,268 units took 827 s inside the worker and
+# its embed stream fell from 7-30 to 1-5 chunks/s while it ran, every 6 h.
+# This override is for a test or a bench only: unset, each collection's own;
+# N > 0, every collection's cycle is N minutes; 0, every discovery walks.
+_scan_override = os.getenv("SCAN_INTERVAL_MIN", "").strip()
+SCAN_INTERVAL_MIN: int | None = int(_scan_override) if _scan_override else None
 # Per-collection pipeline threads: each collection's rdf/fts stages run on
 # their own thread (one per collection — never two writers on one tantivy
 # index), while the main loop keeps embed (GPU-serial across collections by

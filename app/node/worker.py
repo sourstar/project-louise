@@ -2226,11 +2226,20 @@ def run_forever():
     # QUEUED rather than run here: scanning five collections serially before
     # the loop starts meant nothing processed at all until the slowest scan
     # finished (minutes, at 19M-document collections).
+    # ...and, since 2026-12-22, the corpus is WALKED only where its walk is
+    # due (`worker_acquire.walk_due`: its cycle, or what a fetch landed), and
+    # a made collection's source is not asked between two cycles: a restart
+    # fetches only what is still being made — the deploy's bunch of seven
+    # walks at once (19:12-19:46Z, one of 933,268 units in 827 s) is not paid
+    # at every deploy
     for c in all_collections:
+        why = worker_acquire.discovery_reason(cons[c.name], c, "startup")
+        if why is None:
+            continue                # made, and its cycle not due: nothing asked
         if pipeline:
-            worker_acquire._request_discovery(c.name, "startup")
+            worker_acquire._request_discovery(c.name, why)
         else:
-            worker_acquire._discover(cons[c.name], c, "startup")
+            worker_acquire._discover(cons[c.name], c, why)
 
     last_discover = worker_scan._last_discover
     last_discover.update({c.name: time.time() for c in all_collections})
@@ -2327,13 +2336,26 @@ def run_forever():
                 if (config.DISCOVER_INTERVAL_MIN > 0 and
                         time.time() - last_discover.get(collection.name, 0.0)
                         > config.DISCOVER_INTERVAL_MIN * 60):
-                    if pipeline:
-                        worker_acquire._request_discovery(collection.name, "interval")
+                    # its cycle where due (the fetch and the whole walk, at
+                    # night: `[fetch] refresh`, weekly for legal, monthly for
+                    # the rest; operator, 2026-12-22), the fetch alone while
+                    # it is still being made, nothing otherwise
+                    why = worker_acquire.discovery_reason(con, collection, "interval")
+                    if why is None:
+                        # made, and its cycle not due: the origin is not
+                        # contacted. Asked again in CYCLE_RECHECK_S, not in
+                        # six hours, so a cycle falling due is met inside the
+                        # night's window: three control reads, no walk
+                        last_discover[collection.name] = (
+                            time.time() - config.DISCOVER_INTERVAL_MIN * 60
+                            + worker_acquire.CYCLE_RECHECK_S)
+                    elif pipeline:
+                        worker_acquire._request_discovery(collection.name, why)
                         # stamped at REQUEST time so a long scan cannot
                         # queue a second request behind itself
                         last_discover[collection.name] = time.time()
                     else:
-                        worker_acquire._discover(con, collection, "interval")
+                        worker_acquire._discover(con, collection, why)
                         last_discover[collection.name] = time.time()
             # The heavy work, after the discovery housekeeping above (which
             # runs for every collection in every mode). acquire-only stands
