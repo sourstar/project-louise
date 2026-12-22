@@ -177,6 +177,49 @@ for ((i = 1; i < $#; i++)); do
     case "$a $b" in "embedder check") gate=${gate:-1} ;; "collection new") gate="1 4" ;; esac
 done
 VERDICTS=${VERDICTS-$gate}
+# A PASS JOINS THE WORKER'S NETWORK, NEVER ITS NETWORK NAMESPACE (München,
+# 2026-12-22: a gate run `--network container:<worker>` lost its network
+# when the worker restarted, and deferred: Docker's container mode shares
+# that one container's namespace, which a restart replaces). Each run, a
+# `--network container:X` (or --net, or =) becomes X's own Docker network,
+# so the pass reaches the same servers by the same names and outlives a
+# restart of X. X on no named network (host, none, or itself in container
+# mode) keeps the argument as given, said.
+net_of() {
+    local n
+    n=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$1" 2>/dev/null) || return 1
+    n=${n%% *}
+    case $n in ""|host|none|bridge) return 1 ;; esac
+    echo "$n"
+}
+resolve_net() {
+    run_args=()
+    local a next= net
+    for a in "$@"; do
+        if [ -n "$next" ]; then
+            next=
+            case $a in container:*)
+                if net=$(net_of "${a#container:}"); then
+                    echo "== $NAME: --network $a is $net, ${a#container:}'s network (a restart of it does not cut this pass off)"
+                    run_args+=("$net"); continue
+                fi
+                echo "== $NAME: --network $a kept: ${a#container:} is on no named network" ;;
+            esac
+            run_args+=("$a"); continue
+        fi
+        case $a in
+            --network|--net) next=1; run_args+=("$a") ;;
+            --network=container:*|--net=container:*)
+                if net=$(net_of "${a#*=container:}"); then
+                    echo "== $NAME: ${a} is $net, ${a#*=container:}'s network (a restart of it does not cut this pass off)"
+                    run_args+=("--network=$net")
+                else
+                    echo "== $NAME: ${a} kept: ${a#*=container:} is on no named network"; run_args+=("$a")
+                fi ;;
+            *) run_args+=("$a") ;;
+        esac
+    done
+}
 mkdir -p "$(dirname "$HOLD")"
 if [ -e "$OOM_HOLD" ]; then
     echo "== $NAME: held by a memory kill ($OOM_HOLD), not started until released:" \
@@ -335,8 +378,9 @@ while :; do
     # moved aside between runs, never within one: a run's samples stay in one file
     [ "$(stat -c %s "$MEM_LOG" 2>/dev/null || echo 0)" -gt "$MEM_LOG_MAX" ] && mv -f "$MEM_LOG" "$MEM_LOG.1"
     echo "== $(date -u +%FT%TZ) $NAME: run $((n + 1)), a sample every ${MEM_EVERY} s" >> "$MEM_LOG"
+    resolve_net "$@"
     ( docker run --rm --sig-proxy=false --name "$NAME" --cidfile "$CIDFILE" --oom-score-adj "${OOM_SCORE_ADJ:-500}" --ulimit "nofile=${PASS_NOFILE:-65536:524288}" \
-        "${env_args[@]}" "$@" 2>&1; echo $? > "$LAST.code" ) | tee "$LAST" &
+        "${env_args[@]}" "${run_args[@]}" 2>&1; echo $? > "$LAST.code" ) | tee "$LAST" &
     pid=$!
     mem_watch & mpid=$!
     # THE PASS'S OWN STATUS, never the interrupted wait's. A trap that

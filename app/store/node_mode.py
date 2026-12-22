@@ -270,7 +270,14 @@ def apply_budget(manager, con: sqlite3.Connection | None = None) -> str:
     that moves bytes — the web, an operator pass — through
     `transfer.manager.get_manager`. Returns the mode."""
     mode = current(con)
-    down, up = platform_config.seen().modes.budget(mode)
+    pc = platform_config.seen()
+    if manager.platform is not pc:
+        # platform.toml changed (or this manager was built from its own read):
+        # `[budget]` and its schedule are desired state, applied on a TOML edit
+        # like every other (invariant 10) — the node, 2026-12-22: `[budget]
+        # schedule = "else full"` waited for a worker restart
+        manager.reload_platform(pc)
+    down, up = pc.modes.budget(mode)
     manager.set_mode_budget(down, up)
     return mode
 

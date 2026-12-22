@@ -1,14 +1,18 @@
-"""The language models load without mmap; the embedders and rerankers keep it
-(the operator, 2026-12-21, "remove it", after a 39 s cold load of the 35B:
-ZFS serves a mapped file's page faults at ~0.7 GB/s and a plain read at
-~4.5 GB/s; set live by München on the node's 48 LLM files).
+"""No model on the node loads with mmap.
 
-Every staged chat, describe, summary and translate file, both its model file
-and its gallery entry, states `mmap: false`, so a regeneration or a gallery
-install does not bring the mapping back. A file that is an embedder's or a
-reranker's keeps the value it states: `mmap` is one of its load options, so
-it is part of its run (tests/vega/test_staged_options_stated.py), and changing
-it would move a gated run."""
+The language models first (the operator, 2026-12-21, "remove it", after a 39 s
+cold load of the 35B: ZFS serves a mapped file's page faults at ~0.7 GB/s and
+a plain read at ~4.5 GB/s; set live by München on the node's 48 LLM files),
+then every model (the operator, 2026-12-22, "remove mmap for any model"; set
+live by München on all 41 LocalAI model files, the embedders' and rerankers'
+runs gated again: Nemotron 2798b16a / ee74c934 exact, qwen3-embedding-4b
+b730eea6, MedCPT 39492e71 / e9170862, bge-m3 63d902ef, each 16/16).
+
+Every staged file that states `mmap` states false, model file and gallery
+entry alike, so a regeneration or a gallery install does not bring the
+mapping back. `mmap` is one of a run's load options
+(tests/vega/test_staged_options_stated.py): a file that changes it is a new
+run, and gated again before it writes a vector."""
 from __future__ import annotations
 
 import json
@@ -45,9 +49,13 @@ def test_a_language_model_loads_without_mmap(path):
     assert _body(path)["mmap"] is False
 
 
-@pytest.mark.parametrize("path", sorted(p for p in (STAGE / "models").glob("*.yaml")
-                                        if p.name.startswith(("vega-", "louise-rerank-"))),
-                         ids=lambda p: p.stem)
-def test_an_embedder_or_reranker_keeps_the_mmap_its_run_states(path):
+def _all_files() -> list[Path]:
+    return sorted(p for d, ext in (("models", ".yaml"), ("gallery", ".json"))
+                  for p in (STAGE / d).glob(f"*{ext}"))
+
+
+@pytest.mark.parametrize("path", _all_files(), ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_no_staged_model_maps_its_file(path):
     body = _body(path)
-    assert body.get("mmap", True) is True, "mmap is one of its load options: changing it moves its run"
+    if isinstance(body, dict) and "mmap" in body:
+        assert body["mmap"] is False, "the operator, 2026-12-22: remove mmap for any model"
