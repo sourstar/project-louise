@@ -39,11 +39,14 @@ def _wait_for_slice_scope(con, collection) -> bool:
     with worker_acquire._discover_req_lock:
         queued = worker_acquire._discover_requests.get(name)
     asked = False
-    if not running and queued is None:
+    fetch_alone = queued is not None and queued[0] == worker_acquire.FETCH_ONLY
+    if not running and (queued is None or fetch_alone):
         # THE PASS ALONE (`PASS_ONLY`): it reads the manifest, so nothing
-        # waits for a corpus scan that has nothing to find
+        # waits for a corpus scan that has nothing to find. A queued fetch
+        # alone runs no pass: the pass takes it in (`_request_discovery`)
         worker_acquire._request_discovery(name, worker_acquire.PASS_ONLY, acquire=False)
         asked = True
+        queued = None               # said as the pass alone, asked now
     where = slice_scope.waits(con, collection)
     worker_acquire._say_once(con, name, "slice-scope",
               f"waiting for the slice scope: {where} — "

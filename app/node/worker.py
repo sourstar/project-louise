@@ -2226,11 +2226,17 @@ def run_forever():
     # QUEUED rather than run here: scanning five collections serially before
     # the loop starts meant nothing processed at all until the slowest scan
     # finished (minutes, at 19M-document collections).
+    # ...and, since 2026-12-22, the corpus is WALKED only where its walk is
+    # due (`worker_acquire.walk_due`: monthly, or what a fetch landed): a
+    # restart starts every fetch and walks no corpus whose last whole walk is
+    # recent — the deploy's bunch of seven walks at once (19:12-19:46Z, one of
+    # 933,268 units in 827 s) is not paid at every deploy
     for c in all_collections:
+        why = worker_acquire.discovery_reason(cons[c.name], c, "startup")
         if pipeline:
-            worker_acquire._request_discovery(c.name, "startup")
+            worker_acquire._request_discovery(c.name, why)
         else:
-            worker_acquire._discover(cons[c.name], c, "startup")
+            worker_acquire._discover(cons[c.name], c, why)
 
     last_discover = worker_scan._last_discover
     last_discover.update({c.name: time.time() for c in all_collections})
@@ -2327,13 +2333,17 @@ def run_forever():
                 if (config.DISCOVER_INTERVAL_MIN > 0 and
                         time.time() - last_discover.get(collection.name, 0.0)
                         > config.DISCOVER_INTERVAL_MIN * 60):
+                    # the fetch every interval; the corpus walk only where it
+                    # is due (config.SCAN_INTERVAL_MIN, monthly: operator,
+                    # 2026-12-22), the fetch alone otherwise
+                    why = worker_acquire.discovery_reason(con, collection, "interval")
                     if pipeline:
-                        worker_acquire._request_discovery(collection.name, "interval")
+                        worker_acquire._request_discovery(collection.name, why)
                         # stamped at REQUEST time so a long scan cannot
                         # queue a second request behind itself
                         last_discover[collection.name] = time.time()
                     else:
-                        worker_acquire._discover(con, collection, "interval")
+                        worker_acquire._discover(con, collection, why)
                         last_discover[collection.name] = time.time()
             # The heavy work, after the discovery housekeeping above (which
             # runs for every collection in every mode). acquire-only stands

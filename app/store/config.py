@@ -355,9 +355,17 @@ EMBED_STREAM_S = float(os.getenv("EMBED_STREAM_S", "120"))
 # one-document commit left a fragment that every later read scans.
 EMBED_BATCH_DOCS = int(os.getenv("EMBED_BATCH_DOCS", "128"))
 EMBED_COMMIT_S = float(os.getenv("EMBED_COMMIT_S", "10"))
-# Rescan the corpus for new/changed books: always at worker startup, then every
-# N minutes while running (0 = only at startup / manual rescan).
+# Ask each origin what it has new (a fetch started): at worker startup, then
+# every N minutes while running (0 = only at startup / manual rescan).
 DISCOVER_INTERVAL_MIN = int(os.getenv("DISCOVER_INTERVAL_MIN", "360"))
+# THE WHOLE CORPUS WALK, at most once in N minutes: monthly (operator,
+# 2026-12-22: "Run these scans monthly, not every 6 hours", after EUR-Lex's
+# no-change walk of 933,268 units took 827 s inside the worker and its embed
+# stream fell from 7-30 to 1-5 chunks/s while it ran). Between two walks the
+# discovery above only starts the fetch (`worker_acquire.FETCH_ONLY`); what a
+# fetch lands is still walked at once, as is a collection added, a config
+# change, a resume, a walk cut short. 0 = every discovery walks (the old way).
+SCAN_INTERVAL_MIN = int(os.getenv("SCAN_INTERVAL_MIN", str(30 * 24 * 60)))
 # Per-collection pipeline threads: each collection's rdf/fts stages run on
 # their own thread (one per collection — never two writers on one tantivy
 # index), while the main loop keeps embed (GPU-serial across collections by

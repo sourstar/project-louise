@@ -412,6 +412,10 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
         db.log_event(con, "error", "acquire",
                      f"corpus fetch ({reason}) failed: {type(e).__name__}: {e}"[:400])
     finally:
+        if fetched_any:
+            # WHAT LANDED IS WALKED, whatever becomes of the scan asked below
+            # (a deploy between the two): the walk's clock hears it
+            _stamp(con, LANDED_KEY, time.time())
         con.close()
         with _acquire_lock:
             # a `[fetch]` edit during this pass (`_apply_fetch_change`): taken
@@ -1217,7 +1221,13 @@ def _scan_only(con, collection, reason: str, stop=None) -> None:
         # cursor committed that far: the rest is the unfreeze's
         held = worker_shared._AnyStop(stop, worker_shared._parse_held, frozen) if stop is not None else worker_shared._AnyStop(worker_shared._parse_held, frozen)
         db.log_event(con, "info", "discover", f"corpus scan ({reason})")
+        began = time.time()
         stats = discovery.sync_collection(con, collection, stop=held)
+        if not (held.is_set() or stats.get("interrupted") or stats.get("again")
+                or stats.get("busy")):
+            # A WHOLE WALK: the clock starts at its BEGINNING, so what a fetch
+            # landed while it walked is walked again (`walk_due`)
+            _stamp(con, WALK_BEGAN_KEY, began)
         if stats.get("added") or stats.get("changed"):
             worker_shared._scanned_rows(collection)
         if stats.get("busy") and stats.get("interrupted"):
@@ -1338,6 +1348,8 @@ def _discover(con, collection, reason: str, stop=None) -> None:
     `_scan_only` holds that gate, so there is one."""
     _acquire(con, collection, reason)
     _acquire_archive(con, collection, reason)
+    if reason == FETCH_ONLY:
+        return                      # the walk is not due (`walk_due`)
     _scan_only(con, collection, reason, stop=stop)
 
 
@@ -1380,6 +1392,70 @@ _discover_req_lock = threading.Lock()
 #: for, it is asked for by itself, on the scan thread, which is its writer.
 PASS_ONLY = "slice scope: the pass alone"
 
+#: THE FETCH ALONE: a discovery that starts the fetch and walks no corpus,
+#: asked by the startup and the interval while the walk is not due
+#: (`walk_due`; config.SCAN_INTERVAL_MIN, monthly — operator, 2026-12-22).
+#: It rides any request already queued, and any scan asked after it takes it
+#: in (`_request_discovery`): the fetch is never lost to a scan, nor a scan
+#: to the fetch.
+FETCH_ONLY = "the fetch alone: the corpus walk is not due"
+
+#: The manifest's control rows of the walk's clock: when the last WHOLE walk
+#: began, and when a fetch last landed files. Kept in the collection's own
+#: manifest, so they go with its physical identity (a replaced manifest has
+#: none: its first discovery walks) and survive a restart (a deploy does not
+#: walk every collection again).
+WALK_BEGAN_KEY = "corpus_walk_began"
+LANDED_KEY = "corpus_landed"
+
+
+def _clock(con, key: str) -> float | None:
+    try:
+        v = db.get_control(con, key)
+        return float(v) if v is not None else None
+    except (sqlite3.Error, ValueError, TypeError):
+        return None
+
+
+def walk_due(con, collection) -> bool:
+    """Is the whole corpus walked at this discovery? Yes where it never was
+    (or its clock cannot be read: walking is the safe side), where a fetch
+    landed files after the last whole walk BEGAN (what landed meanwhile is
+    walked, whatever stopped its own scan: a deploy between the two), and
+    where SCAN_INTERVAL_MIN has passed since that walk began."""
+    if config.SCAN_INTERVAL_MIN <= 0:
+        return True
+    began = _clock(con, WALK_BEGAN_KEY)
+    if began is None:
+        return True
+    landed = _clock(con, LANDED_KEY)
+    if landed is not None and landed >= began:
+        return True
+    return time.time() - began >= config.SCAN_INTERVAL_MIN * 60
+
+
+def discovery_reason(con, collection, reason: str) -> str:
+    """`reason` where the walk is due, FETCH_ONLY otherwise."""
+    try:
+        return reason if walk_due(con, collection) else FETCH_ONLY
+    except Exception:   # noqa: BLE001 — a clock that cannot be read walks
+        return reason
+
+
+def _stamp(con, key: str, at: float) -> None:
+    """One control row; a manifest held past a short bound leaves it unset,
+    which only walks once more (`walk_due`)."""
+    try:
+        con.execute("PRAGMA busy_timeout=5000")
+        db.set_control(con, key, repr(float(at)))
+    except sqlite3.Error:
+        pass
+    finally:
+        try:
+            con.execute("PRAGMA busy_timeout=60000")
+        except sqlite3.Error:
+            pass
+
 
 def _request_discovery(name: str, reason: str, *, acquire: bool = True) -> None:
     """First reason wins: a queued 'startup' must not be relabeled by a
@@ -1395,8 +1471,16 @@ def _request_discovery(name: str, reason: str, *, acquire: bool = True) -> None:
     every ~5 seconds, starving rdf/fts/embed entirely)."""
     with _discover_req_lock:
         queued = _discover_requests.get(name)
-        if queued is None or (queued[0] == PASS_ONLY and reason != PASS_ONLY):
+        if queued is None:
             _discover_requests[name] = (reason, acquire)
+        elif reason == FETCH_ONLY:
+            # the fetch rides what is queued: that request starts it too
+            if not queued[1]:
+                _discover_requests[name] = (queued[0], True)
+        elif queued[0] == FETCH_ONLY or (queued[0] == PASS_ONLY and reason != PASS_ONLY):
+            # a scan (or the pass) asked after the fetch alone: both run; a
+            # real scan takes a queued pass's place, its fetch kept
+            _discover_requests[name] = (reason, acquire or queued[1])
 
 
 def _take_discovery_request(name: str) -> tuple[str, bool] | None:

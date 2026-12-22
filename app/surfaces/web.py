@@ -3954,6 +3954,7 @@ def _effective_config() -> dict:
         "FTS_VERSION": config.FTS_VERSION, "EMBED_VERSION": config.EMBED_VERSION,
         "ENTITY_VERSION": config.ENTITY_VERSION, "FETCH_VERSION": config.FETCH_VERSION,
         "DISCOVER_INTERVAL_MIN": config.DISCOVER_INTERVAL_MIN,
+        "SCAN_INTERVAL_MIN": config.SCAN_INTERVAL_MIN,
         "ADMIN_TOKEN": "(set)" if config.ADMIN_TOKEN else "(unset — admin routes locked)",
     }
     tier2 = [{
