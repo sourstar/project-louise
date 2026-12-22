@@ -2316,4 +2316,8 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     return {"fetched": counters["fetched"], "skipped": skipped + counters["deferred"],
             "failed": counters["failed"], "aborted": counters["aborted"],
             "adopted": counters["adopted"], "waiting": len(waiting), "total": len(files),
-            **({"refused": counters["refused_units"]} if counters.get("refused_units") else {})}
+            **({"refused": counters["refused_units"]} if counters.get("refused_units") else {}),
+            # the files of directories unread this pass, apart from the ones
+            # already held: a pass with any did not see the origin whole
+            # (`worker_acquire.fetched_whole`)
+            **({"deferred": counters["deferred"]} if counters["deferred"] else {})}

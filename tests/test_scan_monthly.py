@@ -1,10 +1,15 @@
-"""THE CORPUS WALK, MONTHLY (operator, 2026-12-22: "Run these scans monthly,
-not every 6 hours"). EUR-Lex's no-change walk of 933,268 units took 827 s
-inside the worker, and its embed stream fell from 7-30 to 1-5 chunks/s while
-it ran. The startup and the interval still start every fetch; the whole walk
-runs only where it is due (`worker_acquire.walk_due`): never walked, a month
-since the last whole walk BEGAN, or a fetch landed files since. A queued
-fetch alone and a scan never lose each other (`_request_discovery`)."""
+"""THE MONTHLY CYCLE (operator, 2026-12-22: "Run these scans monthly, not
+every 6 hours"; then "All of this goes in the montly cycle. When a collection
+is created the source is fully fetched, the content parsed, indexed and
+embedded. Then you have weekly or monthly snapshots"). EUR-Lex's no-change
+walk of 933,268 units took 827 s inside the worker, and its embed stream fell
+from 7-30 to 1-5 chunks/s while it ran. The whole walk, and the fetch with
+it, runs where it is due (`worker_acquire.walk_due`): never walked, a month
+since the last whole walk BEGAN, or a fetch landed files since. Between two
+cycles a collection still being made is fetched at every interval (the fetch
+alone, no walk) until a pass sees its origin whole; a made one is not
+contacted at all. A queued fetch alone and a scan never lose each other
+(`_request_discovery`)."""
 import shutil
 import time
 from pathlib import Path
@@ -30,6 +35,15 @@ def clean_queue():
     worker_scan._take_owed_scans()
 
 
+@pytest.fixture(autouse=True)
+def night(monkeypatch):
+    """The node's night, unless a test says otherwise: a cycle due waits
+    for it (`worker_acquire._night`)."""
+    state = {"night": True}
+    monkeypatch.setattr(worker_acquire, "_night", lambda: state["night"])
+    return state
+
+
 @pytest.fixture
 def collection(isolated_config, tmp_path):
     corpus = tmp_path / "corpus_a"
@@ -51,8 +65,76 @@ def _walks(monkeypatch) -> list:
     return walked
 
 
-def test_the_default_is_monthly():
-    assert config.SCAN_INTERVAL_MIN == 30 * 24 * 60
+def test_the_default_is_monthly_and_the_legal_template_weekly(collection):
+    """Operator, 2026-12-22: "The default template shall have a monthly
+    frequency; the legal template a weekly frequency"."""
+    import dataclasses
+    from app.acquire import fetch_settings
+    assert config.SCAN_INTERVAL_MIN is None, "the override is for a test or a bench"
+    assert fetch_settings.refresh_of(collection) == "monthly"
+    assert worker_acquire.cycle_period_s(collection) == MONTH_S
+    for plugin in ("eurlex", "legi", "neuris", "normattiva"):
+        legal = dataclasses.replace(collection, plugin=plugin)
+        assert fetch_settings.refresh_of(legal) == "weekly", plugin
+        assert worker_acquire.cycle_period_s(legal) == 7 * 24 * 3600
+    for plugin in ("gutenberg", "pubmed", "wikipedia", "wikidata", "met", "louvre"):
+        assert fetch_settings.refresh_of(dataclasses.replace(collection, plugin=plugin)) == "monthly", plugin
+
+
+def test_a_peer_sets_its_own_refresh_or_none(collection):
+    """"The update frequency from source can be set by each peer, or not be
+    set at all relying on the p2p seeding": the file's `[fetch] refresh`
+    wins over the template, and "off" never asks the source again."""
+    import dataclasses
+    from app.acquire import fetch_settings
+    weekly = dataclasses.replace(collection, fetch=fetch_settings.parse({"refresh": "weekly"}, "f"))
+    assert fetch_settings.refresh_of(weekly) == "weekly"
+    legal_monthly = dataclasses.replace(collection, plugin="eurlex",
+                                        fetch=fetch_settings.parse({"refresh": "monthly"}, "f"))
+    assert fetch_settings.refresh_of(legal_monthly) == "monthly"
+    off = dataclasses.replace(collection, fetch=fetch_settings.parse({"refresh": "off"}, "f"))
+    assert worker_acquire.cycle_period_s(off) is None
+    con = db.connect(off)
+    db.set_control(con, worker_acquire.WALK_BEGAN_KEY, repr(time.time() - 10 * MONTH_S))
+    db.set_control(con, worker_acquire.FETCHED_WHOLE_KEY, repr(time.time() - 10 * MONTH_S))
+    assert worker_acquire.discovery_reason(con, off, "interval") is None, "off: never asked again"
+    db.set_control(con, worker_acquire.LANDED_KEY, repr(time.time()))
+    assert worker_acquire.discovery_reason(con, off, "interval") == "interval", \
+        "what landed is still walked"
+    with pytest.raises(ValueError, match="refresh"):
+        fetch_settings.parse({"refresh": "daily"}, "f")
+
+
+def test_a_weekly_cycle_comes_after_a_week(collection):
+    import dataclasses
+    legal = dataclasses.replace(collection, plugin="eurlex")
+    con = db.connect(legal)
+    db.set_control(con, worker_acquire.FETCHED_WHOLE_KEY, repr(time.time() - 3600))
+    db.set_control(con, worker_acquire.WALK_BEGAN_KEY, repr(time.time() - 6 * 24 * 3600))
+    assert worker_acquire.discovery_reason(con, legal, "interval") is None
+    db.set_control(con, worker_acquire.WALK_BEGAN_KEY, repr(time.time() - 7 * 24 * 3600 - 1))
+    assert worker_acquire.discovery_reason(con, legal, "interval") == "interval"
+
+
+def test_a_cycle_due_by_day_waits_for_the_night(collection, night):
+    con = db.connect(collection)
+    db.set_control(con, worker_acquire.FETCHED_WHOLE_KEY, repr(time.time() - 3600))
+    db.set_control(con, worker_acquire.WALK_BEGAN_KEY, repr(time.time() - MONTH_S - 1))
+    night["night"] = False
+    assert worker_acquire.discovery_reason(con, collection, "interval") is None
+    night["night"] = True
+    assert worker_acquire.discovery_reason(con, collection, "interval") == "interval"
+    # a collection never walked, or with files landed since, does not wait
+    night["night"] = False
+    db.set_control(con, worker_acquire.LANDED_KEY, repr(time.time()))
+    assert worker_acquire.discovery_reason(con, collection, "interval") == "interval"
+
+
+def test_the_settings_show_each_collections_refresh(collection):
+    import dataclasses
+    from app.surfaces import web
+    assert web._refresh_of(collection) == "monthly"
+    assert web._refresh_of(dataclasses.replace(collection, plugin="normattiva")) == "weekly"
 
 
 def test_a_collection_never_walked_is_walked_and_a_whole_walk_starts_its_month(collection, monkeypatch):
@@ -169,3 +251,71 @@ def test_a_slice_scope_wait_behind_a_queued_fetch_alone_asks_the_pass(collection
     worker_acquire._request_discovery("alpha", worker_acquire.FETCH_ONLY)
     assert worker_scan._wait_for_slice_scope(con, collection) is True
     assert worker_acquire._take_discovery_request("alpha") == (worker_acquire.PASS_ONLY, True)
+
+
+def test_a_made_collection_is_not_contacted_between_two_cycles(collection):
+    con = db.connect(collection)
+    db.set_control(con, worker_acquire.WALK_BEGAN_KEY, repr(time.time() - 60))
+    assert worker_acquire.discovery_reason(con, collection, "interval") == worker_acquire.FETCH_ONLY, \
+        "still being made: its fetch at every interval"
+    db.set_control(con, worker_acquire.FETCHED_WHOLE_KEY, repr(time.time() - 30))
+    assert worker_acquire.discovery_reason(con, collection, "interval") is None
+    assert worker_acquire.discovery_reason(con, collection, "startup") is None
+    db.set_control(con, worker_acquire.WALK_BEGAN_KEY, repr(time.time() - MONTH_S - 1))
+    assert worker_acquire.discovery_reason(con, collection, "interval") == "interval", \
+        "the monthly cycle: the fetch and the walk"
+
+
+def test_a_collection_that_fetches_nothing_is_never_asked_between_cycles(collection):
+    import dataclasses
+    off = dataclasses.replace(collection, acquire_enabled=False)
+    con = db.connect(off)
+    db.set_control(con, worker_acquire.WALK_BEGAN_KEY, repr(time.time() - 60))
+    assert worker_acquire.discovery_reason(con, off, "interval") is None
+
+
+@pytest.mark.parametrize("result, whole", [
+    ({"fetched": 3, "skipped": 10, "failed": 0, "aborted": 0, "waiting": 0, "total": 13}, True),
+    ({"fetched": 0, "skipped": 13, "failed": 0, "aborted": 0, "waiting": 0, "total": 13}, True),
+    ({"fetched": 3, "failed": 1}, False),
+    ({"fetched": 3, "aborted": 2}, False),
+    ({"fetched": 3, "waiting": 1}, False),
+    ({"fetched": 3, "refused": 4}, False),
+    ({"fetched": 3, "deferred": 5}, False),
+    ({"fetched": 3, "stopped": "SIGTERM"}, False),
+    ({"fetched": 3, "restart": "the trial's first refusal"}, False),
+    (None, False),
+])
+def test_a_pass_sees_the_origin_whole_only_when_nothing_was_left(result, whole):
+    assert worker_acquire.fetched_whole(result) is whole
+
+
+def test_a_whole_pass_marks_the_collection_made_and_an_incomplete_one_unmarks_it(collection, monkeypatch):
+    con = db.connect(collection)
+    monkeypatch.setattr(worker_acquire.acquire_engine, "run_acquisition",
+                        lambda *a, **k: {"fetched": 0, "failed": 0, "aborted": 0, "waiting": 0})
+    worker_acquire._acquire_worker(collection, None, "demo", "startup")
+    assert db.get_control(con, worker_acquire.FETCHED_WHOLE_KEY) is not None
+    monkeypatch.setattr(worker_acquire.acquire_engine, "run_acquisition",
+                        lambda *a, **k: {"fetched": 2, "failed": 1})
+    worker_acquire._acquire_worker(collection, None, "demo", "interval")
+    assert db.get_control(con, worker_acquire.FETCHED_WHOLE_KEY) is None
+
+
+
+def test_a_refresh_change_never_ends_the_fetch_in_flight(collection, monkeypatch):
+    """`refresh` says when the source is asked, not how: a file that changes
+    only it leaves a running fetch alone (`_apply_fetch_change`)."""
+    import dataclasses
+    from app.acquire import fetch_settings
+    told: list = []
+    monkeypatch.setattr(worker_acquire.db, "log_event", lambda *a, **k: told.append(a))
+    con = db.connect(collection)
+    plain = dataclasses.replace(collection, fetch=None)
+    weekly = dataclasses.replace(collection, fetch=fetch_settings.parse({"refresh": "weekly"}, "f"))
+    worker_acquire._apply_fetch_change(con, plain, weekly)
+    assert told == []
+    two = dataclasses.replace(collection, fetch=fetch_settings.parse(
+        {"refresh": "weekly", "connections": 2}, "f"))
+    worker_acquire._apply_fetch_change(con, weekly, two)
+    assert told, "a change of how it fetches is still applied"

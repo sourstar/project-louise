@@ -262,7 +262,10 @@ def test_a_directory_that_cannot_be_read_leaves_a_complete_copy_standing(tmp_pat
     mock_server.answer_next("m.zip", 500, 1000)                 # ...and is having an episode
     before = mock_server.request_count("m.zip")
     got = engine.run_acquisition(con, collection, spec, "demo")
-    assert got == {"fetched": 0, "skipped": 1, "failed": 0, "aborted": 0, "adopted": 0, "waiting": 0, "total": 1}
+    # `deferred`: the directory unread this pass, so it did not see the origin
+    # whole and the collection is not marked made (`worker_acquire.fetched_whole`)
+    assert got == {"fetched": 0, "skipped": 1, "failed": 0, "aborted": 0, "adopted": 0, "waiting": 0,
+                   "total": 1, "deferred": 1}
     assert _members(collection.corpus_dir / "m.zip") == V1, "the copy stands"
     after = con.execute("SELECT fetch_done, retries, error, updated_at FROM fetch_files "
                         "WHERE rel_path='m.zip'").fetchone()

@@ -3924,6 +3924,16 @@ def _encoder_label(c) -> str:
     return f"{r.model} @ {r.url}" + (" (+query encoder)" if r.query_url else "")
 
 
+def _refresh_of(c) -> str:
+    """How often this peer asks the collection's source once it is made
+    (`fetch_settings.refresh_of`, the resolution the worker's cycle uses)."""
+    from app.acquire import fetch_settings
+    try:
+        return fetch_settings.refresh_of(c)
+    except Exception:   # noqa: BLE001 — a view: an unknown plugin reads the default
+        return fetch_settings.DEFAULT_REFRESH
+
+
 def _falls_back(names: list[str]) -> str:
     return ("used by " + ", ".join(names)) if names else \
         "used by no collection — each names its own"
@@ -3954,12 +3964,14 @@ def _effective_config() -> dict:
         "FTS_VERSION": config.FTS_VERSION, "EMBED_VERSION": config.EMBED_VERSION,
         "ENTITY_VERSION": config.ENTITY_VERSION, "FETCH_VERSION": config.FETCH_VERSION,
         "DISCOVER_INTERVAL_MIN": config.DISCOVER_INTERVAL_MIN,
-        "SCAN_INTERVAL_MIN": config.SCAN_INTERVAL_MIN,
+        "SCAN_INTERVAL_MIN": (config.SCAN_INTERVAL_MIN if config.SCAN_INTERVAL_MIN is not None
+                              else "(unset — each collection's [fetch] refresh)"),
         "ADMIN_TOKEN": "(set)" if config.ADMIN_TOKEN else "(unset — admin routes locked)",
     }
     tier2 = [{
         "collection": c.name, "plugin": collection_card._plugin_label(c.plugin), "profile": c.profile,
         "embed_mode": c.embed_mode_default, "acquire_enabled": c.acquire_enabled,
+        "refresh": _refresh_of(c),
         "license_ack": "(recorded)" if c.license_ack else "(none)",
         "embed_recipe": _encoder_label(c),
         # THE resolution search uses (collections.reranker_for): the

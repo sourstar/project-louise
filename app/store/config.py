@@ -358,14 +358,19 @@ EMBED_COMMIT_S = float(os.getenv("EMBED_COMMIT_S", "10"))
 # Ask each origin what it has new (a fetch started): at worker startup, then
 # every N minutes while running (0 = only at startup / manual rescan).
 DISCOVER_INTERVAL_MIN = int(os.getenv("DISCOVER_INTERVAL_MIN", "360"))
-# THE WHOLE CORPUS WALK, at most once in N minutes: monthly (operator,
-# 2026-12-22: "Run these scans monthly, not every 6 hours", after EUR-Lex's
-# no-change walk of 933,268 units took 827 s inside the worker and its embed
-# stream fell from 7-30 to 1-5 chunks/s while it ran). Between two walks the
-# discovery above only starts the fetch (`worker_acquire.FETCH_ONLY`); what a
-# fetch lands is still walked at once, as is a collection added, a config
-# change, a resume, a walk cut short. 0 = every discovery walks (the old way).
-SCAN_INTERVAL_MIN = int(os.getenv("SCAN_INTERVAL_MIN", str(30 * 24 * 60)))
+# THE CYCLE OF A MADE COLLECTION — the fetch from its source and the whole
+# corpus walk — is the collection's own `[fetch] refresh` (weekly | monthly |
+# off), its plugin's template's where its file states none: weekly for the
+# legal plugins, monthly for the rest (operator, 2026-12-22: "Run these scans
+# monthly, not every 6 hours"; "Weekly for legal, monthly for the rest. The
+# update frequency from source can be set by each peer, or not be set at all
+# relying on the p2p seeding"; app/acquire/fetch_settings.py `refresh_of`).
+# EUR-Lex's no-change walk of 933,268 units took 827 s inside the worker and
+# its embed stream fell from 7-30 to 1-5 chunks/s while it ran, every 6 h.
+# This override is for a test or a bench only: unset, each collection's own;
+# N > 0, every collection's cycle is N minutes; 0, every discovery walks.
+_scan_override = os.getenv("SCAN_INTERVAL_MIN", "").strip()
+SCAN_INTERVAL_MIN: int | None = int(_scan_override) if _scan_override else None
 # Per-collection pipeline threads: each collection's rdf/fts stages run on
 # their own thread (one per collection — never two writers on one tantivy
 # index), while the main loop keeps embed (GPU-serial across collections by

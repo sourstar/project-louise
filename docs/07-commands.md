@@ -3260,6 +3260,16 @@ retry_delay_s = 60                             # the first wait after an origin'
 max_requests_per_day = 50000                   # requests a pass starts on the source in a UTC day (a file and its
                                                # sidecar one each, a unit one); past it the rest stays pending for the
                                                # next day — deferred, nothing written. Counted in the collection's state
+refresh = "weekly"                             # weekly | monthly | off (*added 2026-12-22*, the operator: "Weekly for
+                                               # legal, monthly for the rest. The update frequency from source can be set
+                                               # by each peer, or not be set at all relying on the p2p seeding"): how
+                                               # often THIS PEER asks the source once the collection is made — the
+                                               # fetch and the whole corpus walk, at night (`update.window_open`).
+                                               # Absent: the plugin's template's — weekly for eurlex, legi, neuris and
+                                               # normattiva, monthly for the rest (fetch_settings.refresh_of). "off":
+                                               # never asked again; what changes arrives from the peers. Until a fetch
+                                               # pass has seen the origin whole (the creation), it is asked at every
+                                               # DISCOVER_INTERVAL_MIN whatever this says (worker_acquire.discovery_reason)
 
 [reranker]                                     # optional (05 §5.6): this node's reranker for this collection
 url = "http://nas:30447/v1/rerank"             # the full endpoint, path included — unlike [encoder]'s url
