@@ -792,7 +792,18 @@ def test_a_tree_retried_never_holds_the_receipts_lock_while_it_waits(tmp_path, m
     c = vw.ReceiptClient(tmp_path / "nobody.sock")
     held: list = []
     real_sleep = vw.time.sleep
-    monkeypatch.setattr(vw.time, "sleep", lambda s: held.append(c._lock.locked()) or real_sleep(min(s, 0.01)))
+    caller = threading.get_ident()
+
+    def sleep(s: float) -> None:
+        # time.sleep is the whole process's: count only the caller's own
+        # sleeps, not a thread an earlier test left running (full suite,
+        # 2026-12-22: one True from another thread while publish_tree held
+        # the lock for a request).
+        if threading.get_ident() == caller:
+            held.append(c._lock.locked())
+        real_sleep(min(s, 0.01))
+
+    monkeypatch.setattr(vw.time, "sleep", sleep)
     with pytest.raises(vw.Unavailable):
         c.publish_tree(vw.manifest_digest(manifest), manifest, timeout_s=0.2)
     assert held and not any(held), "never asleep with the lock"
