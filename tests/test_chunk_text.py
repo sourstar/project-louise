@@ -543,6 +543,9 @@ def test_a_migration_of_many_fragments_cut_short_midway_is_finished_by_the_next_
     with pytest.raises(RuntimeError, match="stopped midway"):
         chunk_text.migrate(root, "b", dry_run=False, batch_bytes=1)
     assert chunk_text._steps(root, "b") == {str(b.lance_dir): "rewriting"} and done == [1]
+    survey = chunk_text.migrate(root, "b", dry_run=True)["tables"][0]
+    assert survey["finishing_fragments"] >= 1 and survey["freed_bytes"] == 0, \
+        "the dry run says what the cut run left, and counts nothing new"
     mid = embeddings._conn(b).open_table(embeddings.TABLE).to_lance()
     assert chunk_text._to_rewrite(mid), "fragments left to rewrite"
     assert {i: r["text"] for n in range(1, 7) for i, r in embeddings.held_chunks(b, [n]).of(n).items()} == texts, \
@@ -627,3 +630,25 @@ def test_every_reader_of_the_text_column_goes_through_the_one_read():
     assert found - ROUTED - set(UNROUTED) == set(), "route these through app/engines/chunk_text.py"
     for rel in ROUTED:
         assert "chunk_text" in (ROOT / rel).read_text(encoding="utf-8"), rel
+
+
+def test_a_rewrite_never_puts_indexed_and_unindexed_fragments_in_one_compaction(fragmented):
+    """The node, 2026-12-21 23:04Z, eurlex5-nemo-1024: fragments appended after
+    the last index build sat in one rewrite group with indexed ones, and Lance
+    refused the commit ("a split of indexed and non-indexed data"). Each
+    compaction now holds fragments of one index coverage."""
+    root, b = fragmented.root, fragmented.b
+    con = db.connect(b)
+    rb = _row(b, 7, CH1, embedded=1)
+    embeddings.upsert_book(7, "en", _cut(b, rb, _own(7), CH1), b, lock_con=con)
+    con.close()
+    ds = embeddings._conn(b).open_table(embeddings.TABLE).to_lance()
+    cover = chunk_text._coverage(ds)
+    frags = [f.fragment_id for f in ds.get_fragments()]
+    assert any(f in cover for f in frags) and any(f not in cover for f in frags), "indexed and appended both"
+    texts = {i: r["text"] for n in range(1, 8) for i, r in embeddings.held_chunks(b, [n]).of(n).items()}
+    got = chunk_text.migrate(root, "b", dry_run=False, batch_bytes=1 << 40)
+    assert got["tables"][0]["fragments_rewritten"] >= 2
+    ds = embeddings._conn(b).open_table(embeddings.TABLE).to_lance()
+    assert chunk_text._dropped_fields(ds) == set() and ds.describe_indices()
+    assert {i: r["text"] for n in range(1, 8) for i, r in embeddings.held_chunks(b, [n]).of(n).items()} == texts

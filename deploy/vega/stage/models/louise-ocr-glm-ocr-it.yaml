@@ -1,0 +1,43 @@
+# louise-ocr: GLM-OCR fine-tuned on period print (train/, run r3, step 1000), merged and completed by train/export.sh;
+# its own Q8_0 projector. Served on Louise's llama.cpp engine through its VeGa wrapper, as the base model.
+# enable_thinking: false — the chat template's answer turn opens with an empty <think></think> block, and training
+# saw it there; asked without it, the model writes the block itself and llama.cpp lets "think" through
+# ("thinkpulciano", 12 times in the three Fabretti books, 2026-11-17).
+# Staged from the node's live file (München, 2026-12-21: /mnt/ssd5/apps/localai/models, verbatim
+# in its values; written here in this directory's JSON form).
+{
+  "name": "louise-ocr-glm-ocr-it",
+  "backend": "vega-louise-llama-cpp",
+  "context_size": 8192,
+  "gpu_layers": 999,
+  "flash_attention": "on",
+  "mmap": false,
+  "threads": 6,
+  "mmproj": "llama-cpp/models/louise-ocr/glm-ocr-it-r3/mmproj-GLM-OCR-it-r3-Q8_0.gguf",
+  "chat_template_kwargs": {
+    "enable_thinking": false
+  },
+  "env": {
+    "GGML_SYCL_ENABLE_DNN": "0",
+    "GGML_SYCL_FA_ONEDNN": "0",
+    "NEO_CACHE_DIR": "/data/louise-cache/neo-cache"
+  },
+  "options": [
+    "use_jinja:true",
+    "parallel:1",
+    "cache_ram:0"
+  ],
+  "parameters": {
+    "batch": 512,
+    "model": "llama-cpp/models/louise-ocr/glm-ocr-it-r3/GLM-OCR-it-r3-Q8_0.gguf",
+    "temperature": 0,
+    "seed": 0,
+    "repeat_penalty": 1
+  },
+  "template": {
+    "use_tokenizer_template": true
+  },
+  "known_usecases": [
+    "chat"
+  ]
+}

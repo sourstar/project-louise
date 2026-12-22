@@ -38,7 +38,7 @@
       "chat",
       "vision"
     ],
-    "mmap": true,
+    "mmap": false,
     "mmproj": "llama-cpp/mmproj/qwen4-35b-a3b/mmproj-Qwen4-35B-A3B-f16.gguf",
     "options": [
       "use_jinja:true",

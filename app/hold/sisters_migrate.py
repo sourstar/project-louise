@@ -43,8 +43,13 @@ def plan(root: Path, *, names: list[str] | None = None) -> dict[str, Any]:
     for r in readers.values():
         for n, tables in (r.get("unsized") or {}).items():
             unsized.setdefault(n, sorted(set(unsized.get(n, [])) | set(tables)))
+    finishing = {n: sum(int(t.get("finishing_fragments", 0) or 0) for t in r.get("tables", ()))
+                 for n, r in readers.items()}
     return {
         "unsized": unsized,
+        # a reader whose earlier run stopped after its swap: the fragments its rewrite
+        # still frees, under that run's yes (chunk_text.survey_table)
+        "finishing": {n: k for n, k in finishing.items() if k},
         "collections": names,
         "b1": b1, "b2": {**b2, "readers": readers},
         "b1_freed_bytes": int(b1.get("freed", 0)), "b2_freed_bytes": b2_freed,

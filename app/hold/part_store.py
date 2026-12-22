@@ -401,18 +401,68 @@ def _plain_parts(tree: Path) -> Iterator[Path]:
                     yield p
 
 
-def _hash_all(paths: list[Path]) -> dict[Path, str]:
-    """Each file's pieces root, the node profile's cores at once (CLAUDE.md:
-    multi-threading is a must; hashlib lets go of the GIL over a block)."""
-    from concurrent.futures import ThreadPoolExecutor
+PROGRESS_STEP = 0.05
+
+
+def _hashed_groups(groups: list[list[Path]], *, log=lambda m: None, label: str = ""
+                   ) -> Iterator[tuple[int, dict[Path, str]]]:
+    """Each group's pieces roots, yielded (its index, path -> root) the moment
+    its last member is hashed, while the pool goes on with the others — so
+    what is stored from a group never waits for the whole pass (the node,
+    2026-12-21: ~1 TB hashed before the first part was stored, and a stop
+    would have hashed it all again). The node profile's cores at once
+    (CLAUDE.md: multi-threading is a must; hashlib lets go of the GIL over a
+    block); a line every `PROGRESS_STEP` of the bytes, with its rate. A part
+    that cannot be hashed keeps its group plain and is raised after the
+    others are yielded — one unreadable file costs no other group its store.
+    The standard form: `concurrent.futures.as_completed` over the pool."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor, as_completed
 
     from app.engines import parallel
     from . import shard as shard_mod
+    paths = [p for g in groups for p in g]
     if not paths:
-        return {}
+        return
+    size = {p: p.stat().st_size for p in paths}
+    total = sum(size.values()) or 1
+    left = [len(g) for g in groups]
+    got: list[dict[Path, str]] = [{} for _ in groups]
+    done = 0
+    next_line = PROGRESS_STEP
+    t0 = time.monotonic()
     n = max(1, min(parallel.processes(), len(paths)))
     with ThreadPoolExecutor(max_workers=n, thread_name_prefix="part-store-hash") as pool:
-        return dict(zip(paths, pool.map(shard_mod.pieces_root_of, paths)))
+        futures = {pool.submit(shard_mod.pieces_root_of, p): (i, p)
+                   for i, g in enumerate(groups) for p in g}
+        failed: BaseException | None = None
+        try:
+            for fut in as_completed(futures):
+                i, p = futures[fut]
+                done += size[p]
+                try:
+                    got[i][p] = fut.result()
+                except Exception as e:           # this group is not stored; the others still are
+                    failed = failed or e
+                    left[i] = -1
+                    continue
+                if done / total >= next_line or done == total:
+                    dt = max(time.monotonic() - t0, 1e-9)
+                    log(f"[part store] {label}hashed {done / 2**30:.1f} of {total / 2**30:.1f} GiB "
+                        f"({100 * done / total:.0f} %), {done / dt / 2**20:.0f} MiB/s")
+                    while next_line <= done / total:
+                        next_line += PROGRESS_STEP
+                if left[i] < 0:
+                    continue
+                left[i] -= 1
+                if not left[i]:
+                    yield i, got[i]
+                    got[i] = {}
+        finally:
+            for fut in futures:
+                fut.cancel()
+        if failed is not None:
+            raise failed
 
 
 def migrate(root: Path, names: Iterable[str], *, dry_run: bool = True, every_part: bool = True,
@@ -488,32 +538,39 @@ def migrate(root: Path, names: Iterable[str], *, dry_run: bool = True, every_par
                     out["collections"][n]["bytes"] += size
                     out["freed"] += size
             continue
-        candidates = [p for held in shared.values() for _n, p in held]
+        # one group per (size, suffix): parts of one root share both, so a group is
+        # stored the moment its own members are hashed — a stop loses at most the
+        # groups in flight, and the run after it hashes only what is still plain
+        size_groups = [[p for _n, p in held] for held in shared.values()]
+        candidates = [p for g in size_groups for p in g]
         log(f"[part store] {s}: hashing {len(candidates)} part(s) of {', '.join(members)} "
-            f"({sum(p.stat().st_size for p in candidates) / 2**30:.1f} GiB)")
-        roots = _hash_all(candidates)
+            f"({sum(p.stat().st_size for p in candidates) / 2**30:.1f} GiB), each size group "
+            f"stored as soon as it is hashed")
         owner = {p: n for held in shared.values() for n, p in held}
-        by_root: dict[tuple[str, str], list[Path]] = {}
-        for p in candidates:
-            by_root.setdefault((roots[p], suffix_of(p.name)), []).append(p)
-        for (r, _sfx), held in sorted(by_root.items()):
-            dest = stored_file(s, r, held[0].name)
-            if len(held) < 2 and not dest.exists() and not every_part:
-                continue                         # no other holds it: a plain file it stays
-            for p in held:
-                size = p.stat().st_size
-                existed = dest.exists()
-                _journal(s, {"op": "store", "path": str(p), "root": r, "bytes": size})
-                store(p, tree_of[owner[p]], r, hashed=r)
-                _journal(s, {"op": "done", "path": str(p), "root": r,
-                             "how": "linked" if existed else "stored"})
-                if existed:
-                    out["linked"] += 1
-                    out["freed"] += size
-                    out["collections"][owner[p]]["parts"] += 1
-                    out["collections"][owner[p]]["bytes"] += size
-                else:
-                    out["stored"] += 1
+        pos = {p: i for i, p in enumerate(candidates)}
+        for _i, roots in _hashed_groups(size_groups, log=log, label=f"{s}: "):
+            by_root: dict[tuple[str, str], list[Path]] = {}
+            for p, r in roots.items():
+                by_root.setdefault((r, suffix_of(p.name)), []).append(p)
+            for (r, _sfx), held in sorted(by_root.items()):
+                held.sort(key=pos.__getitem__)       # the first found is the one renamed in, as before
+                dest = stored_file(s, r, held[0].name)
+                if len(held) < 2 and not dest.exists() and not every_part:
+                    continue                         # no other holds it: a plain file it stays
+                for p in held:
+                    size = p.stat().st_size
+                    existed = dest.exists()
+                    _journal(s, {"op": "store", "path": str(p), "root": r, "bytes": size})
+                    store(p, tree_of[owner[p]], r, hashed=r)
+                    _journal(s, {"op": "done", "path": str(p), "root": r,
+                                 "how": "linked" if existed else "stored"})
+                    if existed:
+                        out["linked"] += 1
+                        out["freed"] += size
+                        out["collections"][owner[p]]["parts"] += 1
+                        out["collections"][owner[p]]["bytes"] += size
+                    else:
+                        out["stored"] += 1
     log(f"[part store] {'would free at most' if dry_run else 'freed'} {out['freed'] / 2**30:.2f} GiB: "
         + ", ".join(f"{n} {v['bytes'] / 2**30:.2f} GiB ({v['parts']} part(s))"
                     for n, v in out["collections"].items()))

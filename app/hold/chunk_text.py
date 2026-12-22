@@ -495,6 +495,32 @@ def _to_rewrite(ds) -> list:
     return [f for f in ds.get_fragments() if any(set(d.fields) & dead for d in f.data_files())]
 
 
+def _coverage(ds) -> dict[int, frozenset[str]]:
+    """fragment id -> the index segments (their uuids) that cover it, as
+    Lance's own `describe_indices` states them."""
+    out: dict[int, set[str]] = {}
+    for ix in ds.describe_indices():
+        for seg in ix.segments:
+            for fid in seg.fragment_ids or ():
+                out.setdefault(int(fid), set()).add(str(seg.uuid))
+    return {k: frozenset(v) for k, v in out.items()}
+
+
+def _next_group(ds, todo: list, cap: int) -> list:
+    """The next fragments to rewrite in ONE compaction: never fragments an
+    index segment covers beside fragments it does not (the node, 2026-12-21
+    23:04Z, eurlex5-nemo-1024: Lance refuses "a rewrite group that was a
+    split of indexed and non-indexed data" — the fragments appended after
+    the last index build are not covered). Lance's own planner splits its
+    groups at the same boundaries; ours are of exactly the fragments that
+    carry a dropped column. Within one coverage, at most `cap` bytes."""
+    cover = _coverage(ds)
+    classes: dict[frozenset[str], list] = {}
+    for f in todo:
+        classes.setdefault(cover.get(f.fragment_id, frozenset()), []).append(f)
+    return _batches(next(iter(classes.values())), cap)[0]
+
+
 def _frag_bytes(frag) -> int:
     return sum(int(d.file_size_bytes or 0) for d in frag.metadata.files)
 
@@ -636,6 +662,14 @@ def survey_table(view, writer) -> dict[str, Any]:
     kept_disk = text_disk - freed
     largest = max((sum(_frag_bytes(f) for f in b) for b in _batches(ds.get_fragments(), BATCH_BYTES)),
                   default=0)
+    left = _to_rewrite(ds)
+    if left:
+        # A MIGRATION CUT SHORT after its swap (the node, 2026-12-21): her texts are
+        # dropped already, under the yes that run was given; what is left is the
+        # rewrite of these fragments, which frees the dropped column's bytes. Said,
+        # never counted in `freed_bytes` — a yes to this plan is not a yes to that one
+        out["finishing_fragments"] = len(left)
+        out["finishing_file_bytes"] = sum(_frag_bytes(f) for f in left)
     return {**out, "null_now": null_now, "drop_rows": drop, "drop_text_bytes": drop_bytes,
             "kept_text_bytes": kept_bytes, "text_disk_bytes": text_disk,
             "freed_bytes": freed if drop else 0, "peak_extra_bytes": (kept_disk + largest) if drop else 0}
@@ -828,7 +862,7 @@ def _migrate_table(root: Path, name: str, view, writer, *, log, batch_bytes: int
         if not todo:
             break
         _note(root, name, where, "rewriting")
-        group = _batches(todo, batch_bytes)[0]
+        group = _next_group(ds, todo, batch_bytes)
         _compact(ds, group)
         ds = _dataset(view)
         ds.cleanup_old_versions(older_than=timedelta(0))

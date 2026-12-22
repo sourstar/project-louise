@@ -176,6 +176,45 @@ def test_migrate_stores_every_part_so_every_part_is_named_by_its_content(root):
     assert pack_records.content_key(alone)[0] == "root"
 
 
+def test_migrate_stores_each_size_group_as_it_is_hashed_and_says_how_far_it_is(root, monkeypatch):
+    """The node, 2026-12-21: ~1 TB hashed with no line and nothing stored until
+    the end, so a stop would have hashed it all again. Each (size, suffix)
+    group is stored once its own members are hashed; a stop part-way keeps
+    what was stored, and the run after it hashes only what is still plain."""
+    from app.engines import parallel
+    monkeypatch.setattr(parallel, "processes", lambda: 1)       # the pool's order is the groups' order
+    for n in ("a", "b"):
+        for k in range(1, 5):
+            _put(root, n, f"records/lang=en/0000{k}.jsonl.zst", bytes([k]) * (1000 * k))
+    real = shard_mod.pieces_root_of
+    seen: list[Path] = []
+
+    def cut(p):
+        seen.append(Path(p))
+        if Path(p).name == "00003.jsonl.zst" and Path(p).parts[-5] == "b":
+            raise OSError("the stop")
+        return real(p)
+    monkeypatch.setattr(shard_mod, "pieces_root_of", cut)
+    lines: list[str] = []
+    with pytest.raises(OSError):
+        ps.migrate(root, ["a", "b"], dry_run=False, log=lines.append)
+    stored = {k for k in range(1, 5) if ps.stored_target(_tree(root, "a") / f"records/lang=en/0000{k}.jsonl.zst")}
+    assert stored == {1, 2, 4}, "every group hashed is stored; the one cut short stays plain"
+    assert any("hashed" in m and "%" in m and "MiB/s" in m for m in lines), "the pass says how far it is"
+    seen.clear()
+    monkeypatch.setattr(shard_mod, "pieces_root_of", real)
+    hashed: list[Path] = []
+    monkeypatch.setattr(shard_mod, "pieces_root_of", lambda p: (hashed.append(Path(p)), real(p))[1])
+    lines.clear()
+    out = ps.migrate(root, ["a", "b"], dry_run=False, log=lines.append)
+    assert not {p.name for p in hashed} & {f"0000{k}.jsonl.zst" for k in stored}, "a stored part is not hashed again"
+    for k in range(1, 5):
+        ra, rb = (_tree(root, n) / f"records/lang=en/0000{k}.jsonl.zst" for n in "ab")
+        assert ps.stored_target(ra) == ps.stored_target(rb) is not None and ra.read_bytes() == bytes([k]) * (1000 * k)
+    assert out["freed"] == sum(1000 * k for k in range(1, 5) if k not in stored)
+    assert lines[-2].startswith("[part store]") and "(100 %)" in lines[-2]
+
+
 def test_a_tree_on_another_filesystem_is_left_apart(root, monkeypatch):
     _put(root, "a", REC, b"1" * 10)
     _put(root, "b", REC, b"1" * 10)

@@ -35,7 +35,7 @@
   },
   "gpu_layers": 999,
   "known_usecases": ["chat", "vision"],
-  "mmap": true,
+  "mmap": false,
   "mmproj": "llama-cpp/mmproj/nemotron-3.5-bolt-e4b/mmproj-F16.gguf",
   "name": "louise-chat-nemotron-bolt-e4b-q8",
   "options": [

@@ -243,6 +243,9 @@ WAITS: dict[str, tuple[int, str]] = {
     "hold.figures:reproduced:result": (1, "threads"),
     "hold.model_pass:run_turn:result": (2, "threads"),
     "hold.seed:_copy_parts:result": (1, "threads"),
+    # B1's hashing pool (2026-12-21): its own threads reading files, each group stored as it is done
+    "hold.part_store:_hashed_groups:as_completed": (1, "threads"),
+    "hold.part_store:_hashed_groups:result": (1, "done"),
     "hold.sources:_metered_clone:wait": (1, "killed"),
     "hold.truncate:derive_vectors:result": (1, "threads"),
     "store.lance_child:_call:result": (1, "OPEN"),
