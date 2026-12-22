@@ -52,6 +52,9 @@ from typing import Callable, Protocol
 SYS = Path("/sys")
 #: xe's engine classes (uapi DRM_XE_ENGINE_CLASS_*), named as fdinfo names them
 XE_CLASSES = {0: "rcs", 1: "bcs", 2: "vcs", 3: "vecs", 4: "ccs"}
+#: the classes that compute: the card's figure is theirs (app/engines/gpu_busy.py
+#: COMPUTE_ENGINES), so the GTs carrying them decide whether a second has one
+XE_COMPUTE = frozenset({"rcs", "ccs"})
 XE_MAX_GT = 4
 XE_MAX_INSTANCE = 16
 #: rounding the driver's two counters can produce; above it a share is dropped
@@ -268,9 +271,13 @@ class XePmu:
         """While the counters are closed. A GT in C6 for at least
         1 - WAKE_SHARE of the interval SLEPT; one seen asleep since the close
         and now out of C6 WOKE, and the counters reopen. A GT never seen asleep
-        is no wake signal (a media GT may never show C6), but where no GT has
-        slept NEVER_SLEPT_S after the close, the close bought nothing and the
-        counters reopen: the card is never left unmeasured while awake."""
+        is no wake signal (a media GT may never show C6), but where a COMPUTE
+        GT has not slept NEVER_SLEPT_S after the close, it is awake and
+        unmeasured and the counters reopen: the card is never left unmeasured
+        while awake. A second has a figure only once every compute GT was seen
+        asleep — the media GT asleep says nothing of the card's compute
+        (the node, 2026-12-22: gt1 asleep, gt0 at 2800 MHz and 90 W
+        embedding, and "busy 0 %": the zeros were vcs/vecs alone)."""
         try:
             now = self._c6_read()
         except OSError as e:
@@ -289,11 +296,18 @@ class XePmu:
             self._wake()
             return None
         self._slept |= asleep
-        if not self._slept:
+        compute = self._compute_gts()
+        if not compute <= self._slept:
             if self._closed_ns is not None and now_ns - self._closed_ns >= NEVER_SLEPT_S * 1e9:
                 self._wake()
             return None
         return {name: 0.0 for gt, name, _, _ in self._configs if gt in self._slept}
+
+    def _compute_gts(self) -> set[int]:
+        """The GTs carrying a compute engine (XE_COMPUTE); every GT with an
+        engine counter where none does."""
+        found = {gt for gt, name, _, _ in self._configs if name in XE_COMPUTE}
+        return found or {gt for gt, _, _, _ in self._configs}
 
     def _wake(self) -> None:
         """Reopen the engine counters; the second it woke has no figure (a baseline)."""
