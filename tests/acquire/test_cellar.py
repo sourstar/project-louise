@@ -123,6 +123,9 @@ class Cellar:
         #: with a Content-Encoding it does not have (2026-11-18, Hungarian .html)
         self.bad_coding: dict[str, str] = {}
         self.short_pages = False                # the pages answer fewer rows than the count
+        #: Virtuoso's sorted-TOP cap (cellar.SORTED_TOP_MAX): a page whose
+        #: LIMIT + OFFSET passes it answers 500 SR353, as Cellar does
+        self.sorted_top: int | None = None
         self.rdf_asked: list[str] = []          # the CELEX whose tree was asked
         self.lock = threading.Lock()
         owner = self
@@ -168,6 +171,10 @@ class Cellar:
                 else:
                     off = int(re.search(r"OFFSET (\d+)", query).group(1))
                     lim = int(re.search(r"LIMIT (\d+)", query).group(1))
+                    if owner.sorted_top is not None and off + lim > owner.sorted_top:
+                        return self._send(500, f"Virtuoso 22023 Error SR353: Sorted TOP clause specifies more "
+                                               f"then {off + lim} rows to sort. Only {owner.sorted_top} are "
+                                               f"allowed.".encode())
                     page = rows[off:off + lim]
                     if owner.short_pages:
                         page = page[:-1] if off == 0 else []
@@ -575,6 +582,38 @@ def test_the_years_after_a_split_start_at_the_size_that_answered(mock, monkeypat
                         years=range(2016, 2018)))
     assert sizes[:5] == [3, 1, 2, 1, 1], "the first year splits as before"
     assert sizes[5:] == [1, 1, 1], "the next year starts at one language: no timeout spent again"
+
+
+def test_a_window_past_virtuoso_s_sorted_cap_is_split_by_its_languages(mock, monkeypatch):
+    """München, 2026-12-23 00:10Z: "cellar: 500 to the 1968 page at offset
+    10000" on every pass since 12-22. Virtuoso sorts at most 10,000 rows for
+    a page (SR353, asked of Cellar the same day), and 1968 at 24 languages
+    counts 11,884. A window counted past the cap is split by its languages
+    before a page is asked; each half fits and is paged to its end."""
+    import httpx
+    from app.plugins.eurlex.source import LANGUAGES
+    monkeypatch.setattr(cellar, "PAGE", 2)
+    monkeypatch.setattr(cellar, "SORTED_TOP_MAX", 4)
+    mock.sorted_top = 4                         # 6 rows at three languages: a page at offset 4 refused
+    code_of = {v: k for k, v in LANGUAGES.items()}
+    with httpx.Client() as client:
+        got = list(cellar._window_files(client, mock.base, 2016, ("de", "en", "fr"), code_of, lambda n: None))
+    assert sorted((cellar.unit_of(f)["celex"], cellar.unit_of(f)["lang"]) for f in got) == sorted(mock.units)
+    pages = [q for q in mock.queries() if "OFFSET" in q]
+    assert pages and all(len(re.findall(r"language/[A-Z]{3}>", q)) < 3 for q in pages), \
+        "no page asked of the window that does not fit"
+
+
+def test_one_language_past_the_sorted_cap_is_said_never_an_episode(mock, monkeypatch):
+    import httpx
+    from app.plugins.eurlex.source import LANGUAGES
+    monkeypatch.setattr(cellar, "SORTED_TOP_MAX", 1)
+    code_of = {v: k for k, v in LANGUAGES.items()}
+    with httpx.Client() as client, pytest.raises(TransportError, match="SR353") as e:
+        list(cellar._window_files(client, mock.base, 2016, ("en",), code_of, lambda n: None))
+    assert not cellar._episode(e.value) and not engine.transient(str(e.value)), \
+        "a window that cannot be paged is not asked again for ever as Cellar's episode"
+    assert not [q for q in mock.queries() if "OFFSET" in q]
 
 
 def test_one_language_whose_count_times_out_is_deferred(mock, monkeypatch):
