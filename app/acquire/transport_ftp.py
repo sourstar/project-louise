@@ -11,6 +11,13 @@ from . import budget
 from .spec import AcquisitionSpec, Endpoint, RemoteFile, TransferAborted, TransportError
 
 
+#: one read of the data channel (ftplib's default is 8 KiB); the HTTPS
+#: transport's chunk (transport_https._CHUNK_SIZE)
+BLOCK_BYTES = 1 << 16
+#: one fsync per this many bytes written (transport_https.FSYNC_EVERY_BYTES)
+FSYNC_EVERY_BYTES = 8 << 20
+
+
 def _connect(endpoint: Endpoint) -> ftplib.FTP:
     parsed = urlparse(endpoint.url if "://" in endpoint.url else f"ftp://{endpoint.url}")
     ftp = ftplib.FTP(timeout=30)
@@ -89,12 +96,27 @@ class FtpTransport:
             resume_from = 0
         ftp = _connect(endpoint)
         clean_exit = False
+        unsynced = [0]
         try:
             with open(part, mode) as f:
                 def _write(chunk: bytes) -> None:
+                    # flushed to the kernel before it is charged, so a stop or a
+                    # kill leaves a `.part` whose size is exactly its bytes;
+                    # FSYNCED ONCE PER FSYNC_EVERY_BYTES, not per chunk
+                    # (2026-12-23: one fsync per 8 KiB read NCBI's stream at
+                    # ~0.5 MB/s, a RETR of pubmed26n1775.xml.gz took 166 s
+                    # against curl's 5 s, and only the slow reads came back
+                    # longer than the file — NCBI's FTP front re-reading its
+                    # backend under a slow client). The rule transport_https
+                    # has followed since 2026-12-04, its reasons beside
+                    # FSYNC_EVERY_BYTES: a power loss costs at most the last
+                    # 8 MiB, never garbage, only a shorter `.part`.
                     f.write(chunk)
                     f.flush()
-                    os.fsync(f.fileno())
+                    unsynced[0] += len(chunk)
+                    if unsynced[0] >= FSYNC_EVERY_BYTES:
+                        os.fsync(f.fileno())
+                        unsynced[0] = 0
                     budget.acquire_bytes(len(chunk))
                 # `remote` when the file is requested by another name than
                 # its corpus path — an update file lands under `updatefiles/`
@@ -102,7 +124,7 @@ class FtpTransport:
                 # `updatefiles-dir`), as transport_https._url already reads it
                 name = remote.remote or remote.rel_path
                 try:
-                    ftp.retrbinary(f"RETR {name}", _write,
+                    ftp.retrbinary(f"RETR {name}", _write, blocksize=BLOCK_BYTES,
                                    rest=resume_from or None)
                 except ftplib.error_perm as e:
                     # "554 invalid REST argument": the server rejects our
@@ -115,7 +137,7 @@ class FtpTransport:
                         f.seek(0)
                         f.truncate()
                         resume_from = 0
-                        ftp.retrbinary(f"RETR {name}", _write)
+                        ftp.retrbinary(f"RETR {name}", _write, blocksize=BLOCK_BYTES)
                     else:
                         raise
                 # A STREAM THAT IS NOT THE LISTED FILE (2026-12-23,
@@ -138,13 +160,16 @@ class FtpTransport:
                     f.seek(0)
                     f.truncate()
                     resume_from = 0
-                    ftp.retrbinary(f"RETR {name}", _write)
+                    ftp.retrbinary(f"RETR {name}", _write, blocksize=BLOCK_BYTES)
                 if remote.size and f.tell() != remote.size and not resume_from:
                     got = f.tell()
                     f.seek(0)
                     f.truncate()
                     raise TransportError(f"{endpoint.url}/{remote.rel_path}: RETR gave {got} bytes, the listing "
                                          f"states {remote.size}: the stream is not the listed file")
+                f.flush()
+                os.fsync(f.fileno())           # whole before its rename
+                unsynced[0] = 0
             clean_exit = True
         except ftplib.all_errors as e:
             raise TransportError(f"{endpoint.url}/{remote.rel_path}: {e}") from e
