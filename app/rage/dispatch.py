@@ -837,6 +837,14 @@ def searching():
             _write_search_hold(time.time() + room_timings.get("question_linger_s"))
 
 
+def searching_now() -> bool:
+    """Whether a person's SEARCH runs in this process now (`searching`): not
+    a sentence read aloud, which holds a question too (`question(voice=True)`).
+    A reading yields to it (app/ask/speech.py `pinned`, `yields`)."""
+    with _board.lock:
+        return _searches["live"] > 0
+
+
 def asking_here() -> bool:
     """Whether a person's question or search runs in THIS process now
     (`question`, `interactive`, `searching`). Not the node's claim

@@ -156,6 +156,53 @@ def test_a_sentence_is_relayed_clean_in_its_language_s_voice_and_the_model_stays
     assert pins[-1] == ("release", "speech"), "released once the sentences stop"
 
 
+def test_a_reading_yields_its_pin_to_a_person_s_search(server, monkeypatch):
+    """Operator, 2026-12-23: "the question goes first" — a Wikidata search's
+    Nemotron waited on omnivoice "pinned by work in flight" while an answer
+    was read aloud, each sentence pinning the voice again."""
+    from app.rage import dispatch
+    calls, pins = server
+    monkeypatch.setattr(speech.model_pins, "node_event", lambda level, text: None)
+    say = {"model": "omnivoice-cpp", "input": "La Divina Commedia è di Dante.", "voice": VOICE_A}
+    speech.synthesize(dict(say), url="http://ai:8080")
+    assert pins == [("hold", "omnivoice-cpp", "speech")]
+    with dispatch.searching():
+        assert dispatch.searching_now()
+        speech.synthesize(dict(say), url="http://ai:8080")
+        assert pins[1:] == [("release", "speech")], "no new pin; released at the sentence's end, not IDLE_S later"
+        speech.synthesize(dict(say), url="http://ai:8080")
+        assert pins[2:] == [("release", "speech")]
+    assert not dispatch.searching_now()
+    speech.synthesize(dict(say), url="http://ai:8080")
+    assert pins[3] == ("hold", "omnivoice-cpp", "speech"), "the search over: the reading pins again"
+    assert len(calls) == 4, "every sentence is still spoken"
+
+
+def test_a_sentence_running_when_the_search_starts_keeps_its_pin_until_it_ends(server, monkeypatch):
+    from app.rage import dispatch
+    _, pins = server
+    monkeypatch.setattr(speech.model_pins, "node_event", lambda level, text: None)
+    with dispatch.searching():
+        with speech.pinned("http://ai:8080", ["omnivoice-cpp"], yields=True):
+            pass                                    # spoken unpinned, released at its end
+    assert pins == [("release", "speech")]
+    pins.clear()
+    with speech.pinned("http://ai:8080", ["omnivoice-cpp"], yields=True):
+        with dispatch.searching():
+            assert speech.release_idle() == [], "a call running keeps its pin"
+            assert pins == [("hold", "omnivoice-cpp", "speech")]
+    assert pins == [("hold", "omnivoice-cpp", "speech")], "its search had ended first: the idle timer releases it"
+
+
+def test_a_microphone_clip_does_not_yield(server, monkeypatch):
+    from app.rage import dispatch
+    _, pins = server
+    with dispatch.searching():
+        with speech.pinned("http://ai:8080", ["vad", "stt"], "microphone"):
+            pass
+    assert pins == [("hold", "vad", "microphone"), ("hold", "stt", "microphone")]
+
+
 def test_a_text_that_is_only_citations_is_refused(server):
     calls, _ = server
     assert speech.synthesize({"model": "m", "input": "[3][4]"}, url="http://ai")[0] == 400 and calls == []
