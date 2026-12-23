@@ -302,10 +302,13 @@ class Outcome:
     #: refused it, which no wait gives back, and the step has a fallback
     #: (`step_goes_on_without`; operator, 2026-12-10: "2 … yes") — nothing waited
     dropped: bool = False
+    #: B2 IN QUERY MODE (app/engines/room_order.py `allowed`): the models of a higher
+    #: tier the load may not take, without which its room cannot be made — it waits
+    above: tuple[str, ...] = ()
 
     @property
     def deferred(self) -> bool:
-        return self.fits is False and (bool(self.working) or bool(self.host))
+        return self.fits is False and (bool(self.working) or bool(self.host) or bool(self.above))
 
 
 def eligible(loaded: Iterable[Loaded], horizon: float | None, *, preempt: bool = False,
@@ -945,6 +948,16 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         horizon = max(horizon, now)
     ahead = (lambda m: next_use((server, m))) if next_use is not None else None
     order = eligible(loaded, horizon, preempt=preempt, next_use=ahead, line=line)
+    # THE ORDER IS ROOM_ORDER'S (docs/notes/room-order.md §4): `eligible` says which may go, by the
+    # constraints; the one decision orders them — B2 in query mode, then the not needed soon by
+    # GreedyDual-Size, the needed cheapest cold first and the biggest last, a park before a stop
+    from app.engines import room_order
+    try:
+        rp = room_order.plan(server, order, loading=tuple(exclude), question=question or preempt,
+                             next_use=ahead)
+        order, above = list(rp.order), {m: why for m, why in rp.kept}
+    except Exception:   # noqa: BLE001 — unread: `eligible`'s order, as before
+        rp, above = None, {}
     # WORK BESIDE THE LOAD THAT NO GIVING WAY REMOVES: a pin's, a busy model too recently used to go —
     # what `working` was before a question's pre-emption cleared it. Nothing pages while one is left,
     # in embed mode too (München's review of dc32926a, C: an embed-mode question beside the pin of
@@ -988,12 +1001,13 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
             if embed:
                 working = stuck                 # the rest would page: it waits for the work, as any load
             host = "" if working else host_short(need - free)
-        return Outcome(False, need, free, working=working, host=host, why=(
+        return Outcome(False, need, free, working=working, host=host, above=tuple(sorted(above)), why=(
             f"{for_what} needs {need // MIB:,} MiB, {max(0, free) // MIB:,} MiB free under the "
             f"{t:.2f} line{with_mates}, and the models that may give way to it hold "
             f"{sum(v.size for v in order) // MIB:,} MiB"
-            + (" — kept: " + ", ".join(f"{v.model} ({_kept_why(v, horizon if line is None else line(v), cpu, preempt=preempt, own=own(v))})"
+            + (" — kept: " + ", ".join(f"{v.model} ({above.get(v.model) or _kept_why(v, horizon if line is None else line(v), cpu, preempt=preempt, own=own(v))})"
                                        for v in newer) if newer else "")
+            + (": the load waits" if above and not working and not host else "")
             + (f" — {', '.join(pinned)} pinned by work in flight" if pinned else "")
             + (f" — and {', '.join(working)} work{'s' if len(working) == 1 else ''} on the card, so nothing "
                f"pages beside {'it' if len(working) == 1 else 'them'}: the load waits" if working else "")
@@ -1064,13 +1078,29 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         paged_now = _page(server, need=need, free=free + freed, total=total, used=used - freed, t=t,
                           for_what=for_what, loading=tuple(exclude), but=mates)
     said = f"{need // MIB:,} MiB needed, {max(0, free) // MIB:,} MiB were free under the {t:.2f} line{with_mates}"
+    if rp is not None:
+        if above:
+            said += "; kept " + ", ".join(f"{m} ({why})" for m, why in sorted(above.items()))
+        try:
+            room_order.rise(rp, gone)                # GreedyDual-Size's L, to the H of what gave way
+        except Exception:   # noqa: BLE001 — a lost rise ages nothing
+            pass
+
+    def cost(v: Loaded, state: str = "cold") -> str:
+        if rp is None or v.model not in rp.facts:
+            return ""
+        if state == "cold":
+            return f", {rp.says(v.model)}"
+        s, measured = room_order.bring_back(v.model, state, v.size)
+        return f", ~{s:.1f} s back {state}" + ("" if measured else ", estimated")
     if away_now:
-        _say("info", f"card: parked {', '.join(f'{v.model} ({_ago(now, v.last_used)}, {moved // MIB:,} MiB to host memory{_in_s(server, v.model)})' for v, moved in away_now)} "
+        _say("info", f"card: parked {', '.join(f'{v.model} ({_ago(now, v.last_used)}, {moved // MIB:,} MiB to host memory{_in_s(server, v.model)}{cost(v, "parked")})' for v, moved in away_now)} "
                      f"for {for_what} — {said}; its process stays and its next request brings the weights "
                      f"back in the time of a copy (operator, 2026-11-25: \"Do parking.\")")
     if gone:
-        _say("info", f"card: unloaded {', '.join(f'{v.model} ({_ago(now, v.last_used)}, {v.size // MIB:,} MiB' + (', it was parked: what its process still held' if v.parked else '') + (', its file says it parks and its run is not admitted to (not gated with its park cycles, not yet bound to this process, or a collection file not read): stopped' if v.unadmitted else '') + ')' for v in gone)} "
-                     f"for {for_what} — {said}; the oldest real use goes first (operator, 2026-11-16); "
+        _say("info", f"card: unloaded {', '.join(f'{v.model} ({_ago(now, v.last_used)}, {v.size // MIB:,} MiB' + (', it was parked: what its process still held' if v.parked else '') + (', its file says it parks and its run is not admitted to (not gated with its park cycles, not yet bound to this process, or a collection file not read): stopped' if v.unadmitted else '') + cost(v) + ')' for v in gone)} "
+                     f"for {for_what} — {said}; the order is the room's (docs/notes/room-order.md: the models not "
+                     f"needed soon first, then the cheapest to bring back, the biggest last); "
                      f"asked by {_asked_by(question)}")
     if paged_now is not None:
         return Outcome(True, need, free, tuple(v.model for v in gone), why="paged",

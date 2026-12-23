@@ -70,6 +70,7 @@ TIMINGS: dict[str, tuple[str, str]] = {
 #: THE OTHER TIMINGS OF THESE MODULES, and why each is not the room's: a source
 #: scan (tests/test_room_timings.py) refuses a new one that is in neither table
 NOT_THE_ROOMS: dict[str, str] = {
+    "app.engines.resident.WHOLE_SET_TTL_S": "how long the files' reading of every model's roles is kept (a read's cache)",
     "app.engines.gate_twin.CALL_TIMEOUT_S": "an HTTP call's timeout",
     "app.engines.model_evict.SAY_AGAIN_S": "how often a log line is said again",
     "app.engines.model_load.SYSTEM_TTL_S": "how long a /system answer is trusted (a read's cache)",

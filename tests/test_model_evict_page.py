@@ -873,7 +873,8 @@ def test_a_question_s_plan_counts_a_park_at_what_it_took_off_the_card(query, mon
     short = 6_000 * MIB - (int(0.95 * 32_656 * MIB) - 31_000 * MIB)
     query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + short - 3_000 * MIB + 500 * MIB
     out = _question(r, need=6_000 * MIB, for_what="m", exclude=("m",))
-    assert given == ["q", "p"], "p at the 1,000 MiB its park takes: the host could not take the rest alone"
+    assert given == ["p", "q"], ("p at the 1,000 MiB its park takes: the host could not take the rest alone; "
+                                 "a park before a stop (docs/notes/room-order.md §4.3)")
     assert out.fits and out.why == "paged", out.why
 
 
@@ -1079,6 +1080,9 @@ def test_what_the_conversation_used_alone_cannot_give_way_and_the_load_is_not_ma
 def test_past_the_conversation_the_oldest_real_use_goes_as_before(query):
     r = query({"louise-chat-35b": 26_000}, extra_mib=1_250)
     _used(louise_chat_35b=(model_evict.CONVERSATION_S + 60) / H)
+    with resident._lock:                     # MADLAD is the node's translation model: tier 1, as the chat (B2)
+        resident._last = {(S, "louise-translate-madlad"): resident.Resident(S, "louise-translate-madlad",
+                                                                            ("translation",))}
     query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + 1_000 * MIB
     out = model_evict.make_room(S, need=8_000 * MIB, horizon=time.time(), for_what="louise-translate-madlad",
                                 exclude=("louise-translate-madlad",))

@@ -2423,6 +2423,36 @@ def served_now() -> tuple[list[Any], dict[str, str]]:
     return served, out
 
 
+#: the whole set, read from the files, kept this long (a stale hit names a role a
+#: moment old: the order it serves is re-read at the next room, never wrong for long)
+WHOLE_SET_TTL_S = 10.0
+_whole_read: list[Any] = [0.0, []]
+
+
+def whole_set() -> list[Resident]:
+    """EVERY MODEL THE NODE'S FILES NAME, WITH ITS ROLES, whatever the mode and
+    the selection — for the room's order (app/engines/room_order.py), in any
+    process: the web makes a question's room where no beat runs, and
+    `current` is the worker's keeper's alone. The keeper's set where this
+    process beats; else the files', as `show` reads them. [] unread."""
+    with _lock:
+        if _last:
+            return list(_last.values())
+    now = time.monotonic()
+    if _whole_read[1] and now - _whole_read[0] < WHOLE_SET_TTL_S:
+        return list(_whole_read[1])
+    try:
+        from app.hold import effective_config
+        served, _not = served_now()
+        modes = {c.name: _mode_shown(effective_config, c) for c in served}
+        got = wanted(served, embed_mode=lambda c: modes[c.name], sw=switches(), embeds=True,
+                     embedders_only=False, searched=None)
+    except Exception:   # noqa: BLE001 — unread: no role known
+        got = []
+    _whole_read[0], _whole_read[1] = now, list(got)
+    return list(got)
+
+
 def show() -> dict[str, Any]:
     """`louise node resident show`: the switches as the node reads them, the
     mode and whether it preloads, the budget — the line, the margin
