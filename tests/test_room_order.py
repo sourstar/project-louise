@@ -197,3 +197,23 @@ def test_no_module_but_room_order_sorts_the_models_that_give_way():
                 if kw.arg == "key" and any(m in (ast.get_source_segment(src, kw.value) or "") for m in marks):
                     found.append(f"{path.relative_to(root)}:{node.lineno}")
     assert found == [], f"models ordered outside the room's order: {found}"
+
+
+def test_the_shipped_costs_are_the_tool_s_file_and_are_read(monkeypatch):
+    """app/model_costs.json, measured on the node (München, 2026-12-23: 20
+    costs, 11 models, 27 days of traces), is in the form the tool writes,
+    and the room reads it as measured."""
+    import json
+
+    from tools.measure import paged_or_parked
+    shipped = room_order.Path(room_order.__file__).resolve().parents[1] / "model_costs.json"
+    raw = json.loads(shipped.read_text(encoding="utf-8"))
+    assert set(raw) == {"source", "rule", "models"} and raw["models"]
+    for model, states in raw["models"].items():
+        assert states and set(states) <= {"paged", "parked", "cold"}, model
+        for got in states.values():
+            assert got["n"] >= paged_or_parked.MIN_TIMED and got["ms"] > 0, model
+    monkeypatch.setattr(room_order, "COSTS_FILE", shipped)
+    room_order._costs[0] = None
+    model, state = next((m, s) for m, ss in raw["models"].items() for s in ss)
+    assert room_order.bring_back(model, state, GIB) == (raw["models"][model][state]["ms"] / 1000, True)
