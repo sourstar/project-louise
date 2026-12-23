@@ -38,6 +38,7 @@ import json
 from typing import Any, Callable
 
 from . import httpc
+from . import room_timings
 
 SUFFIX = "--gate"
 #: one call's bound: the model server answers its config in milliseconds
@@ -130,7 +131,7 @@ class RoomShort(Exception):
     """The card cannot hold the twin even with what may be given back."""
 
 
-def make_room(server: str, model: str, *, wait_s: float = ROOM_WAIT_S,
+def make_room(server: str, model: str, *, wait_s: float | None = None,
               let_go_idle: Callable[[str, str], bool] | None = None) -> tuple[int | None, list[str]]:
     """(the twin's size in bytes, the models that gave their room for it). The
     twin is as large as the model's own load (`model_load.size_vram`, its
@@ -143,9 +144,11 @@ def make_room(server: str, model: str, *, wait_s: float = ROOM_WAIT_S,
        run_check takes its claim to tell, app/engines/run_check.py
        `_let_go_idle_twin`). It serves no traffic, and nothing else frees its
        room: the keeper and model_evict never count a twin.
-    2. THE REST AS FOR ANY WORK LOAD (`model_evict.make_room`): the oldest
-       real use first, whatever its role — the translator idle for hours
-       included — parked where its run is admitted, stopped otherwise; never
+    2. THE REST AS FOR ANY WORK LOAD (`model_evict.make_room`): in the
+       room's order (docs/notes/room-order.md: what is not needed soon
+       first, the biggest last; in query mode nothing of a higher tier than
+       the gated model's, B2) — the translator idle for hours included, where
+       the mode does not need it soon — parked where its run is admitted, stopped otherwise; never
        a pinned or a busy one, never the model gated or its twin; and
        nothing let over the line (`no_page`): the twin measures beside the
        main load's work.
@@ -156,7 +159,7 @@ def make_room(server: str, model: str, *, wait_s: float = ROOM_WAIT_S,
     morning, wikidata's gate waited ~90 min on 1.7 GB free while an idle
     MADLAD held the room it needed, until München unloaded it by hand. One
     rule now decides what gives way on the card (CLAUDE.md: do not reinvent
-    the wheel; operator, 2026-11-16: "the oldest real use goes first").
+    the wheel): the room's, app/engines/room_order.py.
 
     Nothing is given back where even all of it would not make the room
     (`model_evict` decides that before it gives back anything). RoomShort
@@ -201,7 +204,8 @@ def make_room(server: str, model: str, *, wait_s: float = ROOM_WAIT_S,
         if given:
             # the driver's count shows the stopped twins before anything else is
             # judged: read too early, step 2 would give back what they already did
-            have = _driver_shows(min(want, free + freed), wait_s)
+            have = _driver_shows(min(want, free + freed),
+                                 room_timings.get("twin_room_wait_s") if wait_s is None else wait_s)
             if have is not None and have >= want:
                 return need, given
     out = model_evict.make_room(root, need=want, horizon=time.time(),
@@ -229,4 +233,4 @@ def _driver_shows(want: int, wait_s: float) -> int | None:
         have = None if card is None else card[0] - card[1]
         if have is None or have >= want or time.monotonic() >= deadline:
             return have
-        time.sleep(ROOM_POLL_S)
+        time.sleep(room_timings.get("twin_room_poll_s"))

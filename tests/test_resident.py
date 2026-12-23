@@ -780,31 +780,32 @@ def test_the_order_is_tier_then_recency_then_size_and_tier_one_is_never_pushed_o
     mem = resident.Memory(sizes={(SERVER, m): v * MIB for m, v in mib.items()}, total=32_656 * MIB)
     used = {(SERVER, "vega-4b"): now - 3_600, (SERVER, "vega-bge-m3"): now - 600,
             (SERVER, "louise-translate"): now - 60}                   # recent, and still last
-    tier1 = 7_441 + 7_879 + 800 + 1_664 + 2_000 + 1_500
-    # the budget: tier 1, vega-bge-m3, and 500 MiB more
+    tier1 = 7_441 + 7_879 + 2_000 + 1_500
+    # the budget: tier 1, vega-bge-m3, and 500 MiB more (the rerankers are tier 2: room-order.md §4.2)
     margin = int(0.95 * 32_656 * MIB) - (tier1 + 1_200 + 500) * MIB - resident.CONTEXT_RESERVE
     mem.peaks[int(now // resident.MARGIN_BUCKET_S * resident.MARGIN_BUCKET_S)] = margin
     p = resident.plan(want, mem, threshold=0.95, used=used, now=now)
     assert [x.resident.model for x in p.placed] == [
-        "louise-chat", "louise-translate", "omnivoice", "rerank-medcpt", "rerank-bge", "whisper", "silero",
-        "vega-bge-m3", "vega-4b", "vega-tiny", "vega-medcpt-query", "vega-medcpt-article"]
-    assert [x.tier for x in p.placed] == [1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3]
+        "louise-chat", "louise-translate", "omnivoice", "whisper", "silero",
+        "vega-bge-m3", "vega-4b", "vega-tiny", "vega-medcpt-query", "rerank-medcpt", "rerank-bge",
+        "vega-medcpt-article"]
+    assert [x.tier for x in p.placed] == [1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3]
     fits = {x.resident.model: x.fits for x in p.placed}
-    assert all(fits[m] for m in ("louise-chat", "louise-translate", "rerank-medcpt", "rerank-bge", "omnivoice",
+    assert all(fits[m] for m in ("louise-chat", "louise-translate", "omnivoice",
                                  "whisper", "silero")), "tier 1 first: nothing below displaces it"
     assert fits["vega-bge-m3"] and not fits["vega-4b"], "the recently used 4B does not fit"
     assert fits["vega-tiny"] and fits["vega-medcpt-query"] is False, "first-fit: 300 of the 500 left"
+    assert not fits["rerank-medcpt"] and not fits["rerank-bge"], "tier 2: the rerankers after the query encoders"
     assert not fits["vega-medcpt-article"]
     four_b = next(x for x in p.placed if x.resident.model == "vega-4b")
-    assert four_b.detail.startswith("rank 9 of 12, tier 2 of 3: query encoders, last used 1 h ago, the least "
-                                    "recently used of its tier; the models placed above it take")
+    assert four_b.detail.startswith("rank 7 of 12, tier 2 of 3: query encoders and rerankers, last used 1 h "
+                                    "ago, the least recently used of its tier; the models placed above it take")
     assert four_b.why == f"not preloaded — {p.says()}; {four_b.detail}"
     # the 4B used most recently of all: still never above tier 1
     used[(SERVER, "vega-4b")] = now
     p = resident.plan(want, mem, threshold=0.95, used=used, now=now)
-    assert [x.resident.model for x in p.placed][:8] == [
-        "louise-chat", "louise-translate", "omnivoice", "rerank-medcpt", "rerank-bge", "whisper", "silero",
-        "vega-4b"]
+    assert [x.resident.model for x in p.placed][:6] == [
+        "louise-chat", "louise-translate", "omnivoice", "whisper", "silero", "vega-4b"]
     assert all(x.fits for x in p.placed if x.tier == 1)
     # the CPU's model costs nothing: in, however full the card
     mem.peaks = {k: int(0.95 * 32_656 * MIB) for k in mem.peaks}       # a margin of the whole line
@@ -836,10 +837,10 @@ def test_a_set_larger_than_the_budget_preloads_only_the_top_part_and_says_so_onc
     assert fell[0].startswith("resident: not preloaded — the budget is 26,761 MiB for weights (the 0.95 line "
                               "31,023 MiB − growth 1,000 MiB, measured over 6 h − the shared context budget "
                               "3,262 MiB, its floor: no on-demand context is known): ")
-    assert ("vega-medcpt-article — encoder (pubmed) — rank 6 of 6, tier 3 of 3: document encoders, never "
-            "used here; the models placed above it take 16,600 MiB and it needs 11,000 MiB — loaded at its "
+    assert ("vega-medcpt-article — encoder (pubmed) — rank 6 of 6, tier 3 of 3: document encoders and every other "
+            "model, never used here; the models placed above it take 16,600 MiB and it needs 11,000 MiB — loaded at its "
             "first request, then left to the reclaimer's LRU") in fell[0]
-    assert "vega-4b — query encoder, encoder (gutenberg) — rank 5 of 6, tier 2 of 3: query encoders" in fell[0]
+    assert "vega-4b — query encoder, encoder (gutenberg) — rank 4 of 6, tier 2 of 3: query encoders and rerankers" in fell[0]
     node.warmed.clear()
     _beat([g, pm])
     assert node.warmed == [] and len([t for _, t in node.said if "not preloaded —" in t]) == 1, "said once"
@@ -896,7 +897,7 @@ def test_a_back_off_names_the_model_s_tier(tmp_path, node, monkeypatch):
     _beat([])
     said = [t for _, t in node.said if "back-off" in t]
     assert len(said) == 1 and said[0].startswith("resident: louise-chat — chat — off the card again")
-    assert said[0].endswith("(back-off 1, at most 2 h; tier 1 of 3: chat, translation, speech and rerankers)")
+    assert said[0].endswith("(back-off 1, at most 2 h; tier 1 of 3: chat, translation and speech)")
 
 
 def test_the_translation_model_s_use_is_recorded_where_the_encoders_are(tmp_path, node, monkeypatch):
@@ -942,10 +943,10 @@ def test_node_resident_show_the_budget(tmp_path, node, monkeypatch):
     rows = out["models"]
     assert [(r["rank"], r["model"], r["tier"], r["size_mib"], r["in_budget"]) for r in rows] == [
         (1, "louise-chat", 1, 6_000, True), (2, "louise-translate", 1, 7_900, True),
-        (3, "rerank-bge", 1, 1_600, True), (4, "vega-4b", 2, 18_000, False)]
+        (3, "vega-4b", 2, 18_000, False), (4, "rerank-bge", 2, 1_600, True)]
     assert rows[0]["why"] == "in the budget: 6,000 of 26,761 MiB taken with it"
-    assert rows[3]["why"].startswith("not preloaded — the budget is 26,761 MiB")
-    assert rows[3]["counted_mib"] == 18_000 and rows[3]["tier_says"] == "query encoders"
+    assert rows[2]["why"].startswith("not preloaded — the budget is 26,761 MiB")
+    assert rows[2]["counted_mib"] == 18_000 and rows[2]["tier_says"] == "query encoders and rerankers"
 
 
 def test_a_beat_s_reads_do_not_grow_with_the_set(tmp_path, node, monkeypatch):
@@ -1080,7 +1081,7 @@ def test_an_eviction_shrinks_the_budget_and_the_penalty_halves_every_two_hours(t
     assert mem.penalty == 7_900 * MIB and mem.penalty_at == wall["t"]
     said = [t for _, t in node.said if "the budget shrank by" in t]
     assert said == ["resident: the budget shrank by 7,900 MiB: louise-translate was evicted 3 min after its "
-                    "load (tier 1 of 3: chat, translation, speech and rerankers) — the penalty on the margin is 7,900 MiB, halved after "
+                    "load (tier 1 of 3: chat, translation and speech) — the penalty on the margin is 7,900 MiB, halved after "
                     "each 2 h without another such eviction"]
     assert out["budget"] == int(0.95 * 32_656 * MIB) - 1_000 * MIB - resident.CONTEXT_RESERVE - 7_900 * MIB
     assert resident._plan_now([_r("louise-chat", "chat")]).says().endswith("− 7,900 MiB for evictions)")
@@ -1107,16 +1108,16 @@ def test_an_eviction_shrinks_the_budget_and_the_penalty_halves_every_two_hours(t
 
 def test_the_loads_run_in_priority_order_chat_first(tmp_path, node, monkeypatch):
     """After a boot the question path is warm first: tier 1 in its order
-    (chat, MADLAD, TTS, the rerankers, then the CPU's speech), then the query
-    encoders, the document encoders — whatever the order a question meets
+    (chat, MADLAD, TTS, then the CPU's speech), then tier 2 (the query
+    encoders, then the rerankers: room-order.md §4.2), the document encoders — whatever the order a question meets
     them."""
     node.platform.write_text('[speech]\nstt_model = "whisper"\nvad_model = "silero"\n'
                              'tts_model = "omnivoice"\n')
     pm = _with(_collection(tmp_path, "pubmed"), "vega-medcpt-article", "lazy", query_model="vega-medcpt-query",
                reranker="rerank-medcpt")
     _beat([pm])
-    assert node.warmed == ["louise-chat", "louise-translate", "omnivoice", "rerank-medcpt", "whisper", "silero",
-                           "vega-medcpt-query", "vega-medcpt-article"]
+    assert node.warmed == ["louise-chat", "louise-translate", "omnivoice", "whisper", "silero",
+                           "vega-medcpt-query", "rerank-medcpt", "vega-medcpt-article"]
 
 
 def test_a_model_partly_off_the_card_is_not_at_rest_and_the_old_margin_goes(tmp_path, node, monkeypatch):
@@ -1797,3 +1798,16 @@ def test_in_embed_mode_a_beat_preloads_the_all_encoder_and_never_the_chat(tmp_pa
     monkeypatch.setattr(model_evict, "embed_mode", lambda: False)
     _beat([lazy, full])
     assert {"louise-chat", "louise-translate", "vega-4b"} <= set(node.warmed), "query/custom: as before"
+
+
+def test_one_tier_table_for_the_keeper_the_card_and_the_room():
+    """B2 (voice-first §4; docs/notes/room-order.md §4.2): 1 chat, translation and
+    speech; 2 query encoders and rerankers; 3 the rest. The question card's
+    roles are tiers 1 and 2 of the same table, never a list of their own."""
+    from app.ask import question_card
+    tier = {role: t for role, (t, _place) in resident.TIER_OF.items()}
+    assert {r for r, t in tier.items() if t == 1} == {"chat", "translation", "text to speech", "speech to text",
+                                                        "voice activity"}
+    assert {r for r, t in tier.items() if t == 2} == {"query encoder", "reranker"}
+    assert question_card.QUESTION_ROLES is resident.QUESTION_ROLES
+    assert resident.QUESTION_ROLES == {r for r, t in tier.items() if t <= 2}

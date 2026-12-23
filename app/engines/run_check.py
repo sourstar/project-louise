@@ -59,6 +59,7 @@ from ..store import config
 from . import embeddings
 from ..hold import calibration as cal, shard as shard_mod, embedder as emb, runs as runs_mod
 from ..hold.codex import Codex
+from . import room_timings
 
 log = logging.getLogger(__name__)
 
@@ -575,7 +576,7 @@ class Parker:
 
     def idle(self) -> None:
         _stopping(self.stop, self.name)
-        self.sleep(PARK_IDLE_S)
+        self.sleep(room_timings.get("park_idle_s"))
 
     def park(self) -> str:
         from . import model_load
@@ -981,7 +982,7 @@ def _place(root, name: str) -> str:
 
 def _remember_park_refusal(server: str, model: str, root, name: str, role: str, why: str) -> None:
     _park_refused[(server, model, role, _place(root, name))] = (
-        time.monotonic() + PARK_REFUSED_S, _last_stated.get((server, model, role)), why)
+        time.monotonic() + room_timings.get("park_refused_s"), _last_stated.get((server, model, role)), why)
 
 
 def _park_refused_lately(recipe, role: str, root, name: str, codex) -> None:
@@ -1003,8 +1004,8 @@ def _park_refused_lately(recipe, role: str, root, name: str, codex) -> None:
     if now_answering != run_id:
         _park_refused.pop(who, None)
         return
-    raise emb.ParkRefused(f"{why} (refused {int((PARK_REFUSED_S - (until - time.monotonic())) // 60)} min "
-                          f"ago for this same run; not gated again within {int(PARK_REFUSED_S // 60)} min "
+    raise emb.ParkRefused(f"{why} (refused {int((room_timings.get('park_refused_s') - (until - time.monotonic())) // 60)} min "
+                          f"ago for this same run; not gated again within {int(room_timings.get('park_refused_s') // 60)} min "
                           f"of it — another run of the model, or a restart of the worker, is gated at once)")
 
 
@@ -1921,7 +1922,7 @@ def _process_of(key: tuple[tuple[str, str], str]) -> list | None:
     if got is None:
         return None
     proc, first_seen = got
-    return list(proc) if time.monotonic() - first_seen >= BIND_AFTER_S else None
+    return list(proc) if time.monotonic() - first_seen >= room_timings.get("park_bind_after_s") else None
 
 
 # ---- WHO HEARS A RUN (2026-11-26) ---------------------------------------------------

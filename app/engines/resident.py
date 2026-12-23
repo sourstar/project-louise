@@ -278,6 +278,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 from app.engines import model_pins
+from . import room_timings
 
 #: the node modes (node_state.MODE_RUNS) under which the set is preloaded
 PRELOADING_MODES = frozenset({"running", "acquire-only"})
@@ -306,7 +307,8 @@ RETRY_UNLOADED_S = 120.0
 #: the keeper's clock and the record's are read a moment apart
 OWN_UNLOAD_SLACK_S = 5.0
 #: the first back-off after a repeat eviction, doubled each time, and its cap
-BACKOFF_FIRST_S, BACKOFF_CAP_S = 600.0, 7200.0
+BACKOFF_FIRST_S = 600.0
+BACKOFF_CAP_S = 7200.0
 MIB = 1 << 20
 #: the working margin — the growth over the at-rest sizes — while nothing is
 #: measured in the window: the node, 2026-11-08, ~28.4 GB at rest with 11
@@ -382,9 +384,15 @@ MARGIN_BUCKET_S = 600.0
 #: translation model was the last tier (2026-11-08) and the reclaimer's LRU
 #: then took it mid-question: 5.5–15.2 s cold loads per Italian Ask.
 TIER_OF: dict[str, tuple[int, int]] = {
-    "chat": (1, 0), "translation": (1, 1), "text to speech": (1, 2), "reranker": (1, 3),
-    "speech to text": (1, 4), "voice activity": (1, 5), "query encoder": (2, 0), "encoder": (3, 0)}
-TIERS = {1: "chat, translation, speech and rerankers", 2: "query encoders", 3: "document encoders"}
+    "chat": (1, 0), "translation": (1, 1), "text to speech": (1, 2), "speech to text": (1, 3),
+    "voice activity": (1, 4), "query encoder": (2, 0), "reranker": (2, 1), "encoder": (3, 0)}
+#: THE ONE TIER TABLE (B2, voice-first §4; docs/notes/room-order.md §4.2, 2026-12-23): the keeper's
+#: budget, the question card's roles (`QUESTION_ROLES`) and the room's order (app/engines/room_order.py)
+#: read it. The rerankers are tier 2, beside the query encoders they follow (they were tier 1)
+TIERS = {1: "chat, translation and speech", 2: "query encoders and rerankers",
+         3: "document encoders and every other model"}
+#: THE ROLES A PERSON'S QUESTION USES: tiers 1 and 2
+QUESTION_ROLES = frozenset(role for role, (tier, _place) in TIER_OF.items() if tier <= 2)
 #: PRELOADED OVER THE CARD, TO BE PAGED, IN QUERY MODE (operator, 2026-12-08:
 #: "pre load MADLAD in query mode and page it eventually"). In query mode the
 #: 35B takes the card's budget, and the translation model was "not preloaded":
@@ -541,9 +549,29 @@ def current() -> list[Resident]:
         return list(_last.values())
 
 
+def selected() -> set[str] | None:
+    """THE COLLECTIONS WHOSE MODELS ARE PRELOADED FOR A QUESTION, IN QUERY MODE
+    (operator, 2026-12-23: "in query mode only the embedders belonging to the
+    selected collections are supposed to be loaded before the query"; the
+    same day, "B": the selection is the LAST question's, until the next one;
+    docs/notes/room-order.md §4.5): the collections the last question
+    searched (node_state.last_question_scope), empty before the first — the
+    first question loads its own (question_card.load_ahead). None outside
+    query mode (every served collection, as before). Unreadable: empty —
+    nothing is preloaded on a guess."""
+    from app.engines import model_evict
+    if not model_evict.query_mode():
+        return None
+    try:
+        from app.store import node_state
+        return node_state.last_question_scope() or set()
+    except Exception:   # noqa: BLE001 — unread: nothing preloaded for it
+        return set()
+
+
 def wanted(served: Iterable[Any], *, embed_mode: Callable[[Any], str],
            sw: Switches | None = None, embeds: bool = True,
-           embedders_only: bool | None = None) -> list[Resident]:
+           embedders_only: bool | None = None, searched: set[str] | None = None) -> list[Resident]:
     """THE resident set, in the order a question meets its models; one entry
     per (server, model), its roles and collections merged. `served`: the
     collections searched; `embed_mode(c)`: the mode the worker applies;
@@ -553,6 +581,10 @@ def wanted(served: Iterable[Any], *, embed_mode: Callable[[Any], str],
     vega-medcpt-article-ov "for resident encoder (pubmed)" in query mode,
     onto a card already over its line, for work the mode does not do. A
     collection's query encoder is in the set either way — but in embed mode.
+
+    `searched`: in QUERY MODE, the collections the last question searched
+    (`selected`): only their query encoders, document encoders and rerankers
+    are in the set; None, every served collection's.
 
     `embedders_only`: whether the node is in EMBED mode (None reads it,
     `model_evict.embed_mode`). There THE SET IS THE EMBEDDERS (operator,
@@ -607,6 +639,8 @@ def wanted(served: Iterable[Any], *, embed_mode: Callable[[Any], str],
         if config.TRANSLATE_URL and config.TRANSLATE_MODEL:
             add(config.TRANSLATE_URL, config.TRANSLATE_MODEL, "translation", None, translate.warm)
         for c in served:
+            if searched is not None and c.name not in searched:
+                continue                    # not the last question's: loads when a question asks
             try:
                 mode = embed_mode(c)
             except Exception:   # noqa: BLE001 — the file's word then
@@ -1015,7 +1049,7 @@ class Memory:
     def margin(self, now: float) -> tuple[int, bool]:
         """(the working margin, whether it was measured): the peak of the
         samples in the last MARGIN_WINDOW_S, else DEFAULT_MARGIN."""
-        recent = [v for t, v in self.peaks.items() if t + MARGIN_BUCKET_S > now - MARGIN_WINDOW_S]
+        recent = [v for t, v in self.peaks.items() if t + room_timings.get("keeper_margin_bucket_s") > now - room_timings.get("keeper_margin_window_s")]
         return (max(recent), True) if recent else (DEFAULT_MARGIN, False)
 
     def penalty_now(self, now: float) -> int:
@@ -1023,7 +1057,7 @@ class Memory:
         last eviction."""
         if not self.penalty or self.penalty_at is None:
             return 0
-        halvings = int(max(0.0, now - self.penalty_at) // PENALTY_HALVING_S)
+        halvings = int(max(0.0, now - self.penalty_at) // room_timings.get("keeper_penalty_halving_s"))
         return self.penalty >> halvings if halvings < 63 else 0
 
     def as_json(self) -> dict[str, Any]:
@@ -1217,10 +1251,10 @@ def _note_rested(keys: Iterable[tuple[str, str]], used: Mapping[tuple[str, str],
     from app.engines import model_load
     for key in keys:
         got = model_load.steady_vram(*key)
-        if got is None or got[1] < AT_REST_S:
+        if got is None or got[1] < room_timings.get("at_rest_s"):
             continue
         last = used.get(key)
-        if last is not None and now - last < AT_REST_S:
+        if last is not None and now - last < room_timings.get("at_rest_s"):
             continue                       # asked a moment ago: its context may be live
         _rested[key] = got[0]
 
@@ -1343,9 +1377,9 @@ class Plan:
     def says(self) -> str:
         if self.line is None:
             return "no budget: the card was never read, so every model of the set is preloaded as before"
-        how = (f"measured over {MARGIN_WINDOW_S / 3600:.0f} h" if self.measured else
+        how = (f"measured over {room_timings.get('keeper_margin_window_s') / 3600:.0f} h" if self.measured else
                "the default: nothing measured in the last "
-               f"{MARGIN_WINDOW_S / 3600:.0f} h")
+               f"{room_timings.get('keeper_margin_window_s') / 3600:.0f} h")
         pen = f" − {self.penalty // MIB:,} MiB for evictions" if self.penalty else ""
         return (f"the budget is {max(0, self.budget) // MIB:,} MiB for weights (the {self.threshold:.2f} "
                 f"line {self.line // MIB:,} MiB − growth {self.margin // MIB:,} MiB, {how} − the shared "
@@ -1643,7 +1677,7 @@ def _settling(now: float | None = None) -> bool:
     at = float(last.get("at") or 0)
     now = time.time() if now is None else now
     return (last.get("state") in PRELOADING_MODES and prev.get("state") not in PRELOADING_MODES
-            and 0 <= now - at < SETTLE_S)
+            and 0 <= now - at < room_timings.get("keeper_settle_s"))
 
 
 def _remember(want: list[Resident]) -> Memory:
@@ -1759,10 +1793,10 @@ def _remember(want: list[Resident]) -> Memory:
         if card is not None and card[0] != mem.total:
             mem.total = card[0]
         if sample is not None:
-            b = int(now // MARGIN_BUCKET_S * MARGIN_BUCKET_S)
+            b = int(now // room_timings.get("keeper_margin_bucket_s") * room_timings.get("keeper_margin_bucket_s"))
             if sample > mem.peaks.get(b, -1):
                 mem.peaks[b] = sample
-        for b in [b for b in mem.peaks if b + MARGIN_BUCKET_S <= now - MARGIN_WINDOW_S]:
+        for b in [b for b in mem.peaks if b + room_timings.get("keeper_margin_bucket_s") <= now - room_timings.get("keeper_margin_window_s")]:
             del mem.peaks[b]
         changed = json.dumps(mem.as_json(), sort_keys=True) != before_json
         snapshot = mem.copy()
@@ -1830,7 +1864,7 @@ def _penalize(r: Resident, stayed_s: float) -> None:
     _say("info", f"resident: the budget shrank by {size // MIB:,} MiB: {r.model} was evicted "
                  f"{stayed_s / 60:.0f} min after its load ({_tier_says(tier_of(r)[0])}) — the penalty "
                  f"on the margin is {total // MIB:,} MiB, halved after each "
-                 f"{PENALTY_HALVING_S / 3600:.0f} h without another such eviction")
+                 f"{room_timings.get('keeper_penalty_halving_s') / 3600:.0f} h without another such eviction")
 
 
 def _due(r: Resident, now: float) -> bool:
@@ -1852,23 +1886,23 @@ def _due(r: Resident, now: float) -> bool:
     # what a question, a load's room, a change of mode or a gate unloaded is
     # in the node's record (app/engines/own_unloads.py), read outside the lock
     own = None
-    if stayed is not None and stayed < REEVICTED_WITHIN_S:
+    if stayed is not None and stayed < room_timings.get("keeper_reevicted_within_s"):
         from app.engines import own_unloads
-        own = own_unloads.since(r.key, stayed + OWN_UNLOAD_SLACK_S)
+        own = own_unloads.since(r.key, stayed + room_timings.get("keeper_own_unload_slack_s"))
     with _lock:
         if t.warmed_at is not None:
             stayed = now - t.warmed_at
             t.warmed_at = None
             if own is not None:
                 pass                               # Louise's own doing: no strike, and due as it was
-            elif stayed < REEVICTED_WITHIN_S:
+            elif stayed < room_timings.get("keeper_reevicted_within_s"):
                 t.strikes += 1
-                wait = min(BACKOFF_FIRST_S * 2 ** (t.strikes - 1), BACKOFF_CAP_S)
+                wait = min(room_timings.get("keeper_backoff_first_s") * 2 ** (t.strikes - 1), room_timings.get("keeper_backoff_cap_s"))
                 t.next_try = now + wait
                 said = (f"resident: {r.model} — {r.says()} — off the card again {stayed / 60:.0f} min "
                         f"after its load: space is claimed, so it is not loaded again for "
                         f"{wait / 60:.0f} min (back-off {t.strikes}, at most "
-                        f"{BACKOFF_CAP_S / 3600:.0f} h; {_tier_says(tier_of(r)[0])})")
+                        f"{room_timings.get('keeper_backoff_cap_s') / 3600:.0f} h; {_tier_says(tier_of(r)[0])})")
                 evicted = stayed
             else:
                 t.strikes = 0
@@ -1953,7 +1987,8 @@ def beat(served: Iterable[Any], *, embed_mode: Callable[[Any], str], state: str 
     global _last, _last_why, _out_said, _over_card_said
     sw = switches()
     ok, why = preloads(state)
-    want = wanted(served, embed_mode=embed_mode, sw=sw, embeds=node_embeds(state)) if ok else []
+    want = wanted(served, embed_mode=embed_mode, sw=sw, embeds=node_embeds(state),
+                  searched=selected()) if ok else []
     by_key = {r.key: r for r in want}
     with _lock:
         before = dict(_last)
@@ -2106,7 +2141,7 @@ def _resumed_at() -> float | None:
     last, prev = hist[-1], hist[-2]
     at = float(last.get("at") or 0)
     if (last.get("state") in PRELOADING_MODES and prev.get("state") not in PRELOADING_MODES
-            and 0 <= time.time() - at < SETTLE_S):
+            and 0 <= time.time() - at < room_timings.get("keeper_settle_s")):
         return at
     return None
 
@@ -2124,7 +2159,7 @@ def holds_embedding(started: float, now: float | None = None) -> str | None:
     started."""
     t = time.monotonic() if now is None else now
     since = t - started
-    recent = since < START_HOLD_S
+    recent = since < room_timings.get("keeper_start_hold_s")
     try:
         resumed_at = _resumed_at()
     except Exception:   # noqa: BLE001 — a history that does not read holds nobody
@@ -2139,7 +2174,7 @@ def holds_embedding(started: float, now: float | None = None) -> str | None:
     if not ok:
         return None                       # this mode preloads nothing: nothing to wait for
     if _first_beat is None:
-        if since < FIRST_BEAT_WAIT_S:
+        if since < room_timings.get("keeper_first_beat_wait_s"):
             return (f"the keeper has not made its first beat yet ({since:.0f} s after the worker's start): "
                     f"it loads its resident models first")
         return None
@@ -2149,7 +2184,7 @@ def holds_embedding(started: float, now: float | None = None) -> str | None:
         # starts its loads only at its next beat. Until it has beaten once
         # SINCE the resume, nothing says whether loads are coming
         waited = time.time() - resumed_at
-        if waited < FIRST_BEAT_WAIT_S:
+        if waited < room_timings.get("keeper_first_beat_wait_s"):
             return (f"the keeper has not made a beat since the node's resume ({waited:.0f} s ago): "
                     f"it loads its resident models first")
         return None
@@ -2269,7 +2304,7 @@ def _warm_all(items: list[Resident], stop: Callable[[], bool]) -> None:
                 # victims every two minutes
                 t.warmed_at = None
                 t.fails += 1
-                t.next_try = _now() + min(RETRY_UNLOADED_S * 2 ** (t.fails - 1), BACKOFF_CAP_S)
+                t.next_try = _now() + min(room_timings.get("keeper_retry_unloaded_s") * 2 ** (t.fails - 1), room_timings.get("keeper_backoff_cap_s"))
             else:
                 t.warmed_at = _now()
                 t.fails = 0
@@ -2291,7 +2326,7 @@ def _make_room_shown(want: list[Resident]) -> dict[str, Any]:
             "context_reserve_mib": CONTEXT_RESERVE // MIB,
             "over_the_card_at_most_mib": None if over_max is None else over_max // MIB,
             "says": ("EMBED MODE (operator, 2026-12-02): a load unloads the models not really used in the last "
-                     f"{model_evict.RECENT_S / 60:.0f} min, oldest first; what is still short pages — the models "
+                     f"{room_timings.get('embed_recent_s') / 60:.0f} min, oldest first; what is still short pages — the models "
                      "used more recently stay loaded, the driver moving their idle memory to the host — never "
                      "beside work, never past the host's floor; the keeper preloads the embedders of the "
                      "collections embedding all, and nothing else (operator, 2026-12-17); idle past the line, "
@@ -2388,6 +2423,36 @@ def served_now() -> tuple[list[Any], dict[str, str]]:
     return served, out
 
 
+#: the whole set, read from the files, kept this long (a stale hit names a role a
+#: moment old: the order it serves is re-read at the next room, never wrong for long)
+WHOLE_SET_TTL_S = 10.0
+_whole_read: list[Any] = [0.0, []]
+
+
+def whole_set() -> list[Resident]:
+    """EVERY MODEL THE NODE'S FILES NAME, WITH ITS ROLES, whatever the mode and
+    the selection — for the room's order (app/engines/room_order.py), in any
+    process: the web makes a question's room where no beat runs, and
+    `current` is the worker's keeper's alone. The keeper's set where this
+    process beats; else the files', as `show` reads them. [] unread."""
+    with _lock:
+        if _last:
+            return list(_last.values())
+    now = time.monotonic()
+    if _whole_read[1] and now - _whole_read[0] < WHOLE_SET_TTL_S:
+        return list(_whole_read[1])
+    try:
+        from app.hold import effective_config
+        served, _not = served_now()
+        modes = {c.name: _mode_shown(effective_config, c) for c in served}
+        got = wanted(served, embed_mode=lambda c: modes[c.name], sw=switches(), embeds=True,
+                     embedders_only=False, searched=None)
+    except Exception:   # noqa: BLE001 — unread: no role known
+        got = []
+    _whole_read[0], _whole_read[1] = now, list(got)
+    return list(got)
+
+
 def show() -> dict[str, Any]:
     """`louise node resident show`: the switches as the node reads them, the
     mode and whether it preloads, the budget — the line, the margin
@@ -2407,7 +2472,8 @@ def show() -> dict[str, Any]:
     ok, why = preloads(state)
     served, not_served = served_now()
     modes = {c.name: _mode_shown(effective_config, c) for c in served}
-    want = wanted(served, embed_mode=lambda c: modes[c.name], sw=sw, embeds=node_embeds(state))
+    want = wanted(served, embed_mode=lambda c: modes[c.name], sw=sw, embeds=node_embeds(state),
+                  searched=selected())
     holders = {(p["server"], p["model"]): sorted(p["holders"]) for p in model_pins.status()["pins"]}
     for r in want:
         model_load.loaded_models(r.server)       # this process's own reading: the sizes of what is loaded
@@ -2437,7 +2503,7 @@ def show() -> dict[str, Any]:
                      time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(pl.last_used)),
                      "pinned": model_pins.read_pinned(r.server, r.model),
                      "holders": holders.get(r.key, [])})
-    samples = sum(1 for t in mem.peaks if t + MARGIN_BUCKET_S > now - MARGIN_WINDOW_S)
+    samples = sum(1 for t in mem.peaks if t + room_timings.get("keeper_margin_bucket_s") > now - room_timings.get("keeper_margin_window_s"))
     out: dict[str, Any] = {
         "file": str(platform_config.platform_path()),
         "rule": "operator, 2026-11-08: \"It applies to any collection, on demand or all embedding "
@@ -2452,10 +2518,10 @@ def show() -> dict[str, Any]:
                    "line_mib": None if p.line is None else p.line // MIB,
                    "margin_mib": p.margin // MIB,
                    "margin": (f"measured: the peak of {samples} sample period(s) of "
-                              f"{MARGIN_BUCKET_S / 60:.0f} min in the last {MARGIN_WINDOW_S / 3600:.0f} h"
+                              f"{room_timings.get('keeper_margin_bucket_s') / 60:.0f} min in the last {room_timings.get('keeper_margin_window_s') / 3600:.0f} h"
                               if p.measured else
                               f"the default {DEFAULT_MARGIN // MIB:,} MiB: nothing measured in the last "
-                              f"{MARGIN_WINDOW_S / 3600:.0f} h"),
+                              f"{room_timings.get('keeper_margin_window_s') / 3600:.0f} h"),
                    "context_budget_mib": p.reserve // MIB,
                    "context_budget": (f"{p.reserve // MIB:,} MiB kept beside the weights for the shared "
                                       f"context the on-demand models draw on (operator, 2026-11-24): "
@@ -2465,7 +2531,7 @@ def show() -> dict[str, Any]:
                    "penalty": (f"{p.penalty // MIB:,} MiB for the reclaimer's evictions of preloaded models, "
                                f"the last at "
                                f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(mem.penalty_at or 0))}; "
-                               f"halved after each {PENALTY_HALVING_S / 3600:.0f} h without another"
+                               f"halved after each {room_timings.get('keeper_penalty_halving_s') / 3600:.0f} h without another"
                                if p.penalty else "none: no preloaded model evicted lately"),
                    "budget_mib": None if p.budget is None else max(0, p.budget) // MIB,
                    "taken_mib": sum(pl.counted for pl in p.placed if pl.fits and not pl.over) // MIB,

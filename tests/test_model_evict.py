@@ -143,34 +143,76 @@ def _known(**mib: int) -> None:
 
 # ---- the order -------------------------------------------------------------------
 
-def test_the_order_is_oldest_real_use_first_never_used_first_of_all():
+def test_eligible_says_which_may_go_and_victims_take_the_fewest_in_the_room_s_order():
+    """`eligible` filters by the constraints and orders nothing (docs/notes/room-order.md §4.1: the
+    order is room_order's alone); `victims` takes the fewest, in that order."""
+    from app.engines import room_order
     loaded = [model_evict.Loaded("chat", 7_000, NOW - 60), model_evict.Loaded("omnivoice", 1_700, NOW - 9 * H),
               model_evict.Loaded("medcpt", 400, None), model_evict.Loaded("qwen3-4b", 2_900, NOW - 5 * H),
               model_evict.Loaded("busy", 4_000, None, busy=True)]
-    assert [v.model for v in model_evict.eligible(loaded, NOW)] == ["medcpt", "omnivoice", "qwen3-4b", "chat"]
-    assert [v.model for v in model_evict.eligible(loaded, NOW - 6 * H)] == ["medcpt", "omnivoice"], \
+    assert [v.model for v in model_evict.eligible(loaded, NOW)] == ["chat", "omnivoice", "medcpt", "qwen3-4b"]
+    assert [v.model for v in model_evict.eligible(loaded, NOW - 6 * H)] == ["omnivoice", "medcpt"], \
         "only what was used before the horizon"
     assert model_evict.eligible(loaded, None) == [], "a never-used model makes no one give way"
-    assert [v.model for v in model_evict.victims(loaded, need=2_000, free=0, horizon=NOW)] == \
-        ["medcpt", "omnivoice"], "the fewest, in the order"
+    order = [v for v in room_order.plan("", model_evict.eligible(loaded, NOW), question=True).order]
+    first, freed = [], 0
+    for v in order:
+        first.append(v.model)
+        freed += v.size
+        if freed >= 2_000:
+            break
+    assert [v.model for v in model_evict.victims(loaded, need=2_000, free=0, horizon=NOW)] == first, \
+        "the fewest, in the room's order"
     assert model_evict.victims(loaded, need=1_000, free=1_000, horizon=NOW) == []
     assert model_evict.victims(loaded, need=99_000, free=0, horizon=NOW) is None
 
 
-# ---- (a) the oldest real use goes first ------------------------------------------
+# ---- (a) the room's order (app/engines/room_order.py) ------------------------------
 
-def test_the_unpinned_model_with_the_oldest_real_use_is_unloaded_first(card, monkeypatch):
-    """The night of 2026-11-16, in small: MADLAD used 5 min ago must not go
-    while omnivoice and qwen3-4b sat unused for hours."""
+def _roles(**roles: str) -> None:
+    """Models of the resident set with their roles (`model=role`)."""
+    with resident._lock:
+        resident._last = {(S, m.replace("_", "-")): resident.Resident(S, m.replace("_", "-"), (role,))
+                          for m, role in roles.items()}
+
+
+def _costs(monkeypatch, **cold_s: float) -> None:
+    """Measured cold costs, seconds (app/model_costs.json)."""
+    from app.engines import room_order
+    monkeypatch.setattr(room_order, "_table", lambda: {m.replace("_", "-"): {"cold": v} for m, v in cold_s.items()})
+
+
+def test_what_is_needed_soon_stays_and_the_rest_goes_by_its_cost_per_gib(card, monkeypatch):
+    """The night of 2026-11-16, in small, under the room's order (docs/notes/room-order.md
+    §4.3): MADLAD, used 5 min ago, and the chat model are needed soon (custom mode: the
+    question's path) and stay; of the others, the lowest GreedyDual-Size H goes first —
+    with no rise of L yet, the cheapest to bring back per GiB: qwen3-4b (16.0 s / 2.8 GiB)
+    before omnivoice (10.9 s / 1.7 GiB), and alone it makes the room."""
     r = card({"louise-translate-madlad": 8_000, "omnivoice-cpp": 1_700, "vega-qwen3-embedding-4b": 2_900,
               "louise-chat": 7_300}, extra_mib=11_000)              # 30,900 used: 123 MiB under the line
     _used(louise_translate_madlad=5 / 60, omnivoice_cpp=9, vega_qwen3_embedding_4b=5, louise_chat=0.1)
+    _roles(louise_translate_madlad="translation", louise_chat="chat", vega_qwen3_embedding_4b="encoder")
+    _costs(monkeypatch, omnivoice_cpp=10.87, vega_qwen3_embedding_4b=16.0, louise_translate_madlad=8.0,
+           louise_chat=39.7)
     _known(vega_dar_legal_it=2_300)
     out = model_evict.make_room_for(S, "vega-dar-legal-it", horizon=NOW)
-    assert out.fits is True and r.unloaded == ["omnivoice-cpp", "vega-qwen3-embedding-4b"]
+    assert out.fits is True and r.unloaded == ["vega-qwen3-embedding-4b"]
     assert "louise-translate-madlad" in r.models and "louise-chat" in r.models
     line = [t for t in card.said if t.startswith("card: unloaded")]
-    assert len(line) == 1 and "omnivoice-cpp (last used 9.0 h ago, 1,700 MiB)" in line[0]
+    assert len(line) == 1 and "vega-qwen3-embedding-4b (last used 5.0 h ago, 2,900 MiB, ~16.0 s back cold)" \
+        in line[0]
+
+
+def test_the_needed_soon_go_last_the_cheapest_first_and_the_biggest_last(card, monkeypatch):
+    """§16: "lo scarico per ultimo il più grosso". Only needed-soon models are left: the
+    cheapest to bring back goes first, the 35B last by its own cost, not its name."""
+    r = card({"louise-translate-madlad": 8_000, "louise-chat": 20_000}, extra_mib=2_000)
+    _used(louise_translate_madlad=1, louise_chat=1)
+    _roles(louise_translate_madlad="translation", louise_chat="chat")
+    _costs(monkeypatch, louise_translate_madlad=8.0, louise_chat=39.7)
+    _known(big=8_000)
+    assert model_evict.make_room_for(S, "big", horizon=NOW).fits is True
+    assert r.unloaded == ["louise-translate-madlad"], "MADLAD (8.0 s) before the chat model (39.7 s)"
 
 
 def test_a_model_never_used_goes_before_one_used(card, monkeypatch):
@@ -320,7 +362,7 @@ def test_a_pinned_model_is_never_unloaded(card, monkeypatch):
     _known(louise_chat=3_000)
     assert model_evict.make_room_for(S, "louise-chat", horizon=NOW).fits is True
     assert r.unloaded == ["omnivoice-cpp"], "nemotron (held) and rerank-bge (LocalAI's pin) stay"
-    assert r.calls["pin"] == 1 + 1, "rerank-bge's pin read, then omnivoice's — one per victim tried"
+    assert r.calls["pin"] <= 2, "one pin read per victim tried, in the order, never one per model loaded"
     _known(more=9_000)
     assert model_evict.make_room_for(S, "more", horizon=NOW).fits is False
     assert "vega-nemotron" in r.models and "rerank-bge" in r.models
@@ -385,6 +427,7 @@ def test_a_cold_load_makes_its_room_with_its_own_system_read(card, monkeypatch):
     request may take the room of any older use."""
     r = card({"omnivoice-cpp": 1_700, "louise-chat": 7_300}, extra_mib=22_000)
     _used(omnivoice_cpp=9, louise_chat=0.01)
+    _roles(louise_chat="chat")                                       # needed soon: the room's last resort
     _known(vega_bge_m3=1_500)
     loads = []
     model_load.ensure_loaded(S, "vega-bge-m3", lambda bound: loads.append(1), caller="query embedding",

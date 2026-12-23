@@ -78,6 +78,7 @@ from ..rage import fetch_progress
 from ..store import live_counts
 from ..hold import status as status_mod
 from ..node import collection_card
+from ..engines import room_timings
 
 TEMPLATES = Jinja2Templates(directory=str(APP_DIR / "templates"))
 
@@ -1493,6 +1494,18 @@ def _question_collections(names: list[str] | None) -> list:
         return []
 
 
+def _note_scope(cols: list) -> None:
+    """The collections this question searches, recorded for the keeper
+    (app/store/node_state.py `set_last_question_scope`). A record not written
+    costs the next preload, never the question."""
+    from ..store import node_state
+    try:
+        node_state.set_last_question_scope(c.name for c in cols)
+    except Exception as e:   # noqa: BLE001
+        print(f"{time.strftime('%H:%M:%S')} [web warn:ask] the question's collections not recorded for the "
+              f"keeper: {type(e).__name__}: {str(e)[:200]}", flush=True)
+
+
 def _say_search_timings(body: AskQueryBody, result: dict, what: str = "search") -> str:
     """ONE LINE PER ASK SEARCH, its steps in ms (München, 2026-11-09: a
     41-46 s search with at most one cold load, and nothing said where the
@@ -1599,6 +1612,9 @@ def _relay_search(job: relay.Job, body: AskQueryBody, admin: bool | None = None)
 def _relay_search_traced(job: relay.Job, body: AskQueryBody, trace) -> dict:
     from ..ask import question_card
     cols = _question_collections(body.collections)
+    # THE SELECTION IS THE LAST QUESTION'S (operator, 2026-12-23, "B"; docs/notes/room-order.md §4.5):
+    # in query mode the keeper preloads only these collections' query encoders and rerankers
+    _note_scope(cols)
     # the question's chain at its search: its stages' models kept by it (app/ask/question_chain.py)
     question_card.chain_search(job.owner, cols, speed=body.speed)
     question_card.before_search(cols, speed=body.speed)
@@ -1972,7 +1988,7 @@ def ask_active(starting: str | None = None):
     from ..rage import dispatch
     with dispatch.question():
         pass
-    out: dict[str, object] = {"linger_s": dispatch.QUESTION_LINGER_S}
+    out: dict[str, object] = {"linger_s": room_timings.get("question_linger_s")}
     if starting in STARTING:
         from ..ask import transcribe, warmup
         if starting == "mic":
