@@ -410,3 +410,24 @@ production path.
 - **Any collection, any improvement.** A change to the embedding path is
   measured as its feed before and after, each against its own replay, never
   against a benchmark on other texts.
+
+**One replay is not a baseline (2026-12-23, München's runs).** gutenberg-
+nemo, recorded 02:43–03:13Z with no walk: production 13,058 tok/s, its
+replay 15,430 (share 0.846), the card 41–43 % busy in production and 50 %
+in the replay. Then the first 400 requests of the same feed, replayed twice
+back to back with the node paused: 12,746 tok/s alone (the first after the
+pause, below its own production rate of 13,166) and 16,717 tok/s with a
+`GET /system` every 1.9 s beside it. The spread between two replays of the
+same requests (~27 %) is wider than the gap being chased (15 %), and the
+first run after a pause pays a warm-up. So: discard the first replay after a
+pause (or warm with a few hundred requests first), and alternate the two
+conditions at least three times each before reading a difference. What these
+runs did show, above the noise: a corpus walk beside the stream costs far
+more than anything else seen (EUR-Lex at 60 % of its replay during the
+19:35Z walk, against 85 % for gutenberg-nemo with none; the walks are monthly
+since 3d9058d), and `/system` polling does not slow the stream. LocalAI's
+host thread waits on the card most of the time (perf: >¾ in yield, clock and
+syscall paths; ggml/llama's own host work 3–4 %, IPC 0.84–1.01 whatever its
+SMT sibling does), while the card stays about half busy even alone: the
+submission pattern of the engine is the remaining lever, to be measured in
+the harness (`n_ubatch`, `parallel`, two processes), one setting at a time.
