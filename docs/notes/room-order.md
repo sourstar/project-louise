@@ -183,20 +183,24 @@ keeper's budget, the question card's roles and the room order read this one tabl
 | custom | the union of query's and embed's (custom is the node as before modes: both kinds of work run). B2 and B3 do not apply |
 | any | VAD and STT while the microphone is open (B1) |
 
-### 4.5 The selection, known to the node
+### 4.5 The selection, known to the node (operator, 2026-12-23: "B")
 
-The Ask page tells the node its chips whenever they change and when the page loads
-(`POST /ask/scope`). The node keeps each reader's selection in node.sqlite (state that survives a
-restart, like the node's mode: invariant 10's exception does not cover it, so it expires). Needed
-soon is the union of the selections that are live. The keeper preloads in query mode only:
-
-- the chat model;
-- MADLAD, by paging only;
-- the TTS;
-- the query encoders and rerankers of the selected collections.
-
-With no live selection, it preloads none of the query encoders: the first question loads its own
-(`load_ahead`). **How long a selection stays live is the operator's question, §8.**
+The selection is the LAST QUESTION's: the collections it searched, until the next question.
+- The question path writes them when its search starts (`node_state`, key `last_question_scope`).
+  It is a record of use, like the encoders' use record, not a setting: it survives a restart.
+  Invariant 10 is about settings.
+- The row in `app/collection_refs.toml` lets it follow a rename and end with a forget.
+- The page sends nothing. The earlier `POST /ask/scope`, its per-reader memory and its 12-hour
+  expiry (a94844bd) are removed.
+- The keeper preloads in query mode only:
+  - the chat model;
+  - MADLAD, by paging only;
+  - the TTS;
+  - the query encoders and rerankers of the last question's collections.
+- Before the first question, it preloads no query encoder. The first question loads its own
+  (`load_ahead`).
+- *Con, accepted with B:* after the reader changes collections, the next question meets the new
+  ones' encoders cold (15–22 s).
 
 ### 4.6 What a room line says
 
@@ -204,6 +208,57 @@ Each line names its moves and their costs, what was kept and by which rule. For 
 parked bge-m3 (~1.1 s to bring back), paged medcpt-query (~0.4 s); unloaded qwen3-4b (~16.0 s,
 not needed soon) for vega-nemotron-3-embed-1b — 1,840 MiB needed; kept the 35B (39.7 s, tier 1:
 a load that is no question's takes no room from a higher tier)". "Asked by" stays (§10.1).
+
+### 4.7 Every timing is the file's (operator, 2026-12-23: "make any hard coded timing configurable (i.e. K4 120s) for future tuning")
+
+Every timing that a room rule, the keeper, the question's chain or a mode switch reads becomes a key of a
+new `[room]` table in platform.toml. That table is desired state (invariant 10), read again on edit, with no
+restart. The table below names each key, today's constant (its default), and the rule it times.
+
+- One module, `app/engines/room_timings.py`, holds the keys. `get(key)` returns the file's value, or the
+  module constant named in the table. So the constant stays the one default, in one place, and a test
+  that sets it still holds.
+- The parsed file is read again at most once a second. Size and mtime decide only when to look again;
+  the content is what is read (CLAUDE.md, content identity).
+- A value must be a positive number of seconds. Anything else refuses the file, as every `[models]` key
+  does.
+- Not in the table: HTTP timeouts, cache lifetimes of reads, and log rate limits. They are about a
+  server's answer or a log, not about what stays on the card.
+
+**The tests:**
+- every key's constant exists and is read only through `get`;
+- 07 §7.8 lists every key with its default;
+- a file value reaches the rule (K4's 120 s set to 30 s drops a chain after 30 s);
+- a source scan of the room's modules refuses a new `*_S` constant that is not in the table.
+
+| key | default | rule | constant today |
+|---|---|---|---|
+| `chain_idle_s` | 120 | K4: a chain with no step is dropped | question_chain.CHAIN_IDLE_S |
+| `conversation_s` | 300 | K5, B3 | model_evict.CONVERSATION_S |
+| `embed_recent_s` | 1800 | K6, embed mode's 30-minute line | model_evict.RECENT_S |
+| `embed_late_s` | 120 | K14: a question's longer wait in embed mode | model_evict.EMBED_MODE_LATE_S |
+| `question_linger_s` | 300 | corpus work stays aside, and the keeper loads nothing, after a question's last step | dispatch.QUESTION_LINGER_S |
+| `embed_pin_idle_s` | 120 | an idle embed stage's encoder pin | worker_shared.PIN_IDLE_S |
+| `room_wait_s`, `room_poll_s` | 10, 0.5 | the wait for the card to show freed memory | model_evict.ROOM_WAIT_S, ROOM_POLL_S |
+| `work_wait_s`, `work_poll_s` | 30, 1 | a load that waits for work beside it | model_evict.WORK_WAIT_S, WORK_POLL_S |
+| `page_again_s` | 3600 | a model whose paged load failed gets its room by unloading | model_evict.PAGE_AGAIN_S |
+| `paging_held_s` | 600 | how long a page's promise of host memory holds | model_evict.PAGING_HELD_S |
+| `host_idle_s`, `leftover_again_s` | 60, 3600 | the host's claims on paged leftovers | model_evict.HOST_IDLE_S, LEFTOVER_AGAIN_S |
+| `park_bind_after_s` | 120 | a new process is stopped, not parked, until its run is bound | run_check.BIND_AFTER_S |
+| `park_refused_s` | 3600 | a refused park is not tried again | run_check.PARK_REFUSED_S |
+| `keeper_reevicted_within_s`, `keeper_retry_unloaded_s` | 600, 120 | the keeper's back-off | resident.REEVICTED_WITHIN_S, RETRY_UNLOADED_S |
+| `keeper_penalty_halving_s`, `keeper_settle_s` | 7200, 600 | the keeper's AIMD penalty | resident.PENALTY_HALVING_S, SETTLE_S |
+| `keeper_margin_window_s`, `keeper_margin_bucket_s` | 21600, 600 | the working margin's peak window | resident.MARGIN_WINDOW_S, MARGIN_BUCKET_S |
+| `keeper_start_hold_s`, `keeper_first_beat_wait_s` | 600, 120 | embedding waits for the keeper after a start | resident.START_HOLD_S, FIRST_BEAT_WAIT_S |
+| `at_rest_s` | 10 | a model's size is read at rest | resident.AT_REST_S, model_load.LOAD_REST_S |
+| `ahead_every_s`, `ahead_fast_s`, `ahead_slow_s`, `ahead_for_s` | 0.5, 10, 2, 60 | the question's load ahead | question_card.AHEAD_* |
+| `card_unload_retry_s`, `card_watch_every_s` | 2, 1 | the question card's give-back and watch | question_card.UNLOAD_RETRY_S, WATCH_EVERY_S |
+| `twin_room_wait_s`, `twin_room_poll_s` | 15, 0.5 | a gate twin's room | gate_twin.ROOM_WAIT_S, ROOM_POLL_S |
+| `mode_answer_wait_s`, `mode_room_poll_s`, `mode_wake_s` | 120, 5, 0.25 | the mode switch (W1) | worker_models.MODE_* |
+| `behind_grace_s` | 60 | a caller behind a load goes on | model_load.BEHIND_GRACE_S |
+
+`resident.AT_REST_S` and `model_load.LOAD_REST_S` are one figure today, kept in step by a comment. They
+become one key.
 
 ## 5. What it changes, by test
 
@@ -217,7 +272,7 @@ a load that is no question's takes no room from a higher tier)". "Asked by" stay
 | needed soon | embed mode: a full collection's encoder with no backlog goes before one with a backlog; custom mode unions both |
 | costs | a measured cost is read from `model_costs.json`; an unmeasured one is estimated and the line says so |
 | every path | `free_card`, `_lru_room`, the spec 3/4 room, `give_back_to_embedders` and `host_claims` follow `plan`'s order; no module but room_order sorts victims (a source scan) |
-| the selection | query mode preloads only the selected collections' query encoders and rerankers; none with no live selection; a selection expires |
+| the selection | query mode preloads only the last question's collections' query encoders and rerankers; none before the first question; the next question replaces it; it follows a rename and ends with a forget |
 | the incident | 12-23's sequence replayed: the 35B is loaded at the switch, and neither the in-flight corpus encoder nor bge-m3's preload unloads it |
 
 Every pre-existing test stays green, or is changed only where it holds a rule §3 names as
@@ -246,15 +301,8 @@ them again. Bélády's MIN (1966) for a known future, here only as a tie-break. 
 optimal choice over every subset (a knapsack). It pays with many candidates, and a card holds about
 ten.
 
-## 8. The operator's question
+## 8. Decided
 
-**What it is:** how long the node remembers which collections a reader selected on the Ask page.
-It uses that memory to decide which query encoders and rerankers to keep loaded in query mode.
-
-| choice | effect | pros | cons |
-|---|---|---|---|
-| **A. While the page is open, plus 12 h without a word from it** (recommended) | each open page states its chips; the union of the pages heard from in the last 12 h is needed soon | a reader who comes back in the morning finds their encoders loaded; a closed laptop does not hold the card for days | a reader who left keeps their encoders loaded up to 12 h; several readers' unions can be large |
-| B. Only the last question's selection, until the next question | needed soon = what the last question searched | the smallest set; no state per reader | a reader's first question after a change of chips meets its encoders cold (15–22 s) |
-| C. Until the reader changes it, no expiry | the selection is state, like the node's mode | never cold for a returning reader | invariant 10 lets only the node's mode, a paused collection and the mode of use survive a restart; this would be a fourth exception, and a reader who left holds the card forever |
-
-If the operator says nothing: A, 12 h.
+- **The selection** (operator, 2026-12-23, "B"): the last question's collections, until the next question
+  (§4.5).
+- **Every timing configurable** (operator, the same message): §4.7.
