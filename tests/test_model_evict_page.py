@@ -882,10 +882,17 @@ def test_a_question_s_own_models_go_last_the_one_needed_furthest_first():
     """Belady's MIN (1966): the chain makes the future known (operator, 2026-12-10)."""
     L = model_evict.Loaded
     loaded = [L("b", 1, NOW - H), L("c", 1, NOW - H), L("a", 1, NOW - 2 * H), L("d", 1, NOW - 3 * H, busy=True)]
-    order = [v.model for v in model_evict.eligible(loaded, NOW, preempt=True, next_use={"b": 1, "c": 3}.get)]
-    assert order == ["a", "d", "c", "b"], "those no question needs first (idle before busy), then the furthest"
-    assert [v.model for v in model_evict.eligible(loaded, NOW, preempt=True)] == ["a", "b", "c", "d"], \
-        "without a chain: the oldest use first, as before"
+    from app.engines import room_order
+
+    def order(**kw):
+        return [v.model for v in room_order.plan(S, model_evict.eligible(loaded, NOW, preempt=True), question=True,
+                                                 query=True, series=[], current=[], mode="query", scope=set(),
+                                                 **kw).order]
+    # the order is the room's (docs/notes/room-order.md §4.3): a chain's models are needed soon, after the rest;
+    # between equal costs, the one needed furthest ahead first (Bélády)
+    assert order(next_use={"b": 1, "c": 3}.get) == ["a", "d", "c", "b"], \
+        "those no question needs first (idle before busy), then the furthest"
+    assert order() == ["a", "b", "c", "d"], "without a chain: H, then idle before busy"
 
 
 def test_a_question_s_own_model_gives_way_only_by_parking_while_the_host_can_take_a_page(query):
@@ -975,14 +982,16 @@ def _over(embed, **kw) -> Runner:
     return r
 
 
-def test_in_embed_mode_the_idle_non_embedders_give_the_card_back_oldest_first(embed):
+def test_in_embed_mode_the_idle_non_embedders_give_the_card_back_in_the_room_s_order(embed):
     """The B70's hang: "a full card in embed mode with a 9.7 GB non-encoder"
-    (2026-12-14, 12-15). The embedder, idle for 9 h, is never touched."""
+    (2026-12-14, 12-15). The embedder, idle for 9 h, is never touched. In embed mode none of
+    them is needed soon: they go by GreedyDual-Size, the cheapest to bring back per GiB first
+    (docs/notes/room-order.md §4.3), until the room is covered."""
     r = _over(embed)
     gone = model_evict.give_back_to_embedders(S, why="corpus work resumes after a question")
-    assert gone == ("omnivoice-cpp", "louise-chat") and r.unloaded == ["omnivoice-cpp", "louise-chat"], \
-        "oldest use first, until the 3,376 MiB are covered"
-    assert "vega-qwen3-embedding-4b" in r.models and "louise-translate-madlad" in r.models
+    assert gone == ("louise-translate-madlad",) and r.unloaded == ["louise-translate-madlad"], \
+        "MADLAD alone covers the 3,376 MiB, at the lowest cost per GiB"
+    assert "vega-qwen3-embedding-4b" in r.models and "louise-chat" in r.models and "omnivoice-cpp" in r.models
     said = [s for s in embed.said if "gave the embedders their card back" in s]
     assert len(said) == 1 and "3,376 MiB over its 0.95 line" in said[0] and "operator, 2026-12-17" in said[0]
     assert model_evict.give_back_to_embedders(S, why="again") == (), "under the line: nothing"

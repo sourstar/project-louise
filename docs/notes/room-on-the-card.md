@@ -79,6 +79,8 @@ s later, against 7.5–8.7 s after an unload; the 35B 1.3–1.8 s; memory comes
 back at 2.4–3.4 GiB/s; two rounds without an error, a 30-minute loop never
 run.
 
+*Amended 2026-12-23: the order in which models give their room is docs/notes/room-order.md (R1); where this says otherwise, that note stands.*
+
 What the rule is careful about, each from a measurement or a review:
 - **the keeper's preloads keep today's unload** (the architecture session:
   a preload is never urgent and must not push what is in use off the card);

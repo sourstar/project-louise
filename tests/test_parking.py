@@ -595,11 +595,15 @@ def test_a_settings_write_that_is_not_answered_is_not_sent_again_at_each_beat(no
 def test_the_host_under_its_floor_takes_its_memory_back_from_the_parked_model_used_longest_ago(node, monkeypatch):
     """LocalAI never stops a parked model by itself, and checks the floor
     only when it parks: the parse pool's room comes before a quick return.
-    One a beat; never while the host is above the floor; never a pinned one."""
+    One a beat; never while the host is above the floor; never a pinned one.
+    The parked models go in the room's order: "used longest ago" as
+    GreedyDual-Size's ageing — dar's use is older than L's rise, bge-m3's is not."""
+    from app.engines import room_order
     floor = platform_config.load().models.page_floor_gib * GIB
     r = node({"vega-bge-m3": 2_000, "vega-dar": 2_300, "louise-chat": 7_000}, parks=["vega-bge-m3", "vega-dar"])
     r.parked.update({"vega-bge-m3": 1_700, "vega-dar": 2_000})
     _used(vega_bge_m3=1, vega_dar=9)
+    monkeypatch.setattr(room_order, "inflation", lambda: [(time.time() - 5 * 3600, 100.0)])
     model_load.loaded_models(S, 0.0)
     monkeypatch.setattr(model_evict, "host_available", lambda: floor + GIB)
     assert model_evict.host_claims([S]) == [] and r.asked == []

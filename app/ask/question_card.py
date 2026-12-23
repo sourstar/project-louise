@@ -22,24 +22,23 @@ module is what the card does about it, on both sides:
 
 - THE WEB (`before_search`, `after_search`): ON MEASURED ROOM ONLY
   (München's measurement of a2aaf67, 2026-11-09). Before the search the
-  text-to-speech model goes only if the query encoders cannot fit even with
-  what the question does not use given back (spec 3). After it the answer's
+  text-to-speech model goes in its place in the room's order (spec 3, as
+  amended below). After it the answer's
   missing models are loaded behind, in the order the answer meets them —
   chat, the translation model (under Speed too since 2026-12-12), text to
   speech, the rerankers (under Speed, Speed's own:
   `collections.reranker_used`) — and a query encoder goes only if they
-  need its room, the largest first (spec 4).
+  need its room, in the room's order (spec 4, as amended below).
 
-THE OLDEST REAL USE GOES FIRST (operator, 2026-11-16: "some embedders have
-not been used in a long time; those ones shall always be evincted instead of
-the ones that are actively used, either for embedding of for querying";
-app/engines/model_evict.py). Before either spec's own victim — the voice before the
-search, the largest query encoder after it — the room is made from the
-loaded models the question does not use, last really used longest ago
-first. The question's query encoders were used seconds ago, so by that rule
-they are the last to go; the spec's order applies only where nothing used
-longer ago can give the room. Where it changes spec 4 ("a query encoder goes
-only if they need its room, the largest first"), the operator's rule wins.
+THE ROOM'S ORDER (docs/notes/room-order.md, 2026-12-23, replacing each
+spec's own victim — the voice before the search, the largest query encoder
+after it). Every room this module makes asks app/engines/room_order.py:
+what is not needed soon first, by GreedyDual-Size (the operator's
+2026-11-16 rule, "some embedders have not been used in a long time; those
+ones shall always be evincted", as its ageing), then the needed soon, the
+cheapest to bring back first and the biggest last. The voice is a
+candidate before the search like any model the search does not use; after
+it, the query encoders go in that order, only as many as the room needs.
 
 AHEAD OF THE STAGE (`load_ahead`; operator, 2026-11-24: "I want the
 preemptive model load to be implemented"). The moment a question is asked
@@ -50,8 +49,8 @@ the search (4–5 query encoders at 5–14 s each: 24–32 s of a search, Münch
 2026-11-09) and the reranker's inside it too. Now they are loaded AHEAD, at
 once, in the order the question meets them, each as soon as the card has
 MEASURED room for it under the reclaimer's line. The room is made first,
-once, from the loaded models the question does NOT use, the oldest real use
-first — the rule above, for as much of the plan as they can give — and
+once, from the loaded models the question does NOT use, in the room's order
+— the rule above, for as much of the plan as they can give — and
 NEVER from a model the question uses: what does not fit yet waits for the
 room the worker is giving back, and nothing later goes before it. The
 evictions among the question's own models stay where they were
@@ -157,10 +156,33 @@ def _give_back(server: str, model: str) -> bool:
     return model_evict.give_back(server, v)[0] != model_evict.KEPT
 
 
+def _in_order(keys: Iterable[tuple[str, str]], busy: dict[str, float] | None = None) -> list[tuple[str, str]]:
+    """`keys` (server, model) in THE ROOM'S ORDER for a person's question
+    (app/engines/room_order.py; docs/notes/room-order.md §4.1): what is not
+    needed soon first, by GreedyDual-Size, then the needed, the cheapest to
+    bring back first and the biggest last; idle before busy within each. The
+    order unread: as given."""
+    from app.engines import model_evict, model_use, room_order
+    keys = list(keys)
+    try:
+        use = model_use.last_used()
+        busy = busy or {}
+        out: list[tuple[str, str]] = []
+        for server in sorted({s for s, _m in keys}):
+            loaded = [model_evict.Loaded(m, max(model_load.size_vram(s, m) or 0, 1), use.get((s, m)),
+                                         busy=busy.get(m, 0.0) > BUSY_CPU_PERCENT)
+                      for s, m in keys if s == server]
+            out += [(server, v.model) for v in room_order.plan(server, loaded, question=True).order]
+        return out
+    except Exception:   # noqa: BLE001 — as given
+        return keys
+
+
 def free_card(want: Iterable[Any], *, question: Callable[[], bool] = _question_now,
               sleep: Callable[[float], None] = time.sleep) -> list[str]:
     """Unload the corpus encoders of `want` that are on the card and not
-    pinned, idle first (`model_load.activity`), each busy one asked again up
+    pinned, in the room's order (`_in_order`: idle before busy, by
+    `model_load.activity`), each busy one asked again up
     to UNLOAD_TRIES times while the question lasts. Returns the models
     unloaded. Never raises."""
     todo = []
@@ -184,7 +206,8 @@ def free_card(want: Iterable[Any], *, question: Callable[[], bool] = _question_n
             busy.update(model_load.activity(server) or {})
         except Exception:   # noqa: BLE001 — no activity read: the order is the set's
             pass
-    todo.sort(key=lambda r: busy.get(r.model, 0.0) > BUSY_CPU_PERCENT)
+    place = {k: i for i, k in enumerate(_in_order([(r.server, r.model) for r in todo], busy))}
+    todo.sort(key=lambda r: place.get((r.server, r.model), len(place)))
     done: list[str] = []
     t0 = time.monotonic()
     for attempt in range(UNLOAD_TRIES):
@@ -323,15 +346,18 @@ def _free(server: str) -> int | None:
 
 
 def _lru_room(server: str, need: int, protect: set, for_what: str) -> bool:
-    """Whether `need` bytes were made to fit under the line by unloading the
-    loaded models the question does not use (`protect` stays), the OLDEST
-    REAL USE FIRST (app/engines/model_evict.py; operator, 2026-11-16: "some embedders
-    have not been used in a long time; those ones shall always be evincted
-    instead of the ones that are actively used"). The question's own query
-    encoders were used seconds ago: by this rule they are the last to go, so
-    only where nothing used longer ago can give the room does the spec's
-    own order (spec 3: the voice; spec 4: the largest query encoder) apply,
-    as before. Never raises."""
+    out = _lru_outcome(server, need, protect, for_what)
+    return bool(out is not None and out.fits)
+
+
+def _lru_outcome(server: str, need: int, protect: set, for_what: str) -> Any:
+    """`model_evict.make_room`'s Outcome for `need` bytes under the line,
+    given by the loaded models the question does not use (`protect` stays),
+    in THE ROOM'S ORDER (app/engines/room_order.py; docs/notes/room-order.md:
+    what is not needed soon first, by GreedyDual-Size, so a model idle for
+    hours goes before one used now — the operator's 2026-11-16 rule as its
+    ageing — then the needed, the cheapest to bring back first and the
+    biggest last). None where it cannot be told. Never raises."""
     try:
         from app.engines import model_evict
         # a busy model the question does not use gives way too (operator, 2026-12-07:
@@ -341,10 +367,10 @@ def _lru_room(server: str, need: int, protect: set, for_what: str) -> bool:
         # paged as it orders, never stopped by this room, which stops what it takes — item 3)
         keep = (set(protect) | (model_evict.question_asked(server, None) or set())
                 | question_chain.models())
-        return bool(model_evict.make_room(server, need=need, horizon=time.time(), for_what=for_what,
-                                          protect=keep, preempt=True).fits)
-    except Exception:   # noqa: BLE001 — the spec's order then
-        return False
+        return model_evict.make_room(server, need=need, horizon=time.time(), for_what=for_what,
+                                     protect=keep, preempt=True)
+    except Exception:   # noqa: BLE001 — not told: the search goes on as before
+        return None
 
 
 def _answer_models(collections: Iterable[Any], *, speed: bool
@@ -557,8 +583,8 @@ def _plan(collections: list[Any], *, speed: bool) -> list[tuple[str, tuple[str, 
 
 def _warm_ahead(key: tuple[str, str], warm: Callable[[], object]) -> None:
     """One load ahead. Its room was measured before it started, so the cold
-    load's own hook (`model_evict.before_load`: the oldest real use unloaded
-    until the model fits, the question's own models included) is told so
+    load's own hook (`model_evict.before_load`: the room's order, until the
+    model fits, the question's own models included) is told so
     and unloads nothing."""
     try:
         from app.engines import model_evict
@@ -729,24 +755,17 @@ def before_search(collections: Iterable[Any], *, speed: bool = False) -> str | N
         free = _free(server)
         if free is None:
             return None
-        used_by_question = set(_query_encoders(cols)) | {key for _r, key, _w in _answer_models(cols, speed=speed)}
-        # THE OLDEST REAL USE GIVES THE ROOM FIRST (operator, 2026-11-16;
-        # app/engines/model_evict.py): what the question does not use, last used
-        # longest ago first — before the voice, and before the reclaimer
-        if _lru_room(server, needs, used_by_question, "the search's own models"):
-            return None
+        # THE ROOM'S ORDER (docs/notes/room-order.md §4.1, replacing spec 3's own step): what the
+        # search does not use gives the room — the voice too, needed only for the reading, in its
+        # place in the order (needed soon: after every model that is not, by its cost to bring back)
         tts = _tts()
-        if tts is None:
-            return None
-        held = model_load.held_sizes(server, max_age_s=0.0) or {}
-        freeable = sum(b for m, (_pid, b) in held.items() if (server, m) not in used_by_question)
-        if needs <= free + freeable or _loaded(*tts) is not True or model_pins.read_pinned(*tts):
-            return None
-        if model_load.unload(*tts):
+        used_by_question = set(_query_encoders(cols)) | {key for role, key, _w in _answer_models(cols, speed=speed)
+                                                         if role != "text to speech"}
+        out = _lru_outcome(server, needs, used_by_question, "the search's own models")
+        if out is not None and tts is not None and tts[0] == server and tts[1] in out.unloaded:
             _say("info", f"question: {tts[1]} unloaded before the search — its query encoders need "
-                         f"{needs // 2**20:,} MiB, {max(0, free) // 2**20:,} MiB free under the line and "
-                         f"{freeable // 2**20:,} MiB held by models the question does not use; loaded "
-                         f"again for the reading")
+                         f"{needs // 2**20:,} MiB, {max(0, free) // 2**20:,} MiB free under the line; "
+                         f"loaded again for the reading")
             return tts[1]
     except Exception:   # noqa: BLE001 — the search goes on as before
         return None
@@ -783,20 +802,16 @@ def after_search(collections: Iterable[Any], *, speed: bool = False,
             need = None if free is None or any(z is None for z in sizes) else sum(sizes) - free
             if need is not None and need > 0 and _lru_room(
                     server, sum(sizes), {key for _r, key, _w in answer}, "the answer's models"):
-                need = 0                      # made from the models used longest ago
+                need = 0                      # made in the room's order
             from app.engines import model_evict
             # IN EMBED MODE A QUERY ENCODER IS AN EMBEDDER, AND STAYS (operator, 2026-12-17: "the embedders
             # have the priority"): the answer's models take what is idle, else wait (`late_s`)
             encoders = [] if model_evict.embed_mode() else [
                 (s, m) for s, m in _query_encoders(cols)
                 if _loaded(s, m) is True and not model_pins.read_pinned(s, m)]
-            encoders.sort(key=lambda k: -(model_load.size_vram(*k) or 0))
-            if need is not None and need > 0:
-                # the smallest one that gives the room alone, so the most stay
-                # for the next question; else the largest first
-                one = [k for k in encoders if (model_load.size_vram(*k) or 0) >= need]
-                if one:
-                    encoders = [one[-1]]
+            # THE ROOM'S ORDER (docs/notes/room-order.md §4.1, replacing spec 4's "the largest first"):
+            # the cheapest to bring back first and the biggest last, only as many as the room needs
+            encoders = _in_order(encoders)
             gone = []
             # A FINISHED STAGE'S MODEL IS NEVER STOPPED FOR BEING DONE (operator, 2026-12-10, item 3: "Both:
             # parked where possible, else paged"; app/ask/question_chain.py): with a person's question's chain

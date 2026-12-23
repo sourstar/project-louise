@@ -132,6 +132,14 @@ The callers are:
 (`give_back`, the park route, the unload, letting the driver page). None of them orders by itself
 any more. A test holds that no other module sorts victims.
 
+**As built (2026-12-23).** `plan(server, loaded, *, loading, question, next_use) -> Plan(order,
+kept, facts)`: the candidates the constraints left, in order, and what B2 kept, with why. The
+shortfall and the moves stay `make_room`'s: it walks the order, parks or stops, and defers with
+`Outcome.above` where B2 kept what the room needed. PAGE is not a per-model move: the driver
+pages, and `make_room` tries it first where the mode allows, as before. The host's floor
+(`host_pages`, which stopped "the largest first") follows the order too. A read that fails gives
+the smallest first and the biggest last, never a guess the other way.
+
 Not room-making, unchanged: the mode switch's unload of the old chat model (K11, worker_models),
 the unload of embedders no held collection names (worker_publish), and the describer's reload
 (read_run).

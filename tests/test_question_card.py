@@ -230,12 +230,15 @@ def test_under_quality_the_translation_model_is_part_of_the_search_s_room(monkey
     assert question_card.before_search(["gutenberg"], speed=True) == "omnivoice"
 
 
-def test_after_the_search_the_smallest_query_encoder_that_gives_the_room_alone_goes(monkeypatch, isolated_config):
+def test_after_the_search_the_query_encoders_go_in_the_room_s_order(monkeypatch, isolated_config):
+    """Spec 4's "the smallest that gives the room alone" is replaced (docs/notes/room-order.md
+    §4.1): the encoders go in the room's order, only as many as the room needs."""
     card = Card(loaded={"vega-4b", "bge-m3", "chat", "madlad", "rerank"}).install(monkeypatch)
     warmed = _answer_setup(monkeypatch, card)
     monkeypatch.setattr(resident, "_card", lambda: (32_656 * 2**20, 30_000 * 2**20))    # 1,023 MiB free
+    first = question_card._in_order([(S, "vega-4b"), (S, "bge-m3")])[0][1]
     question_card.after_search(["gutenberg"], background=False)
-    assert card.asked == ["bge-m3"] and "vega-4b" in card.loaded, "TTS's 2,200 needs 1,177 more: bge-m3 alone"
+    assert card.asked == [first], "TTS's 2,200 needs 1,177 more: the first in the order covers it alone"
     assert warmed == ["omnivoice"]
 
 

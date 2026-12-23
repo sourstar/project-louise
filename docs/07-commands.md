@@ -1715,9 +1715,11 @@ reader needs at the command line:
   peaks, at-rest and largest sizes, the card's total, the penalty — is
   kept in `state/resident-budget.json`, so a restart keeps it. The set
   fills the budget by priority, first-fit (one on the CPU at 0; one never
-  seen at the median of the set's known sizes): (1) chat, rerankers,
-  speech; (2) query encoders; (3) document encoders that differ from their
-  query encoder; (4) MADLAD — within a tier the most recently used first
+  seen at the median of the set's known sizes), by the ONE tier table the
+  room's order reads too (`resident.TIER_OF`; amended 2026-12-23,
+  docs/notes/room-order.md): (1) chat, translation (MADLAD), speech;
+  (2) query encoders, then rerankers; (3) document encoders and every
+  other model — within a tier the most recently used first
   (node.sqlite's `encoder_use`, which the translation model's requests now
   write too), the never used after them, smaller first. The loads run in
   that order, chat first. A model out of the budget is not preloaded: it
@@ -2978,11 +2980,22 @@ variable, a file, a log line or a message.
              preload_speech = true                      # the [speech] models preloaded the same way (operator,
              # 2026-11-08: "Chat, speech, rerankers, madlad are preloaded too"); false: loaded at their first use.
              # Paused or seed-only preloads neither. Either way nothing is unloaded for being idle — "only if
-             # space is claimed", by LocalAI's reclaimer, which evicts the least recently used (added 2026-11-08)
+             # space is claimed", and then in THE ROOM'S ORDER below (added 2026-11-08; amended 2026-12-23)
              make_room = "unload"   page_floor_gib = 12   page_over_gib = 3
              # HOW A LOAD THAT DOES NOT FIT THE CARD GETS ITS ROOM (added
-             # 2026-11-24, operator: "Extend page instead of unload to the dense models"). "unload" (the default,
-             # the rule of 2026-11-16): the model with the oldest real use is unloaded. "page": for a load WORK
+             # 2026-11-24, operator: "Extend page instead of unload to the dense models"). "unload" (the default):
+             # models give way in THE ROOM'S ORDER (amended 2026-12-23, docs/notes/room-order.md; it replaces
+             # 2026-11-16's "oldest real use first", which survives as the order's ageing): a park before a stop;
+             # the models not needed soon by the mode first, by GreedyDual-Size (H = L + cost to bring back cold
+             # per GiB, L in node.sqlite `room_inflation`); then the needed soon, the cheapest to bring back
+             # first and the biggest last; and IN QUERY MODE a load that is no person's question's takes room
+             # only from its own tier and below — a higher tier's model stays and the load waits (B2, 12-20).
+             # Needed soon: query mode, the mode's chat model, MADLAD, the voice and the LAST QUESTION's
+             # collections' query encoders and rerankers (until the next question, node.sqlite
+             # `last_question_scope`, operator 2026-12-23 "B"); embed mode, the encoders with documents to
+             # embed; custom, both. The costs: app/model_costs.json (`tools/measure/paged_or_parked.py
+             # --write`), estimated and said so where unmeasured. Every path follows it: a load, a refusal,
+             # the question's card, the card given back to the embedders, the host's claims. "page": for a load WORK
              # is waiting on, nothing is unloaded while the host can hold what the card cannot — MemAvailable
              # less the shortfall stays at or above `page_floor_gib` — and the driver moves idle models' memory
              # to host memory and back at their next use (measured on the B70: 0.2–0.4 s more on a small model's
@@ -3005,7 +3018,7 @@ variable, a file, a log line or a message.
              # again, no longer a dead backend. In embed and custom mode this key and `page_over_gib` stand.
              # A REFUSAL IS ANSWERED BY UNLOADING, IN EVERY MODE (amended 2026-11-29, operator: "B"): where the
              # card refuses a question's query encoder memory (503 `no_room_on_device`), the driver could not
-             # page it, so a context's worth is made by unloading the oldest real use — never the question's
+             # page it, so a context's worth is made by unloading in the room's order — never the question's
              # own chat model, translator or reranker — and the query is asked once more (app/engines/embeddings.py
              # `embed_query`, app/engines/model_evict.py `room_for_refused`). A MODEL LOADED BY HAND (LocalAI's page,
              # a script) IS ADOPTED (the same day, "B": "Louise adopts what it finds"): a candidate like the

@@ -335,9 +335,22 @@ def plan(server: str, loaded: Iterable[Any], *, loading: Iterable[str] = (), que
     """THE ORDER in which `loaded` (the candidates the constraints left, each
     a `model_evict.Loaded`) give `server`'s card their room to `loading`, and
     what B2 kept. `question`: the load is a person's question's. Pure but for
-    its reads (the mode, the set, the costs, L), each overridable."""
-    from app.engines import model_evict
+    its reads (the mode, the set, the costs, L), each overridable. Never
+    raises: where a read fails, the smallest first and the biggest last."""
     loaded = [v for v in loaded if v.size > 0]
+    try:
+        return _plan(server, loaded, loading=loading, question=question, next_use=next_use, query=query,
+                     series=series, **read)
+    except Exception:   # noqa: BLE001 — the facts unread: the smallest first, the biggest last, nothing kept
+        return Plan(tuple(sorted(loaded, key=lambda v: (bool(getattr(v, "busy", False)),
+                                                        bool(getattr(v, "parked", False)), v.size, v.model))),
+                    (), {})
+
+
+def _plan(server: str, loaded: list[Any], *, loading: Iterable[str], question: bool,
+          next_use: Callable[[str], int | None] | None, query: bool | None,
+          series: list[tuple[float, float]] | None, **read: Any) -> Plan:
+    from app.engines import model_evict
     fs = facts(server, loaded, next_use=next_use, **read)
     if query is None:
         query = model_evict.query_mode()

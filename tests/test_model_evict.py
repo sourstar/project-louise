@@ -143,16 +143,26 @@ def _known(**mib: int) -> None:
 
 # ---- the order -------------------------------------------------------------------
 
-def test_the_order_is_oldest_real_use_first_never_used_first_of_all():
+def test_eligible_says_which_may_go_and_victims_take_the_fewest_in_the_room_s_order():
+    """`eligible` filters by the constraints and orders nothing (docs/notes/room-order.md §4.1: the
+    order is room_order's alone); `victims` takes the fewest, in that order."""
+    from app.engines import room_order
     loaded = [model_evict.Loaded("chat", 7_000, NOW - 60), model_evict.Loaded("omnivoice", 1_700, NOW - 9 * H),
               model_evict.Loaded("medcpt", 400, None), model_evict.Loaded("qwen3-4b", 2_900, NOW - 5 * H),
               model_evict.Loaded("busy", 4_000, None, busy=True)]
-    assert [v.model for v in model_evict.eligible(loaded, NOW)] == ["medcpt", "omnivoice", "qwen3-4b", "chat"]
-    assert [v.model for v in model_evict.eligible(loaded, NOW - 6 * H)] == ["medcpt", "omnivoice"], \
+    assert [v.model for v in model_evict.eligible(loaded, NOW)] == ["chat", "omnivoice", "medcpt", "qwen3-4b"]
+    assert [v.model for v in model_evict.eligible(loaded, NOW - 6 * H)] == ["omnivoice", "medcpt"], \
         "only what was used before the horizon"
     assert model_evict.eligible(loaded, None) == [], "a never-used model makes no one give way"
-    assert [v.model for v in model_evict.victims(loaded, need=2_000, free=0, horizon=NOW)] == \
-        ["medcpt", "omnivoice"], "the fewest, in the order"
+    order = [v for v in room_order.plan("", model_evict.eligible(loaded, NOW), question=True).order]
+    first, freed = [], 0
+    for v in order:
+        first.append(v.model)
+        freed += v.size
+        if freed >= 2_000:
+            break
+    assert [v.model for v in model_evict.victims(loaded, need=2_000, free=0, horizon=NOW)] == first, \
+        "the fewest, in the room's order"
     assert model_evict.victims(loaded, need=1_000, free=1_000, horizon=NOW) == []
     assert model_evict.victims(loaded, need=99_000, free=0, horizon=NOW) is None
 

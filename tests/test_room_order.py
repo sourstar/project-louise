@@ -171,3 +171,29 @@ def test_the_incident_of_12_23_a_corpus_load_in_query_mode_never_unloads_the_35b
     assert big in r.models and r.unloaded == []
     assert out.fits is False and out.deferred and set(out.above) == {big, "rerank-bge"}
     assert "the question's path stays (B2)" in out.why
+
+
+# ---- every path ------------------------------------------------------------------------
+
+def test_no_module_but_room_order_sorts_the_models_that_give_way():
+    """docs/notes/room-order.md §4.1: one decision. A sort of models by their use or their size —
+    what an order of victims reads — is room_order's alone (a source scan of app/)."""
+    import ast
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    marks = ("last_used", "size_vram", "v.size", "use.get(", "-f[1]", "-a[2]")
+    found = []
+    for path in sorted((root / "app").rglob("*.py")):
+        if path.name == "room_order.py":
+            continue
+        src = path.read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(src)):
+            if not isinstance(node, ast.Call):
+                continue
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            if name not in ("sorted", "sort", "min", "max"):
+                continue
+            for kw in node.keywords:
+                if kw.arg == "key" and any(m in (ast.get_source_segment(src, kw.value) or "") for m in marks):
+                    found.append(f"{path.relative_to(root)}:{node.lineno}")
+    assert found == [], f"models ordered outside the room's order: {found}"
