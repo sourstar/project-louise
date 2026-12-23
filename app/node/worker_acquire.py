@@ -34,7 +34,7 @@ def _ingest_pending(con, collection=None) -> bool:
     (nothing else to do on this thread). A sister reading a shared text
     index has no fts work of its own: its writer indexes."""
     if not worker_shared._copies_parse(collection) and \
-            con.execute(worker_shared._RDF_PENDING, (config.MAX_RETRIES,)).fetchone() is not None:
+            worker_shared.rdf_pending_row(con, collection) is not None:
         return True
     if worker_shared._copies_parse(collection):
         from app.hold import text_index

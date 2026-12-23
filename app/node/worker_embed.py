@@ -840,7 +840,7 @@ def _next_book(con, scope, embed_allowed=True, collection=None):
         text_index.own_parse_unget(collection, own)     # a selection only: parsed, it leaves by itself
         r = own[0] if own else None
     else:
-        r = con.execute(worker_shared._RDF_PENDING, (config.MAX_RETRIES,)).fetchone()
+        r = worker_shared.rdf_pending_row(con, collection)
     if r:
         return "rdf", r
     # rdf is exhausted, so drain whatever the tail holds even if it is short

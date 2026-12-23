@@ -122,6 +122,7 @@ def fresh_worker_state():
     worker.reset_query_priority_memo()
     worker_embed.reset_phase_memo()
     worker_shared._prefetch_last.clear()
+    worker_shared.reset_rdf_cursors()
     # a text-index batch parsed ahead belongs to the test that started it
     worker_fts.drop_fts_ahead()
     worker_maintain._vindex_last.clear()
