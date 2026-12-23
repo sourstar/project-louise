@@ -431,3 +431,34 @@ syscall paths; ggml/llama's own host work 3–4 %, IPC 0.84–1.01 whatever its
 SMT sibling does), while the card stays about half busy even alone: the
 submission pattern of the engine is the remaining lever, to be measured in
 the harness (`n_ubatch`, `parallel`, two processes), one setting at a time.
+
+**Two processes of one engine: +2.2 %, and the card no busier (2026-12-23,
+sweep item 3, the operator's word; München, 16:56–17:38Z).**
+
+The setup:
+- The node was paused throughout. The feed was gutenberg-nemo's first 400
+  requests: 6,400 texts, 4,805,197 tokens.
+- `feed_replay` ffe4f500, 4 lanes, through the recorded door, 0 failed.
+- The second process was a second LocalAI id on the same YAML, its name line
+  the only difference. Before any replay it measured bit-exact
+  (`vega_repro_check`: 528/528 over 2,112 vectors) and byte-identical to the
+  first on the 16 fingerprint texts.
+- Two warm-ups were discarded, then A1 B1 A2 B2 A3 B3, with the copy loaded
+  and idle during A.
+
+| | tok/s (three runs) | card busy, all pids (fdinfo, 30 s bins) | VRAM |
+|---|---|---|---|
+| A, one process | 16,824 / 16,759 / 16,828 | 48–50 % (the one pid) | 4,278 MiB |
+| B, two processes, the same 4 lanes split | 17,183 / 17,195 / 17,212 | 48–50 % (24–25 % each) | 4,278 + 4,278 MiB |
+
+B's slowest run beats A's fastest, so the difference is real, but it is
+2.2 %. The card's busy time did not move: a second process splits the same
+engine time and adds none. The card's idle half is not one host process
+serialising its submissions. Two processes are not adopted: 4.2 GiB more
+VRAM for 2 %. The levers left are within one process (`n_ubatch`,
+`parallel`), one setting at a time on the same feed.
+
+Production of the same feed for reference: 13,166 tok/s, encoder busy share
+0.945. The replays run about 28 % above it, with the node paused.
+
+Files on the node: /root/measure/twoproc/.
