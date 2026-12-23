@@ -1667,6 +1667,26 @@ def peak_per_byte(collection) -> float:
         return 0.0
 
 
+def peak_per_row(collection, kind: str) -> int:
+    """The plugin's `PARSE_PEAK_PER_ROW[kind]`: what one row of a part of
+    `kind` holds, for a plugin whose rows' `size` is a container's (a shard,
+    a dump), so that no per-byte figure can be read off it; 0 where it
+    declares none for the kind."""
+    try:
+        got = getattr(type(collection.plugin_instance()), "PARSE_PEAK_PER_ROW", None) or {}
+        return int(got.get(kind, 0) or 0)
+    except Exception:   # noqa: BLE001 — a collection without a plugin here: none
+        return 0
+
+
+def row_part_peak(per_row: int, part: list[dict]) -> int:
+    """A part's estimate from a per-row figure: its rows, and the process's
+    read cache, which a part's reads may fill (config.READ_CACHE_BYTES:
+    bounded per process whatever the part reads) — the safe side."""
+    from ..store import config
+    return per_row * len(part) + config.READ_CACHE_BYTES if per_row else 0
+
+
 def peak_of(k: float, row: dict) -> int:
     """The bytes a parse of `row` is expected to hold (`peak_per_byte` × the
     bytes its parse reads, `parse_size_of`)."""
@@ -3001,7 +3021,9 @@ def compute(kind: str, collection, rows, *, wait_for_room: bool = True) -> list[
                     gives.append(_lane_releaser())
                 # a part with no estimate reserves the measured default
                 # (UNDECLARED_PART_PEAK_BYTES): never admitted unchecked
-                need = max(part_peak(k, part), peak) or UNDECLARED_PART_PEAK_BYTES
+                need = (max(part_peak(k, part), peak)
+                        or row_part_peak(peak_per_row(collection, kind), part)
+                        or UNDECLARED_PART_PEAK_BYTES)
                 if need:
                     # THE POOL'S MEMORY: the estimates of every part in flight
                     # within the budget, waited for as the lane is

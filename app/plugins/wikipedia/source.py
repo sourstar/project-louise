@@ -452,6 +452,19 @@ class WikipediaSource:
     corpus_attribution = "Wikipedia contributors, CC BY-SA 4.0"
     privacy_class = PrivacyClass.PUBLIC
     chunking_profile = "wiki"
+    #: the parse pool's estimate of a part, per row, by kind
+    #: (app/engines/parallel.py `peak_per_row`): a row's `size` is its shard's,
+    #: so no PARSE_PEAK_PER_BYTE reads off it, and every part reserved
+    #: UNDECLARED_PART_PEAK_BYTES, 1.1 GiB — two parts fitted beside the
+    #: worker, five of seven children idle (München, 2026-12-23). MEASURED the
+    #: same day (München, tools/measure/parse_peak, each in a 4 GiB container
+    #: of its own): `metadata` of the three largest of 487,941 pending pages
+    #: (253,706 / 238,815 / 209,595 bytes) and two median ones rose the
+    #: process's VmHWM by 0, 651,264, 0, 0 and 0 bytes over a plugin-loaded
+    #: child's 90-98 MB — the largest, rounded up to 1 MiB. A part adds the
+    #: read cache its reads may fill (`row_part_peak`). The other kinds are
+    #: not measured: they reserve the undeclared figure
+    PARSE_PEAK_PER_ROW = {"metadata": 1 << 20}
     # The one source here that revises in place, indefinitely, and
     # the reason content-defined chunking exists in this codebase.
     mutability = Mutability.MUTABLE
