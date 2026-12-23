@@ -1076,16 +1076,73 @@ def test_what_the_conversation_used_alone_cannot_give_way_and_the_load_is_not_ma
     assert not out.fits and r.unloaded == [] and r.calls["shutdown"] == 0
 
 
-def test_past_the_conversation_the_oldest_real_use_goes_as_before(query):
-    r = query({"louise-chat-35b": 26_000}, extra_mib=1_250)
-    _used(louise_chat_35b=(model_evict.CONVERSATION_S + 60) / H)
+def test_past_the_conversation_the_oldest_real_use_goes_as_before_off_the_question_s_path(query):
+    r = query({"vega-qwen3-embedding-4b": 26_000}, extra_mib=1_250)
+    _used(vega_qwen3_embedding_4b=(model_evict.CONVERSATION_S + 60) / H)
     query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + 1_000 * MIB
     out = model_evict.make_room(S, need=8_000 * MIB, horizon=time.time(), for_what="louise-translate-madlad",
                                 exclude=("louise-translate-madlad",))
-    assert out.fits and r.unloaded == ["louise-chat-35b"]
-    said = [s for s in query.said if "card: unloaded louise-chat-35b" in s]
+    assert out.fits and r.unloaded == ["vega-qwen3-embedding-4b"]
+    said = [s for s in query.said if "card: unloaded vega-qwen3-embedding-4b" in s]
     assert len(said) == 1 and "asked by work outside a question" in said[0] and "thread " in said[0], \
         "every unload names who asked for the room"
+
+
+# ---- QUERY MODE: THE QUESTION'S PATH IS NEVER UNLOADED FOR WORK THAT IS NOT A QUESTION'S ----------
+# (2026-12-23 10:51Z, München: the 35B the switch had just loaded, "last used 16.5 h ago", unloaded one
+# second later for a corpus embedding's Nemotron, and again 35 s later for a 616 MiB bge-m3 preload)
+
+def _just_switched(query) -> Runner:
+    """The card a second after the switch: the 35B just loaded, its last real
+    use 16.5 h ago; bge-m3 idle for two hours; the host under its floor, so
+    nothing pages."""
+    r = query({CHAT_35B: 24_152, "vega-bge-m3": 600}, extra_mib=1_250)
+    from app.store import node_state
+    node_state.touch_encoder(S, CHAT_35B, now=NOW - 16.5 * H)
+    _used(vega_bge_m3=2)
+    query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + 1_000 * MIB
+    return r
+
+
+def test_a_corpus_embedding_s_load_never_unloads_the_chat_model_the_switch_loaded(query):
+    r = _just_switched(query)
+    out = model_evict.make_room(S, need=8_000 * MIB, horizon=time.time(), for_what="vega-nemotron-3-embed-1b",
+                                exclude=("vega-nemotron-3-embed-1b",))
+    assert CHAT_35B not in r.unloaded and r.calls["shutdown"] <= 1
+    assert not out.fits and out.deferred, "it waits, deferred: deferral is not failure"
+    assert f"{CHAT_35B} on the question's path" in out.why, "the line says what stayed, and why"
+
+
+def test_a_preload_never_unloads_the_chat_model(query):
+    r = _just_switched(query)
+    out = model_evict.make_room(S, need=25_000 * MIB, horizon=time.time(), for_what="the preload of vega-medcpt",
+                                exclude=("vega-medcpt",))
+    assert CHAT_35B not in r.unloaded and not out.fits
+
+
+def test_the_card_s_refusal_does_not_unload_the_chat_model_either(query):
+    r = _just_switched(query)
+    model_evict.make_room(S, need=25_000 * MIB, horizon=time.time(), for_what="vega-nemotron-3-embed-1b",
+                          exclude=("vega-nemotron-3-embed-1b",), unload=True)
+    assert CHAT_35B not in r.unloaded
+
+
+def test_the_translation_model_and_the_voices_are_on_the_path_the_rerankers_and_encoders_not(monkeypatch):
+    from app.engines.resident import Resident
+    monkeypatch.setattr(resident, "current", lambda: [
+        Resident(S, "louise-translate-madlad", ("translation",)), Resident(S, "louise-tts", ("text to speech",)),
+        Resident(S, "louise-speech", ("speech to text",)), Resident(S, "rerank-x", ("reranker",)),
+        Resident(S, "vega-q", ("query encoder",)), Resident(S, "vega-d", ("encoder",))])
+    on = {m for m in ("louise-translate-madlad", "louise-tts", "louise-speech", "rerank-x", "vega-q", "vega-d",
+                      CHAT_35B) if model_evict.question_path(S, m)}
+    assert on == {"louise-translate-madlad", "louise-tts", "louise-speech", CHAT_35B}
+
+
+def test_a_person_s_question_still_pre_empts(query):
+    r = _just_switched(query)
+    model_evict.make_room(S, need=25_000 * MIB, horizon=time.time(), for_what="the question's encoder",
+                          exclude=("vega-q",), preempt=True)
+    assert CHAT_35B in r.unloaded, "a question's own load, as before (its own models are `protect`ed by it)"
 
 
 def test_in_embed_mode_the_conversation_rule_does_not_apply(card):
@@ -1150,3 +1207,38 @@ def test_only_a_chat_load_counts_its_group_mates_and_never_a_pinned_parked_or_el
     assert model_evict.group_mates(S, ("vega-bge-m3",), held, {}, (), (), ()) == {}, "an encoder evicts no chat model"
     assert model_evict.group_mates(S, (CHAT_35B,), held, {}, (), {(S, CHAT_9B)}, {"louise-describe-x"}) == \
         {"louise-sum-y": 2_000, "louise-chat-z": 3_000}, "on another card or parked: not this load's room"
+
+
+# ---- THE CHAT MODEL IS THE LAST RESORT, IN EVERY MODE (operator, 2026-12-20, voice-first §13-14) -------
+
+def test_the_chat_model_goes_after_every_other_model_whatever_its_last_use():
+    now = time.time()
+    loaded = [model_evict.Loaded(CHAT_35B, 24_152 * MIB, now - 16.5 * H),
+              model_evict.Loaded("vega-bge-m3", 600 * MIB, now - 2 * H),
+              model_evict.Loaded("vega-qwen3-embedding-4b", 4_852 * MIB, now - 1 * H),
+              model_evict.Loaded("louise-tts", 2_741 * MIB, now - 3 * H, parked=True)]
+    order = [v.model for v in model_evict.eligible(loaded, now)]
+    assert order[-1] == CHAT_35B and order[:2] == ["vega-bge-m3", "vega-qwen3-embedding-4b"]
+
+
+def test_in_custom_mode_the_room_is_made_from_the_others_before_the_chat_model(card):
+    from app.store import node_state
+    r = card({CHAT_35B: 20_000, "vega-qwen3-embedding-4b": 6_000, "vega-bge-m3": 2_000}, extra_mib=1_250)
+    node_state.touch_encoder(S, CHAT_35B, now=NOW - 16.5 * H)
+    _used(vega_qwen3_embedding_4b=2, vega_bge_m3=1)
+    out = model_evict.make_room(S, need=8_000 * MIB, horizon=time.time(), for_what="m", exclude=("m",))
+    assert out.fits and CHAT_35B not in r.unloaded and set(r.unloaded) == {"vega-qwen3-embedding-4b", "vega-bge-m3"}
+
+
+def test_only_when_the_others_are_not_enough_does_the_chat_model_go(card):
+    from app.store import node_state
+    r = card({CHAT_35B: 20_000, "vega-bge-m3": 600}, extra_mib=1_250)
+    node_state.touch_encoder(S, CHAT_35B, now=NOW - 16.5 * H)
+    _used(vega_bge_m3=1)
+    out = model_evict.make_room(S, need=15_000 * MIB, horizon=time.time(), for_what="m", exclude=("m",))
+    assert out.fits and r.unloaded == ["vega-bge-m3", CHAT_35B], "the others first, the chat model last"
+
+
+def test_a_room_refused_only_by_the_question_s_path_is_a_deferral():
+    out = model_evict.Outcome(False, 1, 0, path=(CHAT_35B,))
+    assert out.deferred, "never sent: it would go over the card beside the chat model"

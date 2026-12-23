@@ -301,10 +301,14 @@ class Outcome:
     #: refused it, which no wait gives back, and the step has a fallback
     #: (`step_goes_on_without`; operator, 2026-12-10: "2 … yes") — nothing waited
     dropped: bool = False
+    #: IN QUERY MODE THE QUESTION'S PATH STAYED (QUESTION_PATH_ROLES) and the
+    #: room could not be made without it: the load waits, never sent — sent, it
+    #: would go over the card beside the chat model the mode is for
+    path: tuple[str, ...] = ()
 
     @property
     def deferred(self) -> bool:
-        return self.fits is False and (bool(self.working) or bool(self.host))
+        return self.fits is False and (bool(self.working) or bool(self.host) or bool(self.path))
 
 
 def eligible(loaded: Iterable[Loaded], horizon: float | None, *, preempt: bool = False,
@@ -323,7 +327,9 @@ def eligible(loaded: Iterable[Loaded], horizon: float | None, *, preempt: bool =
     operator's chain, 2026-12-10). Every model no question needs goes before
     any a question will use again, and among those the one needed FURTHEST
     ahead goes first — Belady's MIN (1966), the optimal order where the
-    future is known, as a question's fixed chain makes it.
+    future is known, as a question's fixed chain makes it. A CHAT MODEL goes
+    after every other model, parked ones included (operator, 2026-12-20: the
+    35B is "the last resort").
 
     `line(v)`: the horizon for that one model, where models are held to
     different lines (embed mode's 30 minutes keep only an embedder:
@@ -338,8 +344,16 @@ def eligible(loaded: Iterable[Loaded], horizon: float | None, *, preempt: bool =
         return (n is not None, -(n or 0))
     # `preempt` (a person's question: operator, 2026-12-07, "the query should
     # have the highest priority"): a BUSY model the question does not use may
-    # go too — after every idle one
-    return sorted(out, key=lambda v: (*ahead(v), v.busy, v.parked,
+    # go too — after every idle one.
+    # THE CHAT MODEL AFTER EVERY OTHER MODEL, IN EVERY MODE (operator, 2026-12-20,
+    # docs/notes/voice-first.md §13-14, verbatim: "unloading the 35 billion is
+    # really the last resort. You literally unload anything else before reaching
+    # that point"; "if the choice is between unloading the 35 billion or unloading
+    # anything else, then you unload anything else"). Written then and not built:
+    # on 2026-12-23 10:51Z the 35B, "last used 16.5 h ago", went first, ahead of
+    # encoders idle for hours. The rest keeps the oldest real use first.
+    from app.engines import chat_group
+    return sorted(out, key=lambda v: (*ahead(v), chat_group.is_chat(v.model), v.busy, v.parked,
                                       v.last_used if v.last_used is not None else float("-inf"), -v.size, v.model))
 
 
@@ -481,6 +495,34 @@ RECENT_S = 30 * 60.0
 #: or it waits and is deferred (deferral is not failure). A person's question
 #: still pre-empts as before.
 CONVERSATION_S = 5 * 60.0
+
+#: IN QUERY MODE THE QUESTION'S PATH IS NEVER UNLOADED FOR WORK THAT IS NOT A
+#: QUESTION'S (docs/notes/voice-first.md B2, "the question's path first;
+#: rerankers and encoders give way"; STATUS 2026-12-20: "nothing is unloaded
+#: there while the host has memory"). 2026-12-23 10:51Z, München: one second
+#: after the switch had loaded the 35B, a corpus embedding's load of Nemotron
+#: unloaded it ("last used 16.5 h ago": the B3 window above counts a model's
+#: last USE, and a model the switch has just loaded has none), the keeper
+#: loaded it again, and 35 s later a 616 MiB preload of bge-m3 unloaded it
+#: once more — no chat model was left. Now, in query mode, a load that is no
+#: person's question's (the keeper's preloads, a corpus embedding, a chain's
+#: reload) keeps every model of these roles and every chat model
+#: (chat_group.is_chat), whenever it was last used: it pages, or it waits and
+#: is deferred (deferral is not failure). A question's own load still
+#: pre-empts as before. A load of the path itself (the 35B's preload) takes
+#: its room from the rerankers and the encoders only: tier 1 never gives way
+#: to work outside a question, the card's refusal (`unload`) included.
+QUESTION_PATH_ROLES = frozenset({"chat", "translation", "text to speech", "speech to text", "voice activity"})
+
+
+def question_path(server: str, model: str) -> bool:
+    """Whether (server, model) is on a question's path in query mode: a chat
+    model, or a resident whose roles name one of QUESTION_PATH_ROLES."""
+    from app.engines import chat_group, resident
+    if chat_group.is_chat(model):
+        return True
+    return any(r.server == server and r.model == model and QUESTION_PATH_ROLES & set(r.roles)
+               for r in resident.current())
 
 
 def embed_mode() -> bool:
@@ -922,6 +964,13 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         known |= set(hand)
         mem = resident._memory_now()
         keep = {tuple(k) for k in protect} | {(server, m) for m in exclude}
+        path_kept: list[str] = []
+        if query_mode() and not question and not preempt:
+            # the question's path stays, whatever its last use (QUESTION_PATH_ROLES); the
+            # chat model a chat model's load replaces is its group's, credited above (`mates`)
+            path_kept = sorted(m for m in held if (server, m) not in keep and m not in mates
+                               and question_path(server, m))
+            keep |= {(server, m) for m in path_kept}
         pinned = sorted(m for m in held if (server, m) in pins and (server, m) in known and (server, m) not in keep)
         parks, away = model_load.parks(server), model_load.parked(server)     # the same answer: no request
         # PARKED ONLY AS A RUN ADMITTED TO PARK (`_may_park`): any other gives its room by a stop
@@ -987,12 +1036,14 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
             if embed:
                 working = stuck                 # the rest would page: it waits for the work, as any load
             host = "" if working else host_short(need - free)
-        return Outcome(False, need, free, working=working, host=host, why=(
+        return Outcome(False, need, free, working=working, host=host, path=tuple(path_kept), why=(
             f"{for_what} needs {need // MIB:,} MiB, {max(0, free) // MIB:,} MiB free under the "
             f"{t:.2f} line{with_mates}, and the models that may give way to it hold "
             f"{sum(v.size for v in order) // MIB:,} MiB"
             + (" — kept: " + ", ".join(f"{v.model} ({_kept_why(v, horizon if line is None else line(v), cpu, preempt=preempt, own=own(v))})"
                                        for v in newer) if newer else "")
+            + (f" — {', '.join(path_kept)} on the question's path, which in query mode gives way to no work "
+               f"outside a question" if path_kept else "")
             + (f" — {', '.join(pinned)} pinned by work in flight" if pinned else "")
             + (f" — and {', '.join(working)} work{'s' if len(working) == 1 else ''} on the card, so nothing "
                f"pages beside {'it' if len(working) == 1 else 'them'}: the load waits" if working else "")
