@@ -428,11 +428,16 @@ more than anything else seen (EUR-Lex at 60 % of its replay during the
 since 3d9058d), and `/system` polling does not slow the stream. LocalAI's
 host thread waits on the card most of the time (perf: >¾ in yield, clock and
 syscall paths; ggml/llama's own host work 3–4 %, IPC 0.84–1.01 whatever its
-SMT sibling does), while the card stays about half busy even alone: the
-submission pattern of the engine is the remaining lever, to be measured in
-the harness (`n_ubatch`, `parallel`, two processes), one setting at a time.
+SMT sibling does). The card is NOT half busy alone: that figure was DRM
+fdinfo, which reads half on this card (scheduling-log.md 2026-11-01, the
+saturation test: xe's PMU 90.4–92.1 % where fdinfo read 45–46 %). On the PMU
+the replay keeps the card ~96–100 % busy, and production ~82–86 %
+(fdinfo 41–43 %). The levers left are more work per busy second within one
+process (`n_ubatch`, `parallel`, texts per decode against the bytes), one
+setting at a time. Card busy is read on the PMU (`/busy`, perf
+`xe_0000_03_00.0`), never on fdinfo (corrected 2026-12-23).
 
-**Two processes of one engine: +2.2 %, and the card no busier (2026-12-23,
+**Two processes of one engine: +2.2 %, because the card was already full (2026-12-23,
 sweep item 3, the operator's word; München, 16:56–17:38Z).**
 
 The setup:
@@ -446,19 +451,25 @@ The setup:
 - Two warm-ups were discarded, then A1 B1 A2 B2 A3 B3, with the copy loaded
   and idle during A.
 
-| | tok/s (three runs) | card busy, all pids (fdinfo, 30 s bins) | VRAM |
+| | tok/s (three runs) | card busy: PMU, by fdinfo ×2 (fdinfo as read, 30 s bins) | VRAM |
 |---|---|---|---|
-| A, one process | 16,824 / 16,759 / 16,828 | 48–50 % (the one pid) | 4,278 MiB |
-| B, two processes, the same 4 lanes split | 17,183 / 17,195 / 17,212 | 48–50 % (24–25 % each) | 4,278 + 4,278 MiB |
+| A, one process | 16,824 / 16,759 / 16,828 | ~96–100 % (48–50 %, the one pid) | 4,278 MiB |
+| B, two processes, the same 4 lanes split | 17,183 / 17,195 / 17,212 | ~96–100 % (48–50 %, 24–25 % each) | 4,278 + 4,278 MiB |
 
 B's slowest run beats A's fastest, so the difference is real, but it is
-2.2 %. The card's busy time did not move: a second process splits the same
-engine time and adds none. The card's idle half is not one host process
-serialising its submissions. Two processes are not adopted: 4.2 GiB more
-VRAM for 2 %. The levers left are within one process (`n_ubatch`,
-`parallel`), one setting at a time on the same feed.
+2.2 %. The card's busy time did not move because there was none left: on
+the PMU one process already keeps it ~96–100 % busy, and a second splits
+the same engine time. (First written from fdinfo as "the card's idle half";
+fdinfo reads half on this card, so there was no idle half. The PMU was not
+sampled in this sweep: the ×2 is scheduling-log's 2026-11-01 ratio, not a
+reading.) Two processes are not adopted: 4.2 GiB more VRAM for 2 %. What is
+left is more work per busy second within one process, one setting at a
+time on the same feed.
 
 Production of the same feed for reference: 13,166 tok/s, encoder busy share
-0.945. The replays run about 28 % above it, with the node paused.
+0.945. The replays run about 28 % above it, with the node paused. Of the gap,
+about 14 points are the card busy less often (~82–86 % on the PMU against
+~96–100 %), 5 of them Louise's own gaps between requests (14–22 s per lane),
+and about 9 points less work per busy second, not yet explained.
 
 Files on the node: /root/measure/twoproc/.
