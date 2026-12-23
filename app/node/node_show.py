@@ -28,13 +28,8 @@ ROUND_WINDOW_S = 120
 
 
 def _paused(c) -> list[str]:
-    from app.store import db
-    from app.store.node_state import PAUSED_KEY
-    try:
-        names = json.loads(db.get_control(c, PAUSED_KEY, "[]"))
-    except (TypeError, ValueError):
-        return []
-    return sorted(n for n in names if isinstance(n, str)) if isinstance(names, list) else []
+    from app.store import node_state
+    return sorted(node_state.paused_collections(c))
 
 
 def _jobs(c) -> list[dict[str, Any]]:

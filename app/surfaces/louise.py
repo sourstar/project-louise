@@ -3558,6 +3558,14 @@ def cmd_node_pause(a) -> int:
     pause releases no lock — the worker keeps every collection's writer while
     paused — so it has nothing to wait for and `--wait` is not read there."""
     from app.store import node_state
+    if a.collection and getattr(a, "lease", None) is not None:
+        names = node_state.lease_pause(a.collection, a.holder or node_state.invoker() or "unnamed", a.lease,
+                                       by=f"louise node pause {a.collection} --lease ({node_state.invoker()})")
+        wait_s = PAUSE_WAIT_S if a.wait is None else a.wait
+        if wait_s <= 0:
+            _print({"paused": sorted(names)})
+            return 0
+        return _pause_applied(a.collection, names, wait_s)
     if a.collection:
         names = node_state.set_paused(a.collection, True,
                                       by=f"louise node pause {a.collection} ({node_state.invoker()})")
@@ -4889,6 +4897,11 @@ def cmd_node_stop(a) -> int:
 
 def cmd_node_resume(a) -> int:
     from app.store import node_state
+    if a.collection and getattr(a, "holder", None):
+        names = node_state.release_pause_lease(a.collection, a.holder,
+                                               by=f"louise node resume {a.collection} --holder ({node_state.invoker()})")
+        _print({"paused": sorted(names)})
+        return 0
     if a.collection:
         names = node_state.set_paused(a.collection, False,
                                       by=f"louise node resume {a.collection} ({node_state.invoker()})")
@@ -9382,6 +9395,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--wait", type=float, default=None, metavar="SECONDS",
                    help=f"one collection's pause: wait at most this long for the worker to let go of its "
                         f"write lock (default {PAUSE_WAIT_S:g}; 0: do not wait); exit 3 past it")
+    p.add_argument("--lease", type=float, default=None, metavar="SECONDS",
+                   help="one collection, for a tool: paused while --holder renews within SECONDS (the same "
+                        "command again), running again by itself once it stops; a chain that dies frees it")
+    p.add_argument("--holder", default=None, help="who holds the lease (default: the invoking program)")
     p.set_defaults(fn=cmd_node_pause)
     p = nverbs.add_parser("ask-hold", help="Ask's questions wait, every page stays up (a gate measuring an "
                                           "engine): for at most MINUTES, or --off")
@@ -9403,6 +9420,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_node_release_oom)
     p = nverbs.add_parser("resume", help="the node — back to what its mode runs — or one collection")
     p.add_argument("collection", nargs="?", default=None)
+    p.add_argument("--holder", default=None, help="end only this holder's lease on the collection; "
+                                                  "an operator's pause and other leases stay")
     p.set_defaults(fn=cmd_node_resume)
     p = nverbs.add_parser("mode", help="the node's mode of use, read or switched: embed (heavy embedding: "
                                       "the small chat model, everything runs) or chat (the large chat "

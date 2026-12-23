@@ -559,21 +559,26 @@ louise node
   stop                                                                 the worker finishes its current units, commits, exits 0 — asked through state/node.sqlite, which
                                                                        every container of the node shares; it does not wait (built 2026-10-25)
   show                                                                 state per collection, the current stage, the last round's cost, overrides in force
-  pause [<collection>] [--acquire-only | --seed-only] [--wait SECONDS]
+  pause [<collection>] [--acquire-only | --seed-only] [--wait SECONDS] [--lease SECONDS [--holder NAME]]
                                                                        a runtime override: the node's mode — nothing, seeding only, or download and seeding only — until resume; it survives a restart (§7.8).
                                                                        ONE collection's pause WAITS until it is applied: until the worker has let go of the collection's write lock, at the end of
                                                                        its current unit, or no worker runs it — said once ("waiting for the worker to finish <collection>'s current unit…"), then
                                                                        exit 0. At most --wait (default 120 s: the worker's retirement of the collection's threads, 60 s at most, and a round to
                                                                        reach it; 0: not at all, the pause recorded and nothing waited for); past it, exit 3 — the route's 503, a deferral — the
-                                                                       pause recorded and still being applied. The node's own pause releases no lock and waits for nothing (amended 2026-11-28)
+                                                                       pause recorded and still being applied. The node's own pause releases no lock and waits for nothing (amended 2026-11-28).
+                                                                       A TOOL'S pause is a LEASE (amended 2026-12-23, after the 22:56Z reset left a dead chain's four
+                                                                       pauses standing): `--lease S --holder H` pauses the collection while H renews within S seconds
+                                                                       (the same command again) and lapses on its own once H stops, so a chain that dies frees it. A
+                                                                       pause without --lease is the operator's: it survives a restart (§7.8) and only a resume lifts it
   ask-hold --minutes N [--why TEXT] | --off                            ASK ON HOLD (added 2026-12-06, operator: "B it is better for any user trying to connect";
                                                                        app/ask/ask_hold.py): every question — a POST to an Ask path, its voice included — is answered
                                                                        503 with a Retry-After and the reason ("the node is measuring an engine; back in about N min"),
                                                                        and nothing of it runs; every page stays up. Lifted by `--off`, or by itself after N minutes,
                                                                        so a gate that dies never leaves Ask closed. The engine-swap gate uses it in place of stopping
                                                                        the web container, which TrueNAS read as the app crashed
-  resume [<collection>]                                                the node goes back to what its mode of use runs — everything in embed mode and in custom mode,
-                                                                       query mode's own run mode in query mode (amended 2026-11-25) — or one collection
+  resume [<collection>] [--holder NAME]                                the node goes back to what its mode of use runs — everything in embed mode and in custom mode,
+                                                                       query mode's own run mode in query mode (amended 2026-11-25) — or one collection, every pause
+                                                                       and lease on it; with --holder, only that holder's lease, an operator's pause kept
   mode [embed|query|custom]                                            the node's MODE OF USE, read or switched (added 2026-11-25, operator; a third mode and the word
                                                                        "query" the same day): `embed` — heavy embedding: the small chat model answers, everything is parsed,
                                                                        indexed and embedded; `query` — the system is kept unloaded for a question's models: the large chat
