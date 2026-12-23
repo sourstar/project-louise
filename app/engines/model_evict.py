@@ -414,10 +414,31 @@ def reset() -> None:
 
 
 def _paging_failed(server: str, loading: Iterable[str]) -> bool:
-    """Whether one of `loading` failed to load over the line within
-    PAGE_AGAIN_S (`load_ended`): `_page` refuses it, said when it failed."""
+    """Whether one of `loading` cannot load over the line: its own file says
+    so (`cannot_page`), or it failed to within PAGE_AGAIN_S (`load_ended`).
+    `_page` refuses it, and its room is made by the room order instead."""
+    loading = tuple(loading)
+    if cannot_page(server, loading):
+        return True
     now = time.time()
     return any(now - _no_page.get((server, m), float("-inf")) < room_timings.get("page_again_s") for m in loading)
+
+
+def cannot_page(server: str, loading: Iterable[str]) -> list[str]:
+    """THE MODELS OF `loading` WHOSE OWN FILE MAKES THEM NOT PAGEABLE
+    (`model_load.room_class`: parkable, or neither and permitted by the
+    operator), KNOWN BEFORE THE LOAD (2026-12-23, 19:53Z: query mode let the
+    mic's speech model over the card, its parkable commit was refused, and the
+    rule learnt it only by failing a person's request — `load_ended` remembered
+    it for a next load that never came). A file that cannot be read keeps
+    today's rule. Said once per model."""
+    from app.engines import model_load
+    out = [m for m in loading if model_load.room_class(server, m) not in (None, model_load.PAGEABLE)]
+    for m in out:
+        _say_once("cannot page", f"{server}\n{m}", "info",
+                  f"card: {m} is not let over the card — its file makes it {model_load.room_class(server, m)}, "
+                  f"not pageable: its room is made by the room order")
+    return out
 
 
 def _paging_held(but: Iterable[tuple[str, str]] = ()) -> int:

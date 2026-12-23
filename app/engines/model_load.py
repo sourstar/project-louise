@@ -281,6 +281,7 @@ def reset() -> None:
         _cpu.clear()
         _backends.clear()
         _configured.clear()
+        _room_classes.clear()
         _rest.clear()
         _anchor.clear()
         _load_seen.clear()
@@ -670,6 +671,101 @@ def backend_of(url: str, model: str | None, max_age_s: float | None = None) -> s
 CONFIG_TTL_S = 30.0
 #: (server, model) -> (monotonic time read, the backend its config names or None)
 _configured: dict[tuple[str, str], tuple[float, str | None]] = {}
+#: (server, model) -> (monotonic time read, its room class, or None: not known)
+_room_classes: dict[tuple[str, str], tuple[float, str | None]] = {}
+
+#: THE ROOM CLASSES (operator, 2026-12-23: every model "must be either parkable
+#: or pageable", and one that is neither is used only with his permission,
+#: `[models] permitted_unpageable`):
+#:   pageable — the driver moves its idle memory to the host and back on use;
+#:   parkable — its file says `park: true` and its weights are a parkable pool
+#:              (engine 0014/0023), committed physical memory that needs real
+#:              free VRAM and that LocalAI parks;
+#:   neither  — any other.
+PAGEABLE, PARKABLE, NEITHER = "pageable", "parkable", "neither"
+#: the backends whose memory the driver is known to page: OUR llama.cpp SYCL
+#: builds (engine 0019: the VRAM check off and 2 GiB buffers by default;
+#: measured 2026-11-25, about 45 GiB of models on the 32 GiB card, 13.3–14.9 GiB
+#: in the driver's gtt), named `louise-sycl-…`, and VeGa's wrappers of them.
+#: LocalAI's stock `llama-cpp` is not one: upstream keeps the VRAM check on.
+#: Another backend is added here only with its measurement
+PAGEABLE_BACKENDS = ("louise-sycl-", "vega-louise-llama-cpp", "vega-llama-cpp")
+
+
+def _truthy(v: object) -> bool:
+    return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_of(cfg: dict) -> dict[str, str]:
+    """A model file's `env` as LocalAI's config API gives it: a mapping, or a
+    list of `NAME=value` strings."""
+    env = cfg.get("env")
+    if isinstance(env, dict):
+        return {str(k): str(v) for k, v in env.items()}
+    if isinstance(env, list):
+        return dict(str(x).split("=", 1) for x in env if isinstance(x, str) and "=" in x)
+    return {}
+
+
+def classify(cfg: dict) -> str | None:
+    """A MODEL'S ROOM CLASS FROM ITS OWN FILE (`PAGEABLE`, `PARKABLE`,
+    `NEITHER`; None where the file names no backend). Pure. The case that made it (2026-12-23, 19:53:24Z, query mode):
+    louise-speech-b70, a parkable pool, was let over the card as if it paged;
+    "the device refused memory for a parkable buffer (0 of 1310 MiB committed)"
+    and the mic failed."""
+    env = _env_of(cfg)
+    if _truthy(env.get("GGML_SYCL_PARKABLE", "0")):
+        return PARKABLE if cfg.get("park") is True else NEITHER
+    backend = str(cfg.get("backend") or "").strip()
+    if not backend:
+        return None                  # the file names no backend: LocalAI picks one at the load, not known
+    check = env.get("GGML_SYCL_BMG_VRAM_CHECK")
+    if backend.startswith(PAGEABLE_BACKENDS) and (check is None or check.strip() == "0"):
+        return PAGEABLE
+    return NEITHER
+
+
+def room_class(url: str, model: str | None, max_age_s: float | None = None) -> str | None:
+    """`model`'s room class (`classify`), read from LocalAI's model-config API
+    WITHOUT LOADING IT, as `configured_backend` reads its backend; None when the
+    runner cannot say (bounded: PROBE_TIMEOUT_S), and the caller keeps today's rule."""
+    if not model:
+        return None
+    server = server_of(url)
+    limit = CONFIG_TTL_S if max_age_s is None else max_age_s
+    with _lock:
+        got = _room_classes.get((server, model))
+    if got is not None and time.monotonic() - got[0] < limit:
+        return got[1]
+    out: str | None = None
+    try:
+        r = httpc.get(f"{server}/api/models/config-json/{model}", timeout=PROBE_TIMEOUT_S)
+        if r.status_code == 200 and isinstance(r.json(), dict):
+            out = classify(r.json())
+    except Exception:   # noqa: BLE001 — unreachable, not LocalAI's: not known
+        out = None
+    with _lock:
+        _room_classes[(server, model)] = (time.monotonic(), out)
+    return out
+
+
+def unpermitted(url: str, model: str | None) -> LoadRefused | None:
+    """THE OPERATOR'S PERMISSION (2026-12-23): the refusal of a model that is
+    neither pageable nor parkable and that `[models] permitted_unpageable` does
+    not name; None for any other, and where its class cannot be read."""
+    if room_class(url, model) != NEITHER:
+        return None
+    from app.store import platform_config
+    try:
+        permitted = platform_config.load().models.permitted_unpageable
+    except Exception:   # noqa: BLE001 — a file that does not load permits nothing
+        permitted = ()
+    if model in permitted:
+        return None
+    return LoadRefused(
+        f"{model}: not loaded — its file makes it neither pageable nor parkable, and a model used "
+        f"on this node must be one or the other unless the operator permits it "
+        f"([models] permitted_unpageable in platform.toml)", model=str(model))
 
 
 def configured_backend(url: str, model: str | None, max_age_s: float | None = None) -> str | None:
@@ -1117,6 +1213,14 @@ def _ensure_loaded(url: str, model: str | None, warm: Callable[[float], object],
         if isinstance(flight.error, (LoadTimeout, LoadRefused)):
             raise flight.error
         return time.monotonic() - t0
+    refused = unpermitted(server, model)
+    if refused is not None:
+        flight.error = refused
+        _record(ColdStart(time.time(), server, model, caller, 0.0, bound, f"refused: {_ends(str(refused))}"))
+        with _lock:
+            _flights.pop(key, None)
+        flight.done.set()
+        raise refused
     deferred = _make_room(server, model)
     if deferred is not None:
         # the load waits for the work beside it: never sent, and every caller

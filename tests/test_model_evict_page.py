@@ -1163,3 +1163,128 @@ def test_only_a_chat_load_counts_its_group_mates_and_never_a_pinned_parked_or_el
     assert model_evict.group_mates(S, ("vega-bge-m3",), held, {}, (), (), ()) == {}, "an encoder evicts no chat model"
     assert model_evict.group_mates(S, (CHAT_35B,), held, {}, (), {(S, CHAT_9B)}, {"louise-describe-x"}) == \
         {"louise-sum-y": 2_000, "louise-chat-z": 3_000}, "on another card or parked: not this load's room"
+
+
+# ---- A LOAD WHOSE FILE SAYS IT CANNOT PAGE (2026-12-23, the mic's speech model) ------------
+# 19:53:24Z, query mode: louise-speech-b70 (GGML_SYCL_PARKABLE=1, `park: true`) was let over the
+# card; "the device refused memory for a parkable buffer (0 of 1310 MiB committed)", the mic's
+# transcription failed and nothing was unloaded. A parkable buffer is physical memory committed
+# into a reserved range: it needs real free VRAM, and the driver pages no one for it. Whether a
+# load can page is in the model's own file, known BEFORE the load.
+
+OURS = "louise-sycl-f16-llama-cpp-2e4a80fb0fc3-stack-7c301a7ba437"
+
+
+def test_a_models_room_class_is_read_from_its_own_file():
+    c = model_load.classify
+    P, K, N = model_load.PAGEABLE, model_load.PARKABLE, model_load.NEITHER
+    assert c({"backend": OURS}) == P and c({"backend": "vega-louise-llama-cpp", "env": {"GGML_SYCL_ENABLE_DNN": "0"}}) == P
+    assert c({"backend": "vega-llama-cpp", "env": ["GGML_SYCL_ENABLE_DNN=0"]}) == P, "a list of NAME=value too"
+    speech = {"backend": OURS, "park": True, "env": {"GGML_SYCL_PARKABLE": "1", "GGML_SYCL_PARK_VERIFY": "1"}}
+    assert c(speech) == K, "the mic's speech model of 19:53Z"
+    assert c({**speech, "park": False}) == N, "a parkable pool LocalAI is not told it may park"
+    assert c({"backend": OURS, "env": {"GGML_SYCL_PARKABLE": "0"}}) == P
+    assert c({"backend": OURS, "env": {"GGML_SYCL_BMG_VRAM_CHECK": "1"}}) == N, "refuses what the card cannot hold"
+    assert c({"backend": OURS, "env": {"GGML_SYCL_BMG_VRAM_CHECK": "0"}}) == P, "engine 0019's default"
+    for other in ("llama-cpp", "vega-louise-openvino", "vega-louise-python-20261220", "speaker-recognition"):
+        assert c({"backend": other}) == N, other
+    assert c({}) is None and c({"backend": " "}) is None, "no backend named: not known, today's rule"
+
+
+def test_room_class_reads_the_runners_config_without_loading_and_says_none_when_unread(card, monkeypatch):
+    from types import SimpleNamespace
+    from app.engines import httpc
+    answers = {"speech": {"name": "speech", "backend": OURS, "park": True, "env": {"GGML_SYCL_PARKABLE": "1"}},
+               "madlad": {"name": "madlad", "backend": OURS}}
+    asked = []
+
+    def get(url, **_kw):
+        asked.append(url)
+        m = url.rsplit("/", 1)[1]
+        if m not in answers:
+            raise OSError("unreachable")
+        return SimpleNamespace(status_code=200, json=lambda: answers[m])
+    monkeypatch.setattr(httpc, "get", get)
+    model_load.reset()
+    assert model_load.room_class(S, "speech") == "parkable" and model_load.room_class(S, "madlad") == "pageable"
+    assert model_load.room_class(S, "gone") is None, "not known: the caller keeps today's rule"
+    n = len(asked)
+    assert model_load.room_class(S, "speech") == "parkable" and len(asked) == n, "read once per CONFIG_TTL_S"
+    assert all("/api/models/config-json/" in u for u in asked)
+
+
+def test_a_model_that_is_neither_is_refused_unless_the_operator_permits_it(isolated_config, config_dir, monkeypatch):
+    classes = {"rerank-ov": "neither", "madlad": "pageable", "speech": "parkable", "unread": None}
+    monkeypatch.setattr(model_load, "room_class", lambda url, m, max_age_s=None: classes[m])
+    got = model_load.unpermitted(S, "rerank-ov")
+    assert isinstance(got, model_load.LoadRefused) and "neither pageable nor parkable" in str(got)
+    assert "permitted_unpageable" in str(got)
+    for m in ("madlad", "speech", "unread"):
+        assert model_load.unpermitted(S, m) is None, m
+    (config_dir / "platform.toml").write_text('[models]\npermitted_unpageable = ["rerank-ov"]\n', encoding="utf-8")
+    assert model_load.unpermitted(S, "rerank-ov") is None, "the operator's permission"
+    (config_dir / "platform.toml").write_text('[models]\n', encoding="utf-8")
+    assert model_load.unpermitted(S, "rerank-ov") is not None, "the file's list replaces, the default names only the four"
+    (config_dir / "platform.toml").write_text('[models]\npermitted_unpageable = "rerank-ov"\n', encoding="utf-8")
+    with pytest.raises(ScheduleError, match="a list of model names"):
+        platform_config.load()
+
+
+def test_the_operators_four_are_permitted_by_default(isolated_config):
+    """2026-12-23: "Those four models are allowed" — the models the project uses that
+    are neither pageable nor parkable: PubMed's reranker and encoder, the legal encoder."""
+    assert set(platform_config.load().models.permitted_unpageable) == {
+        "louise-rerank-medcpt", "vega-medcpt-article-ov", "vega-medcpt-article-ov--gate",
+        "vega-dar-legal-it", "vega-dar-legal-it--gate", "vega-dar-legal-it-cpu"}
+
+
+def test_a_refused_model_is_never_sent_a_load_and_no_room_is_made_for_it(monkeypatch):
+    monkeypatch.setattr(model_load, "loaded_models", lambda server, max_age_s=None: set())
+    monkeypatch.setattr(model_load, "parked", lambda server: set())
+    monkeypatch.setattr(model_load, "unpermitted", lambda url, m: model_load.LoadRefused("no", model=m))
+    made, warmed = [], []
+    monkeypatch.setattr(model_load, "_make_room", lambda server, m: made.append(m))
+    with pytest.raises(model_load.LoadRefused):
+        model_load.ensure_loaded(S, "rerank-ov", lambda b: warmed.append(b), caller="test", max_age_s=0)
+    assert made == [] and warmed == []
+
+
+def _cannot_page(monkeypatch, *models: str) -> None:
+    monkeypatch.setattr(model_load, "room_class",
+                        lambda url, m, max_age_s=None: "parkable" if m in models else "pageable")
+
+
+def test_in_query_mode_a_load_that_cannot_page_gets_its_room_by_the_room_order(query, monkeypatch):
+    r = _full(query)
+    _cannot_page(monkeypatch, "louise-speech-b70")
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="louise-speech-b70",
+                                exclude=("louise-speech-b70",), page=True)
+    assert out.fits and out.paged == 0 and out.why != "paged", out.why
+    assert r.unloaded, "a model gave its room: the load was never let over the card"
+    said = [s for s in query.said if "louise-speech-b70 is not let over the card" in s]
+    assert len(said) == 1 and "its file makes it parkable, not pageable" in said[0]
+
+
+def test_in_query_mode_a_load_that_can_page_still_pages(query, monkeypatch):
+    r = _full(query)
+    _cannot_page(monkeypatch, "louise-speech-b70")
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="louise-translate-madlad",
+                                exclude=("louise-translate-madlad",), page=True)
+    assert out.fits and out.why == "paged" and r.unloaded == []
+
+
+def test_a_question_s_load_that_cannot_page_unloads_instead_of_paging(query, monkeypatch):
+    r = query({"louise-chat-35b": 21_000, "louise-translate-madlad": 5_000}, extra_mib=4_000)
+    _used(louise_chat_35b=0.001, louise_translate_madlad=0.01)
+    _cannot_page(monkeypatch, "louise-speech-b70")
+    out = _question(r, need=5_685 * MIB, for_what="louise-speech-b70", exclude=("louise-speech-b70",),
+                    protect={(S, "louise-chat-35b")})
+    assert out.fits and out.paged == 0 and r.unloaded == ["louise-translate-madlad"], (out.why, r.unloaded)
+
+
+def test_a_page_only_preload_that_cannot_page_stays_unloaded_and_unloads_nothing(query, monkeypatch):
+    r = _full(query)
+    _cannot_page(monkeypatch, "m")
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="the preload of m", exclude=("m",),
+                                page_only=True)
+    assert out.fits is False and r.unloaded == [] and "stays unloaded until it can be paged" in out.why
