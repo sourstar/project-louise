@@ -546,16 +546,19 @@ def current() -> list[Resident]:
 def selected() -> set[str] | None:
     """THE COLLECTIONS WHOSE MODELS ARE PRELOADED FOR A QUESTION, IN QUERY MODE
     (operator, 2026-12-23: "in query mode only the embedders belonging to the
-    selected collections are supposed to be loaded before the query"): the
-    union of what the readers' Ask pages have selected (node_state.ask_scope),
-    empty where no page has said; None outside query mode (every served
-    collection, as before). Unreadable: empty — nothing is preloaded on a guess."""
+    selected collections are supposed to be loaded before the query"; the
+    same day, "B": the selection is the LAST question's, until the next one;
+    docs/notes/room-order.md §4.5): the collections the last question
+    searched (node_state.last_question_scope), empty before the first — the
+    first question loads its own (question_card.load_ahead). None outside
+    query mode (every served collection, as before). Unreadable: empty —
+    nothing is preloaded on a guess."""
     from app.engines import model_evict
     if not model_evict.query_mode():
         return None
     try:
         from app.store import node_state
-        return node_state.ask_scope()
+        return node_state.last_question_scope() or set()
     except Exception:   # noqa: BLE001 — unread: nothing preloaded for it
         return set()
 
@@ -573,7 +576,7 @@ def wanted(served: Iterable[Any], *, embed_mode: Callable[[Any], str],
     onto a card already over its line, for work the mode does not do. A
     collection's query encoder is in the set either way — but in embed mode.
 
-    `searched`: in QUERY MODE, the collections the readers have selected
+    `searched`: in QUERY MODE, the collections the last question searched
     (`selected`): only their query encoders, document encoders and rerankers
     are in the set; None, every served collection's.
 
@@ -631,7 +634,7 @@ def wanted(served: Iterable[Any], *, embed_mode: Callable[[Any], str],
             add(config.TRANSLATE_URL, config.TRANSLATE_MODEL, "translation", None, translate.warm)
         for c in served:
             if searched is not None and c.name not in searched:
-                continue                    # not selected on any reader's page: loads when asked
+                continue                    # not the last question's: loads when a question asks
             try:
                 mode = embed_mode(c)
             except Exception:   # noqa: BLE001 — the file's word then

@@ -677,3 +677,17 @@ def test_a_path_rewrite_carries_other_document_writes_in_its_one_walk(node, tmp_
     assert {(d, v) for _, _, d, v in _marks(win)} == {(0, 0)}
     assert rn._rewrite_paths(win, old, new, window=1, also=also) == \
         {"documents.path": 0, "marks": 0, "fetch_files.local_path": 0}, "run again, nothing left"
+
+
+def test_a_rename_moves_the_last_question_s_name_and_a_forget_drops_it(node):
+    """docs/notes/room-order.md §4.5: query mode's keeper preloads the last
+    question's collections' models, read by name."""
+    from app.hold import forget as forget_mod
+    _tmp, root, _cfg, _codex = node
+    node_state.set_last_question_scope(["old", "pubmed"])
+    out = rn.rename(root, "old", "new")
+    assert out["done"]["last_question"] is True
+    assert node_state.last_question_scope() == {"new", "pubmed"}
+    got = forget_mod.forget(root, "new")
+    assert "last question" in got["released"]
+    assert node_state.last_question_scope() == {"pubmed"}

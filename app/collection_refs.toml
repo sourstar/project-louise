@@ -786,22 +786,25 @@ does = "past"
 why = "history: a forget does not rewrite what was asked"
 
 [[ref]]
-name = "ask scope"
-where = "node.sqlite control `ask_scope`"
-what = "the collections each reader's Ask page has selected, for query mode's preloads (app/engines/resident.py `selected`; operator, 2026-12-23)"
+name = "last question"
+where = "node.sqlite control `last_question_scope`"
+what = "the collections the last question searched, for query mode's preloads (app/engines/resident.py `selected`; operator, 2026-12-23, B; docs/notes/room-order.md §4.5)"
 writer = "app/store/node_state.py"
 by = ["name"]
-keys = ["ask_scope"]
-expires = "a reader's entry after ASK_SCOPE_TTL_S (12 h) without a word from the page; the page says it again at its opening and at every change"
+keys = ["last_question_scope"]
 [ref.rename]
-does = "expire"
-why = "a stale name preloads nothing; the page says the new name at its next opening"
+does = "move"
+why = "the renamed collection was the last question's under its new name: its models stay preloaded"
+how = ["app.store.node_state:move_in_last_question_scope"]
+test = ["tests/hold/test_rename.py::test_a_rename_moves_the_last_question_s_name_and_a_forget_drops_it"]
 [ref.id_change]
 does = "keep"
 why = "by local name"
 [ref.successor]
-does = "expire"
-why = "by name: the successor's models are preloaded once a page names it"
+does = "new"
+why = "the successor was never searched under the name until a question asks it; the predecessor's goes with its forget"
 [ref.forget]
-does = "expire"
-why = "a name no collection holds preloads nothing, and the entry expires"
+does = "drop"
+why = "a collection made later under the name was never searched"
+how = ["app.hold.forget:_release_name"]
+test = ["tests/hold/test_rename.py::test_a_rename_moves_the_last_question_s_name_and_a_forget_drops_it"]

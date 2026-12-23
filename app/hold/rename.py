@@ -492,6 +492,9 @@ def _acts(root: Path, old: str, new: str, moves: dict[str, Any]):
         # asks it BY NAME to refuse a collection this node published — left
         # behind, the renamed one read as never published
         Act("publisher", lambda _d: node_state.move_publisher_record(old, new)),
+        # 4a2'. the last question's collections (`last_question_scope`): query mode's
+        # keeper preloads its models under its new name (docs/notes/room-order.md §4.5)
+        Act("last_question", lambda _d: node_state.move_in_last_question_scope(old, new)),
         # 4a3. a fetch trial's outcome, keyed on the manifest's PATH
         # (`fetch_trial:<path>`): under the new path, or a trial a refusal
         # ended is tried again on the origin
