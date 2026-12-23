@@ -20,6 +20,13 @@ send, printed per lane, and what else held the card. `--raw` sends the
 untagged texts straight to an engine (the OpenAI embeddings API), so a
 second replay splits the wrapper's share from the app's.
 
+TWO PROCESSES OF ONE ENGINE (2026-12-23, the operator's sweep item 3).
+`--raw URL --model A --model B` sends lane k's requests to model id
+k mod 2: two LocalAI model ids on the same weights and YAML are two backend
+processes on the card. The report then gives each id's requests and
+seconds in the engine (`per_model`). The same lanes as one id alone, so the
+only difference is how many processes the requests are split over.
+
 WHAT IT REFUSES. A feed with holes (lines the recorder dropped: its last
 line says how many) unless `--allow-holes`, since the replay would not be
 the same feed. A feed whose answers stated no tokens is compared in texts
@@ -110,11 +117,14 @@ def _request_of(d: dict, raw: str | None, model: str | None) -> tuple[str, dict]
 
 
 def replay(lines: list[dict], *, lanes: int, raw: str | None = None, model: str | None = None,
-           post=None, timeout: float = 600.0) -> dict[str, Any]:
+           post=None, timeout: float = 600.0, models: list[str] | None = None) -> dict[str, Any]:
     """The same requests in the same order on `lanes` threads, each taking the
     next as soon as it is free; timed from the first send to the last answer.
     `post(url, json)` -> (status, answer dict) is the transport (httpx by
-    default)."""
+    default). `models` (with `raw`): lane k sends to models[k % len]."""
+    if models and not raw:
+        raise ValueError("several model ids need --raw: the recorded door names its own")
+    ids = list(models) if models else [model]
     if post is None:
         import httpx
         client = httpx.Client(timeout=timeout)
@@ -130,14 +140,15 @@ def replay(lines: list[dict], *, lanes: int, raw: str | None = None, model: str 
     done: list[dict] = []
     failed: list[tuple[int, int]] = []
 
-    def lane() -> None:
+    def lane(k: int) -> None:
+        mine = ids[k % len(ids)]
         while True:
             with lock:
                 if not todo:
                     return
                 i = len(lines) - len(todo)
                 d = todo.pop(0)
-            url, body = _request_of(d, raw, model)
+            url, body = _request_of(d, raw, mine)
             sent = time.time()
             began = time.monotonic()
             status, answer = post(url, body)
@@ -146,13 +157,13 @@ def replay(lines: list[dict], *, lanes: int, raw: str | None = None, model: str 
             stated = usage.get("prompt_tokens") if isinstance(usage, dict) else None
             row = {**d, "sent": sent, "took": took, "status": status,
                    "tokens": stated if isinstance(stated, int) and stated > 0 else None,
-                   "lane": threading.current_thread().name}
+                   "lane": threading.current_thread().name, "to_model": mine}
             with lock:
                 done.append(row)
                 if status >= 400:
                     failed.append((i, status))
 
-    threads = [threading.Thread(target=lane, name=f"replay-{k}") for k in range(max(1, lanes))]
+    threads = [threading.Thread(target=lane, args=(k,), name=f"replay-{k}") for k in range(max(1, lanes))]
     for t in threads:
         t.start()
     for t in threads:
@@ -165,6 +176,10 @@ def replay(lines: list[dict], *, lanes: int, raw: str | None = None, model: str 
     if failed:
         out["failed_first"] = failed[:5]
     out["to"] = "engine (raw)" if raw else "the recorded door"
+    if len(ids) > 1:
+        out["per_model"] = {m: {"requests": sum(1 for d in done if d["to_model"] == m),
+                                "in_engine_s": round(sum(d["took"] for d in done if d["to_model"] == m), 3)}
+                            for m in ids}
     return out
 
 
@@ -180,7 +195,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("feed", type=Path)
     ap.add_argument("--lanes", type=int, default=None, help="default: the feed's own number of lanes")
     ap.add_argument("--raw", default=None, help="an engine's base URL: the untagged texts sent straight to it")
-    ap.add_argument("--model", default=None, help="with --raw: the model name (default the recorded one)")
+    ap.add_argument("--model", action="append", default=None,
+                    help="with --raw: the model name (default the recorded one); twice: lanes alternate "
+                         "between the two ids")
     ap.add_argument("--allow-holes", action="store_true", dest="allow_holes")
     ap.add_argument("--json", type=Path, default=None, help="the report written here too")
     a = ap.parse_args(argv)
@@ -196,7 +213,12 @@ def main(argv: list[str] | None = None) -> int:
               f"(--allow-holes to replay it anyway)", file=sys.stderr)
         return 2
     prod = production(lines)
-    rep = replay(lines, lanes=a.lanes or prod["lanes"], raw=a.raw, model=a.model)
+    if a.model and len(a.model) > 1 and not a.raw:
+        print("several --model need --raw: the recorded door names its own model", file=sys.stderr)
+        return 2
+    many = a.model if a.model and len(a.model) > 1 else None
+    rep = replay(lines, lanes=a.lanes or prod["lanes"], raw=a.raw,
+                 model=a.model[0] if a.model and not many else None, models=many)
     report = {"feed": str(a.feed), "end": end, "production": prod, "replay": rep, "compared": compare(prod, rep)}
     text = json.dumps(report, indent=2)
     print(text)

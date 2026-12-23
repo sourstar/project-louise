@@ -111,6 +111,29 @@ def test_the_replay_sends_the_same_bodies_in_order_or_the_plain_texts_to_an_engi
     assert cmp == {"unit": "tokens_per_s", "production": 50.0, "replay": 100.0, "production_share_of_replay": 0.5}
 
 
+def test_two_model_ids_split_the_lanes_and_are_reported_each(tmp_path, capsys):
+    """Sweep item 3 (2026-12-23): one engine's two processes, as two LocalAI
+    model ids, on the same lanes as one id alone."""
+    sent = []
+
+    def post(url, body):
+        sent.append(body["model"])
+        time.sleep(0.02)                   # an engine's answer takes time: both lanes take work
+        return 200, {"usage": {"prompt_tokens": 10}}
+    rep = feed_replay.replay(_feed(4), lanes=2, raw="http://engine:8080", models=["nemo", "nemo-b"], post=post)
+    assert sorted(set(sent)) == ["nemo", "nemo-b"] and len(sent) == len(_feed(4))
+    assert set(rep["per_model"]) == {"nemo", "nemo-b"}
+    assert sum(v["requests"] for v in rep["per_model"].values()) == len(_feed(4))
+    one = feed_replay.replay(_feed(4), lanes=2, raw="http://engine:8080", model="nemo", post=post)
+    assert "per_model" not in one and one["lanes"] == rep["lanes"] == 2
+    with pytest.raises(ValueError):
+        feed_replay.replay(_feed(4), lanes=2, models=["a", "b"], post=post)
+    f = tmp_path / "f.jsonl"
+    f.write_text("\n".join(json.dumps(d) for d in _feed()) + "\n" + json.dumps({"end": 1, "dropped": 0}) + "\n")
+    assert feed_replay.main([str(f), "--model", "a", "--model", "b"]) == 2
+    assert "need --raw" in capsys.readouterr().err
+
+
 def test_a_feed_with_holes_is_refused(tmp_path, capsys):
     f = tmp_path / "f.jsonl"
     f.write_text("\n".join(json.dumps(d) for d in _feed()) + "\n" + json.dumps({"end": 1, "dropped": 3}) + "\n")
