@@ -541,9 +541,26 @@ def current() -> list[Resident]:
         return list(_last.values())
 
 
+def selected() -> set[str] | None:
+    """THE COLLECTIONS WHOSE MODELS ARE PRELOADED FOR A QUESTION, IN QUERY MODE
+    (operator, 2026-12-23: "in query mode only the embedders belonging to the
+    selected collections are supposed to be loaded before the query"): the
+    union of what the readers' Ask pages have selected (node_state.ask_scope),
+    empty where no page has said; None outside query mode (every served
+    collection, as before). Unreadable: empty — nothing is preloaded on a guess."""
+    from app.engines import model_evict
+    if not model_evict.query_mode():
+        return None
+    try:
+        from app.store import node_state
+        return node_state.ask_scope()
+    except Exception:   # noqa: BLE001 — unread: nothing preloaded for it
+        return set()
+
+
 def wanted(served: Iterable[Any], *, embed_mode: Callable[[Any], str],
            sw: Switches | None = None, embeds: bool = True,
-           embedders_only: bool | None = None) -> list[Resident]:
+           embedders_only: bool | None = None, searched: set[str] | None = None) -> list[Resident]:
     """THE resident set, in the order a question meets its models; one entry
     per (server, model), its roles and collections merged. `served`: the
     collections searched; `embed_mode(c)`: the mode the worker applies;
@@ -553,6 +570,10 @@ def wanted(served: Iterable[Any], *, embed_mode: Callable[[Any], str],
     vega-medcpt-article-ov "for resident encoder (pubmed)" in query mode,
     onto a card already over its line, for work the mode does not do. A
     collection's query encoder is in the set either way — but in embed mode.
+
+    `searched`: in QUERY MODE, the collections the readers have selected
+    (`selected`): only their query encoders, document encoders and rerankers
+    are in the set; None, every served collection's.
 
     `embedders_only`: whether the node is in EMBED mode (None reads it,
     `model_evict.embed_mode`). There THE SET IS THE EMBEDDERS (operator,
@@ -607,6 +628,8 @@ def wanted(served: Iterable[Any], *, embed_mode: Callable[[Any], str],
         if config.TRANSLATE_URL and config.TRANSLATE_MODEL:
             add(config.TRANSLATE_URL, config.TRANSLATE_MODEL, "translation", None, translate.warm)
         for c in served:
+            if searched is not None and c.name not in searched:
+                continue                    # not selected on any reader's page: loads when asked
             try:
                 mode = embed_mode(c)
             except Exception:   # noqa: BLE001 — the file's word then
@@ -1953,7 +1976,8 @@ def beat(served: Iterable[Any], *, embed_mode: Callable[[Any], str], state: str 
     global _last, _last_why, _out_said, _over_card_said
     sw = switches()
     ok, why = preloads(state)
-    want = wanted(served, embed_mode=embed_mode, sw=sw, embeds=node_embeds(state)) if ok else []
+    want = wanted(served, embed_mode=embed_mode, sw=sw, embeds=node_embeds(state),
+                  searched=selected()) if ok else []
     by_key = {r.key: r for r in want}
     with _lock:
         before = dict(_last)
@@ -2407,7 +2431,8 @@ def show() -> dict[str, Any]:
     ok, why = preloads(state)
     served, not_served = served_now()
     modes = {c.name: _mode_shown(effective_config, c) for c in served}
-    want = wanted(served, embed_mode=lambda c: modes[c.name], sw=sw, embeds=node_embeds(state))
+    want = wanted(served, embed_mode=lambda c: modes[c.name], sw=sw, embeds=node_embeds(state),
+                  searched=selected())
     holders = {(p["server"], p["model"]): sorted(p["holders"]) for p in model_pins.status()["pins"]}
     for r in want:
         model_load.loaded_models(r.server)       # this process's own reading: the sizes of what is loaded
