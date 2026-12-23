@@ -18,23 +18,6 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
-### 2026-12-23
-
-- **ONE PARSE FOR SISTERS (operator: A).** The operator: "Wikipedia nemo and bge have different parsing and
-  indexing progress, despite by design the sister shall share them". Found: only the text index was shared.
-  Each sister parsed every record herself, which the design had left open. The reader copied index marks only
-  onto records she had parsed, so her index count followed her own parse count.
-  - Built: a reader's copy round now takes her writer's parse of the same record, then its marks
-    (node/worker_rdf.py `copy_parse`).
-  - While her writer has committed a parse in the last 120 s she parses nothing herself
-    (`text_index.writer_parsing`). Past that bound she parses on her own again.
-  - A validity collection still parses herself.
-  - [sister-shared-index.md](sister-shared-index.md), "Not in this change".
-  - Owed on the node, for `scheduling-log.md`:
-    - before and after: wikipedia's and wikipedia-nemo's rdf and fts counts;
-    - the copy round's ms per document against a parse's;
-    - `_W_PARSE` and `_COPY_PARSE` timed on wikipedia's manifest.
-
 ### 2026-12-20
 
 - **THE PYTHON BACKENDS STATE THEIR TOKENS (architecture; a candidate until built and its runs gated).**

@@ -203,21 +203,6 @@ def _reads_shared(collection) -> bool:
         return False
 
 
-def _takes_writer_parse(collection) -> bool:
-    """ONE PARSE (operator, 2026-12-23: A): a sister reading a shared text
-    index whose writer is parsing now (text_index.writer_parsing, bounded by
-    PARSE_LIVE_S) selects no parse of her own — her copy round takes the
-    writer's (node.worker_rdf.copy_parse). A validity collection parses
-    herself. A doubt reads as on her own: she parses."""
-    if collection is None:
-        return False
-    try:
-        from app.engines import validity
-        return text_index.writer_parsing(collection) and validity.declared(collection) is None
-    except Exception:   # noqa: BLE001
-        return False
-
-
 #: how long a collection's embed stage stays idle before its encoder's pin
 #: is restored (app/engines/model_pins.py): the idle boundary of the stage (two
 #: settle beats, as long as an idle on-demand embedder stayed loaded before

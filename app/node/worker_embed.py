@@ -823,11 +823,7 @@ def _next_book(con, scope, embed_allowed=True, collection=None):
             _FTS_BACKLOG, (config.MAX_RETRIES, want)).fetchone()[0]
         if ready >= want:
             return "fts", fts_row
-    # ONE PARSE: while her writer is parsing, a reader takes its parse in
-    # her copy round and selects none of her own (a bounded wait,
-    # text_index.PARSE_LIVE_S; app/node/worker_rdf.py copy_parse)
-    r = (None if reader and worker_shared._takes_writer_parse(collection)
-         else con.execute(worker_shared._RDF_PENDING, (config.MAX_RETRIES,)).fetchone())
+    r = con.execute(worker_shared._RDF_PENDING, (config.MAX_RETRIES,)).fetchone()
     if r:
         return "rdf", r
     # rdf is exhausted, so drain whatever the tail holds even if it is short

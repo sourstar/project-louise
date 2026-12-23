@@ -24,11 +24,7 @@ process resolves it per use, from that file (cached on its mtime), and every
 cache keyed on the path (fts.py's indexes and writers) is keyed on her
 sister's directory: one tantivy writer per directory, whoever asks.
 
-WHAT A READER COPIES: her writer's PARSE of the same record (the rdf
-stage's columns, its catalogue row and its issues, written by her own
-manifest's transaction: node.worker_rdf.copy_parse) — so a record is parsed
-once on the node, and the two sisters' parse counts move together; and a
-document's marks (`fts_done`, `fts_version`,
+WHAT A READER COPIES: a document's marks (`fts_done`, `fts_version`,
 `entity_version`, `chunks`, `tokens`) and its entity tags, from the
 writer's manifest, where the writer holds the SAME RECORD (`same_record`:
 the same `content_hash`, else `txt_hash`, else discovery signature) indexed. Driven by the writer's commits (`indexed`, pushed after
@@ -92,12 +88,6 @@ COPY_BATCH = 2_000
 WALK_WINDOW = 50_000
 #: how long a reader list is trusted (a forget or a placement changes it)
 MEMBERS_TTL_S = 10.0
-#: ONE PARSE (operator, 2026-12-23: A). While her writer committed a parse
-#: this recently, a reader parses nothing herself: she takes its parse
-#: (`writer_parsing`, node.worker_rdf.copy_parse). The wait's bound: past
-#: it — her writer paused, stopped, finished or erroring — she parses on
-#: her own again
-PARSE_LIVE_S = 120.0
 
 
 # ---- identity -------------------------------------------------------------
@@ -579,7 +569,6 @@ def queue_of(manifest_path) -> _Queue:
 def reset_queues() -> None:
     with _queues_lock:
         _queues.clear()
-        _parsing.clear()
 
 
 def walk_again(collection) -> None:
@@ -604,58 +593,25 @@ def indexed(collection, uids: Iterable[str]) -> None:
     for m in rs:
         queue_of(root / m / "state" / "manifest.sqlite").push(uids)
 
-#: writer manifest -> when its last rdf commit was pushed (monotonic)
-_parsing: dict[str, float] = {}
-
-
 def parsed(collection, uids: Iterable[str]) -> None:
-    """An rdf commit. A reader's own: these documents may be copyable now
-    (the writer may have indexed them before the reader read them). A
-    writer's: each sister that reads it may take these parses (one parse),
-    and is told the writer is parsing (`writer_parsing`)."""
-    uids = list(uids)
+    """A reader's own rdf commit: these documents may be copyable now (the
+    writer may have indexed them before the reader read them)."""
     if role(collection).reader:
-        queue_of(collection.manifest_path).push(uids)
-        return
-    root = _root_of(collection)
-    rs = readers(root, collection.name) if root is not None else []
-    if not rs or not uids:
-        return
-    with _queues_lock:
-        _parsing[str(collection.manifest_path)] = time.monotonic()
-    for m in rs:
-        queue_of(root / m / "state" / "manifest.sqlite").push(uids)
-
-
-def writer_parsing(collection) -> bool:
-    """True while her writer committed a parse within PARSE_LIVE_S: she
-    then selects no parse of her own, and takes the writer's. False for a
-    collection that reads no sister, a withheld one, and before the writer's
-    first rdf commit in this process (she parses on her own meanwhile)."""
-    r = role(collection)
-    if not r.reader or r.withheld or r.writer_manifest is None:
-        return False
-    with _queues_lock:
-        t = _parsing.get(str(r.writer_manifest))
-    return t is not None and time.monotonic() - t < PARSE_LIVE_S
+        queue_of(collection.manifest_path).push(list(uids))
 
 
 _W_ROW = ("SELECT uid, content_hash, txt_hash, path, mtime, size, fts_done, fts_version, "
           "entity_version, chunks, tokens FROM documents WHERE uid=?")
-_R_COLS = ("rowid AS rid, uid, native_id, content_hash, txt_hash, path, mtime, size, rdf_done, lang, "
-           "fts_done, fts_version, entity_version, chunks, tokens")
-#: one row of the reader by uid, only if it is in her copy's scope: parsed
-#: (for its marks) or not yet (for her writer's parse, one parse)
-_R_ROW = (f"SELECT {_R_COLS} FROM documents WHERE uid=? AND in_scope=1 "
+_R_COLS = ("rowid AS rid, uid, native_id, content_hash, txt_hash, path, mtime, size, fts_done, "
+           "fts_version, entity_version, chunks, tokens")
+#: one row of the reader by uid, only if it is in its index stage's scope
+_R_ROW = (f"SELECT {_R_COLS} FROM documents WHERE uid=? AND in_scope=1 AND rdf_done=1 "
           f"AND error IS NULL")
 #: a walk window: a rowid RANGE on the integer key (the `+`s keep the scope
 #: index out of the plan, as worker_embed._FTS_REINDEX_WINDOWED's)
 _R_WALK = (f"SELECT {_R_COLS} FROM documents WHERE rowid>? AND rowid<=? AND +in_scope=1 "
-           f"AND error IS NULL AND (rdf_done=0 OR fts_done=0 OR fts_version<? OR entity_version<?) "
+           f"AND +rdf_done=1 AND error IS NULL AND (fts_done=0 OR fts_version<? OR entity_version<?) "
            f"ORDER BY rowid LIMIT ?")
-#: the writer's parse of one record: what her rdf stage would write
-_W_PARSE = ("SELECT uid, content_hash, txt_hash, path, mtime, size, rdf_done, error, title, authors, "
-            "lang, subjects, bookshelves, work FROM documents WHERE uid=?")
 #: guarded on the reader's row being the one read: the same record version
 #: (its hashes and discovery signature) and no error since
 _COPY = ("UPDATE documents SET fts_done=1, fts_version=?, entity_version=?, chunks=?, tokens=?, "
@@ -712,39 +668,6 @@ def pending_rows(con, collection, *, fts_version: int, entity_version: int) -> t
         if reached >= top:
             q.walk_due = False
     return list(rows), True
-
-
-def parses_of(r: Role, rows: list) -> list[tuple[Any, Any]]:
-    """`(mine, theirs)` for the rows she has not parsed whose writer holds
-    the SAME RECORD parsed, without an error: the parses she may take. The
-    writer's rows are read before her write lock (another file)."""
-    todo = [row for row in rows if not row["rdf_done"]]
-    if not todo or r.writer_manifest is None:
-        return []
-    wcon = writer_connection(r.writer_manifest)
-    out = []
-    for row in todo:
-        w = wcon.execute(_W_PARSE, (row["uid"],)).fetchone()
-        if w is None or not w["rdf_done"] or w["error"] is not None or not same_record(row, w):
-            continue
-        out.append((row, w))
-    return out
-
-
-def issues_of(r: Role, uids: list[str]) -> dict[str, list[tuple[str, str]]]:
-    """The origin inconsistencies her writer's parse of each uid met."""
-    out: dict[str, list[tuple[str, str]]] = {u: [] for u in uids}
-    if r.writer_manifest is None:
-        return out
-    wcon = writer_connection(r.writer_manifest)
-    try:
-        for u in uids:
-            out[u] = [(c, d) for c, d in wcon.execute(
-                "SELECT code, detail FROM issues WHERE uid=? ORDER BY code", (u,))]
-    except sqlite3.OperationalError as e:
-        if "no such table" not in str(e):
-            raise
-    return out
 
 
 def tags_of(wcon, uids: list[str]) -> dict[str, list[str]]:
