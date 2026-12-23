@@ -38,6 +38,7 @@ import json
 from typing import Any, Callable
 
 from . import httpc
+from . import room_timings
 
 SUFFIX = "--gate"
 #: one call's bound: the model server answers its config in milliseconds
@@ -130,7 +131,7 @@ class RoomShort(Exception):
     """The card cannot hold the twin even with what may be given back."""
 
 
-def make_room(server: str, model: str, *, wait_s: float = ROOM_WAIT_S,
+def make_room(server: str, model: str, *, wait_s: float | None = None,
               let_go_idle: Callable[[str, str], bool] | None = None) -> tuple[int | None, list[str]]:
     """(the twin's size in bytes, the models that gave their room for it). The
     twin is as large as the model's own load (`model_load.size_vram`, its
@@ -201,7 +202,8 @@ def make_room(server: str, model: str, *, wait_s: float = ROOM_WAIT_S,
         if given:
             # the driver's count shows the stopped twins before anything else is
             # judged: read too early, step 2 would give back what they already did
-            have = _driver_shows(min(want, free + freed), wait_s)
+            have = _driver_shows(min(want, free + freed),
+                                 room_timings.get("twin_room_wait_s") if wait_s is None else wait_s)
             if have is not None and have >= want:
                 return need, given
     out = model_evict.make_room(root, need=want, horizon=time.time(),
@@ -229,4 +231,4 @@ def _driver_shows(want: int, wait_s: float) -> int | None:
         have = None if card is None else card[0] - card[1]
         if have is None or have >= want or time.monotonic() >= deadline:
             return have
-        time.sleep(ROOM_POLL_S)
+        time.sleep(room_timings.get("twin_room_poll_s"))

@@ -18,6 +18,7 @@ from app.engines import collections as collections_mod, parallel, model_pins
 from app.store import config, db, node_state
 from app.node import sizing
 from app.hold import text_index
+from app.engines import room_timings
 
 
 _stop = threading.Event()
@@ -241,7 +242,7 @@ def _release_idle_pins(now: float | None = None) -> list[str]:
     gone: list[str] = []
     with _pins_lock:
         for holder, (n, last) in list(_pins.items()):
-            if n == 0 and now - last >= PIN_IDLE_S:
+            if n == 0 and now - last >= room_timings.get("embed_pin_idle_s"):
                 del _pins[holder]
                 model_pins.release(holder)
                 gone.append(holder)

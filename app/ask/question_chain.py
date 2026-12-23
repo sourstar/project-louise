@@ -53,6 +53,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from app.engines import room_timings
 
 #: the stages of a question, in the order it meets them
 STAGES = ("heard", "search", "answer", "voice")
@@ -129,8 +130,8 @@ def _live(now: float) -> list[Chain]:
     process either (`dispatch.quiet_s`): an answer written for longer than
     CHAIN_IDLE_S keeps its chain, and its end still reloads (architecture's
     review of 71e8478e)."""
-    stale = [o for o, c in _chains.items() if now - c.touched > CHAIN_IDLE_S]
-    if stale and any(not _chains[o].ended for o in stale) and _quiet_s() <= CHAIN_IDLE_S:
+    stale = [o for o, c in _chains.items() if now - c.touched > room_timings.get("chain_idle_s")]
+    if stale and any(not _chains[o].ended for o in stale) and _quiet_s() <= room_timings.get("chain_idle_s"):
         stale = [o for o in stale if _chains[o].ended]
     for owner in stale:
         _chains.pop(owner, None)

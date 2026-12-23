@@ -81,6 +81,7 @@ from typing import Any, Callable, Iterable
 
 from app.engines import model_load, model_pins
 from app.ask import query_trace, question_chain
+from app.engines import room_timings
 
 #: a busy encoder LocalAI refused to stop is asked again this many times …
 UNLOAD_TRIES = 4
@@ -203,7 +204,7 @@ def free_card(want: Iterable[Any], *, question: Callable[[], bool] = _question_n
         if not todo:
             break
         if attempt + 1 < UNLOAD_TRIES:
-            sleep(UNLOAD_RETRY_S)
+            sleep(room_timings.get("card_unload_retry_s"))
     if done:
         _say("info", f"question: a person's question holds the card; corpus encoder(s) unloaded "
                      f"in {time.monotonic() - t0:.1f} s: {', '.join(done)} — the batch cut short is "
@@ -269,7 +270,7 @@ def after_question() -> tuple[str, ...]:
         return ()
 
 
-def watch(stop: Callable[[], bool], *, every: float = WATCH_EVERY_S,
+def watch(stop: Callable[[], bool], *, every: float | None = None,
           want: Callable[[], Iterable[Any]] | None = None,
           question: Callable[[], bool] = _question_now,
           sleep: Callable[[float], None] = time.sleep) -> None:
@@ -282,7 +283,7 @@ def watch(stop: Callable[[], bool], *, every: float = WATCH_EVERY_S,
         if now and not was:
             on_question(want)
         was = now
-        sleep(every)
+        sleep(room_timings.get("card_watch_every_s") if every is None else every)
 
 
 # ---- the web ---------------------------------------------------------------------
@@ -625,7 +626,7 @@ def load_ahead(collections: Iterable[Any], *, speed: bool = False, background: b
         made = False
         # LATER IN EMBED MODE (`model_evict.late_s`, operator 2026-12-17): the room waits for the work
         from app.engines import model_evict
-        until = t0 + AHEAD_FOR_S + model_evict.late_s()
+        until = t0 + room_timings.get("ahead_for_s") + model_evict.late_s()
         while todo and not ahead.stopped() and time.monotonic() < until:
             try:
                 server = todo[0][1][0]
@@ -683,7 +684,7 @@ def load_ahead(collections: Iterable[Any], *, speed: bool = False, background: b
                 _say("info", f"question: {', '.join(begun)} loading ahead of the stage that needs "
                              f"{'it' if len(begun) == 1 else 'them'}, in the room measured "
                              f"({max(0, free) // 2**20:,} MiB free under the line)")
-            every = AHEAD_EVERY_S if time.monotonic() < t0 + AHEAD_FAST_S else AHEAD_SLOW_S
+            every = room_timings.get("ahead_every_s") if time.monotonic() < t0 + room_timings.get("ahead_fast_s") else room_timings.get("ahead_slow_s")
             if todo and ahead.wait(every):
                 break
 
@@ -773,7 +774,7 @@ def after_search(collections: Iterable[Any], *, speed: bool = False,
             # a model already on its way has its room: counted missing, it
             # would cost a query encoder that room a second time
             from app.engines import model_evict
-            ahead.join(AHEAD_FOR_S + model_evict.late_s())
+            ahead.join(room_timings.get("ahead_for_s") + model_evict.late_s())
         answer = _answer_models(cols, speed=speed)
         missing = [(role, key, warm) for role, key, warm in answer if _loaded(*key) is False]
         if missing:

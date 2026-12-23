@@ -17,6 +17,7 @@ from app.rage import keep as rage_keep
 from app.verify import backend_gate
 from app.transfer.manager import get_manager
 from app.node import worker_shared
+from app.engines import room_timings
 
 
 #: when (monotonic) this worker process started: what "after a start" is
@@ -47,7 +48,7 @@ def _preload_holds(con, collection) -> bool:
         db.log_event(con, "info", "embed",
                      f"embedding waits: {why}. A collection's embedding and its gate do not start beside "
                      f"those loads (a context created on a full card fails its canary); at most "
-                     f"{resident.START_HOLD_S / 60:.0f} min after a start (app/engines/resident.py)")
+                     f"{room_timings.get('keeper_start_hold_s') / 60:.0f} min after a start (app/engines/resident.py)")
     return True
 
 
@@ -705,7 +706,7 @@ def _settle_runs_for_search() -> None:
             worker_shared._release_idle_pins()
             with worker_shared._pins_lock:
                 live = set(worker_shared._pins)
-            model_pins.reconcile(live=live, own_idle_s=worker_shared.PIN_IDLE_S)
+            model_pins.reconcile(live=live, own_idle_s=room_timings.get("embed_pin_idle_s"))
         except Exception:   # noqa: BLE001 — never the thread
             pass
         # and each beat, the embedders no held collection names (a removal

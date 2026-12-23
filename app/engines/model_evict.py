@@ -177,6 +177,7 @@ import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Iterator
+from . import room_timings
 
 MIB = 1 << 20
 #: a backend whose process uses more CPU than this (percent) reads busy
@@ -427,7 +428,7 @@ def _paging_failed(server: str, loading: Iterable[str]) -> bool:
     """Whether one of `loading` failed to load over the line within
     PAGE_AGAIN_S (`load_ended`): `_page` refuses it, said when it failed."""
     now = time.time()
-    return any(now - _no_page.get((server, m), float("-inf")) < PAGE_AGAIN_S for m in loading)
+    return any(now - _no_page.get((server, m), float("-inf")) < room_timings.get("page_again_s") for m in loading)
 
 
 def _paging_held(but: Iterable[tuple[str, str]] = ()) -> int:
@@ -435,7 +436,7 @@ def _paging_held(but: Iterable[tuple[str, str]] = ()) -> int:
     than `but`'s (call under `_paging_lock`)."""
     now, skip = time.time(), set(but)
     for k, (_b, at) in list(_paging.items()):
-        if now - at > PAGING_HELD_S:
+        if now - at > room_timings.get("paging_held_s"):
             _paging.pop(k, None)
     return sum(b for k, (b, _at) in _paging.items() if k not in skip)
 
@@ -528,7 +529,7 @@ EMBED_MODE_LATE_S = 120.0
 
 def late_s() -> float:
     """EMBED_MODE_LATE_S in embed mode, else 0."""
-    return EMBED_MODE_LATE_S if embed_mode() else 0.0
+    return room_timings.get("embed_late_s") if embed_mode() else 0.0
 
 
 def rule() -> tuple[str, int, int | None]:
@@ -755,7 +756,7 @@ def load_ended(server: str, model: str, loaded: bool) -> None:
             return
         _no_page[key] = time.time()
         _say("warn", f"card: {model} did not load over the line (paged): for the next "
-                     f"{PAGE_AGAIN_S / 60:.0f} min its room is made by unloading. An llama.cpp model pages only "
+                     f"{room_timings.get('page_again_s') / 60:.0f} min its room is made by unloading. An llama.cpp model pages only "
                      f"with GGML_SYCL_BMG_VRAM_CHECK=0 in its file (and GGML_SYCL_HOST_PINNED_MEM_2G=1, so "
                      f"that it leaves the card in pieces)")
     except Exception:   # noqa: BLE001 — a note, never a load's failure
@@ -868,7 +869,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         # FIRST, and only what is still short pages — below, after the unloads
         embed = embed_mode() and not unload
         # ... and of those only the EMBEDDERS used since the line stay (`embed_line`, 2026-12-17)
-        line = embed_line(horizon, min(horizon, time.time() - RECENT_S)) \
+        line = embed_line(horizon, min(horizon, time.time() - room_timings.get("embed_recent_s"))) \
             if embed and horizon is not None else None
         if page_only:
             # OVER THE CARD: paged, or left unloaded — nothing gives way to it
@@ -936,7 +937,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         return Outcome(None, need, why=f"{type(e).__name__}: {str(e)[:200]}")
     now = time.time()
     if horizon is not None and not question and not preempt and query_mode():
-        horizon = min(horizon, now - CONVERSATION_S)       # B3: the conversation's models stay
+        horizon = min(horizon, now - room_timings.get("conversation_s"))       # B3: the conversation's models stay
     if preempt and not embed and horizon is not None:
         # A QUESTION PRE-EMPTS AS OF THE MOMENT IT DECIDES (#228, 2026-12-15): its horizon, "now" when it
         # was called, came before the card's reads, and a model work stamped in between ("used more
@@ -1088,7 +1089,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
                        + (f" — {host}" + ("" if q_pages else ": the load waits") if host else ""),
                        parked=tuple(v.model for v, _ in away_now), working=working, host=host)
     # NEVER LOADED BEFORE THE DRIVER SHOWS IT (xe overcommits silently)
-    deadline = clock() + ROOM_WAIT_S
+    deadline = clock() + room_timings.get("room_wait_s")
     while True:
         try:
             card = resident._card()
@@ -1096,7 +1097,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
             card = None
         if card is None or int(t * card[0]) - card[1] >= need or clock() >= deadline:
             break
-        sleep(ROOM_POLL_S)
+        sleep(room_timings.get("room_poll_s"))
     return Outcome(True, need, free, tuple(v.model for v in gone), parked=tuple(v.model for v, _ in away_now))
 
 
@@ -1377,9 +1378,9 @@ def _in_host_memory(servers: Iterable[str], in_set: Iterable[tuple[str, str]], *
             key = (s, m)
             if (key in pins or (key not in use and key not in in_set) or key in mem.elsewhere or m in away
                     or gate_twin.is_twin(m) or cpu.get(m, 0.0) > BUSY_CPU_PERCENT
-                    or now - use.get(key, float("-inf")) < HOST_IDLE_S):
+                    or now - use.get(key, float("-inf")) < room_timings.get("host_idle_s")):
                 continue
-            if again and time.monotonic() - _left_at.get(key, float("-inf")) < LEFTOVER_AGAIN_S:
+            if again and time.monotonic() - _left_at.get(key, float("-inf")) < room_timings.get("leftover_again_s"):
                 continue                     # stopped by this within the hour: the budget's to say now
             largest = max(mem.sizes.get(key) or 0, model_load.size_vram(s, m) or 0)
             if not largest:
@@ -1762,7 +1763,7 @@ def before_load(server: str, model: str, *, sleep: Callable[[float], None] = tim
     into a card that would page a running job's buffers. Never raises."""
     got = room_before_load(server, model)
     # A QUESTION'S LOAD WAITS LONGER IN EMBED MODE (`late_s`, operator 2026-12-17)
-    deadline = clock() + WORK_WAIT_S + (late_s() if got is not None and got.question else 0.0)
+    deadline = clock() + room_timings.get("work_wait_s") + (late_s() if got is not None and got.question else 0.0)
     # A PERSON'S QUESTION IS NOT KEPT WAITING FOR THE HOST (operator, 2026-12-10, "2 … yes": "when still
     # short the step is dropped AT ONCE, never after 30 s"). Its room was made by every means it has — the
     # models it does not use given way, the rest paged — so what is still short is the host's floor, which
@@ -1776,13 +1777,13 @@ def before_load(server: str, model: str, *, sleep: Callable[[float], None] = tim
         return got is not None and got.deferred and got.question and bool(got.host) and _has_fallback.get()
 
     while got is not None and got.deferred and not goes_on_without(got) and clock() < deadline:
-        sleep(WORK_POLL_S)
+        sleep(room_timings.get("work_poll_s"))
         got = room_before_load(server, model)
     if got is not None and goes_on_without(got):
         _say_once("deferred", f"{server}\n{model}", "info",
                   f"card: {model} is not loaded for the question — {got.why}; the step goes on without it now "
                   f"and it is asked again with the next request (operator, 2026-12-10: a question's step is "
-                  f"dropped at once, never after {WORK_WAIT_S:.0f} s)")
+                  f"dropped at once, never after {room_timings.get('work_wait_s'):.0f} s)")
         return replace(got, dropped=True)
     if got is not None and got.deferred:
         _say_once("deferred", f"{server}\n{model}", "info",

@@ -78,6 +78,7 @@ from ..rage import fetch_progress
 from ..store import live_counts
 from ..hold import status as status_mod
 from ..node import collection_card
+from ..engines import room_timings
 
 TEMPLATES = Jinja2Templates(directory=str(APP_DIR / "templates"))
 
@@ -1972,7 +1973,7 @@ def ask_active(starting: str | None = None):
     from ..rage import dispatch
     with dispatch.question():
         pass
-    out: dict[str, object] = {"linger_s": dispatch.QUESTION_LINGER_S}
+    out: dict[str, object] = {"linger_s": room_timings.get("question_linger_s")}
     if starting in STARTING:
         from ..ask import transcribe, warmup
         if starting == "mic":

@@ -3063,6 +3063,54 @@ variable, a file, a log line or a message.
              # one setting there was, is CUSTOM mode's model ("freely select the chat model") and what each of the
              # two reads when unset — so a file that names only `chat` answers with it in every mode — before the
              # environment's
+[room]       # EVERY TIMING OF THE CARD'S ROOM (added 2026-12-23, operator: "make any hard coded timing
+             # configurable (i.e. K4 120s) for future tuning"; docs/notes/room-order.md §4.7): seconds, each
+             # a positive number; a key left out keeps its default, below. Desired state, read again on edit
+             # within a second, no restart (app/engines/room_timings.py). Not here: HTTP timeouts, the
+             # lifetimes of cached reads, the rate of a log line
+             chain_idle_s = 120                         # a question's chain with no step is dropped (K4)
+             conversation_s = 300                       # query mode: a load no question asked for never unloads a model used within this (B3)
+             embed_recent_s = 1800                      # embed mode: an embedder used within this is not unloaded (12-02)
+             embed_late_s = 120                         # embed mode: how much longer a question's load may wait (12-17)
+             question_linger_s = 300                    # corpus work stays aside, and the keeper loads nothing, this long after a question's last step
+             embed_pin_idle_s = 120                     # an idle embed stage's encoder pin is released after this
+             room_wait_s = 10                           # the wait for the card to show the memory an unload gave back
+             room_poll_s = 0.5                          # its poll
+             work_wait_s = 30                           # a load that waits for the work beside it
+             work_poll_s = 1                            # its poll
+             page_again_s = 3600                        # a model whose paged load failed gets its room by unloading for this long
+             paging_held_s = 600                        # how long a page's promise of host memory holds
+             host_idle_s = 60                           # a paged leftover must be idle this long to be stopped
+             leftover_again_s = 3600                    # the same model is stopped as a leftover at most once in this
+             park_bind_after_s = 120                    # a new process is stopped, not parked, until its run is bound this long
+             park_refused_s = 3600                      # a refused park is not tried again within this
+             keeper_reevicted_within_s = 600            # a preload found off the card within this is backed off
+             keeper_retry_unloaded_s = 120              # a warm that left its model unloaded is tried again after this, doubled at each repeat
+             keeper_penalty_halving_s = 7200            # the keeper's eviction penalty halves after each of these
+             keeper_settle_s = 600                      # after a resume the keeper waits this long
+             keeper_margin_window_s = 21600             # the working margin is the peak over this window
+             keeper_margin_bucket_s = 600               # in buckets of this
+             keeper_start_hold_s = 600                  # embedding waits for the keeper's preload this long after a start
+             keeper_first_beat_wait_s = 120             # and for its first beat at most this
+             at_rest_s = 10                             # a model's bytes must stay the same this long to read as at rest
+             ahead_every_s = 0.5                        # the question's load ahead reads the card this often
+             ahead_fast_s = 10                          # for its first this many seconds
+             ahead_slow_s = 2                           # then this often
+             ahead_for_s = 60                           # and stops after this
+             card_unload_retry_s = 2                    # the question card asks a busy model again after this
+             card_watch_every_s = 1                     # the worker's question watcher looks this often
+             twin_room_wait_s = 15                      # a gate twin's wait for its room
+             twin_room_poll_s = 0.5                     # its poll
+             mode_answer_wait_s = 120                   # a mode switch waits for an answer in flight this long
+             mode_room_poll_s = 5                       # a mode switch asks the new chat model's room again this often
+             mode_wake_s = 0.25                         # a mode switch checks the condition it waits on this often (W1)
+             behind_grace_s = 60                        # a caller behind a load goes on this long after the load ended
+             keeper_backoff_first_s = 600               # the keeper's first back-off
+             keeper_backoff_cap_s = 7200                # the cap of the keeper's back-off
+             keeper_own_unload_slack_s = 5              # Louise's own unloads are told from evictions within this slack
+             park_idle_s = 1.2                          # the idle a model is left before a park (LocalAI refuses one within ~1 s of a request)
+             mode_room_wait_s = 240                     # a mode switch waits for the new chat model's room this long
+             person_quiet_s = 5                         # a person's question or reading holds the card within this
 [speaker]    threshold = 0.60   margin = 0.10   enrol_min = 0.70
              # (added 2026-12-09) cosines of L2-normalised voice vectors, all PROVISIONAL and favouring "unknown"
              # until the household measurement sets them (speechbrain-stt-and-speaker-id.md §3.3 item 8): a name
