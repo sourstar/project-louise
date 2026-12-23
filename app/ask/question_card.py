@@ -79,7 +79,7 @@ import threading
 import time
 from typing import Any, Callable, Iterable
 
-from app.engines import model_load, model_pins
+from app.engines import model_load, model_pins, resident
 from app.ask import query_trace, question_chain
 from app.engines import room_timings
 
@@ -93,9 +93,8 @@ BUSY_CPU_PERCENT = 5.0
 WATCH_EVERY_S = 1.0
 
 #: the roles a question uses: a model with any of them is never a corpus
-#: encoder here (app/engines/resident.py TIER_OF)
-QUESTION_ROLES = frozenset({"chat", "translation", "text to speech", "reranker", "speech to text",
-                            "voice activity", "query encoder"})
+#: encoder here — tiers 1 and 2 of THE tier table (app/engines/resident.py TIER_OF)
+QUESTION_ROLES = resident.QUESTION_ROLES
 
 _lock = threading.Lock()
 _freeing: list[threading.Thread | None] = [None]

@@ -384,9 +384,15 @@ MARGIN_BUCKET_S = 600.0
 #: translation model was the last tier (2026-11-08) and the reclaimer's LRU
 #: then took it mid-question: 5.5–15.2 s cold loads per Italian Ask.
 TIER_OF: dict[str, tuple[int, int]] = {
-    "chat": (1, 0), "translation": (1, 1), "text to speech": (1, 2), "reranker": (1, 3),
-    "speech to text": (1, 4), "voice activity": (1, 5), "query encoder": (2, 0), "encoder": (3, 0)}
-TIERS = {1: "chat, translation, speech and rerankers", 2: "query encoders", 3: "document encoders"}
+    "chat": (1, 0), "translation": (1, 1), "text to speech": (1, 2), "speech to text": (1, 3),
+    "voice activity": (1, 4), "query encoder": (2, 0), "reranker": (2, 1), "encoder": (3, 0)}
+#: THE ONE TIER TABLE (B2, voice-first §4; docs/notes/room-order.md §4.2, 2026-12-23): the keeper's
+#: budget, the question card's roles (`QUESTION_ROLES`) and the room's order (app/engines/room_order.py)
+#: read it. The rerankers are tier 2, beside the query encoders they follow (they were tier 1)
+TIERS = {1: "chat, translation and speech", 2: "query encoders and rerankers",
+         3: "document encoders and every other model"}
+#: THE ROLES A PERSON'S QUESTION USES: tiers 1 and 2
+QUESTION_ROLES = frozenset(role for role, (tier, _place) in TIER_OF.items() if tier <= 2)
 #: PRELOADED OVER THE CARD, TO BE PAGED, IN QUERY MODE (operator, 2026-12-08:
 #: "pre load MADLAD in query mode and page it eventually"). In query mode the
 #: 35B takes the card's budget, and the translation model was "not preloaded":
