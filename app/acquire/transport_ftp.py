@@ -118,6 +118,33 @@ class FtpTransport:
                         ftp.retrbinary(f"RETR {name}", _write)
                     else:
                         raise
+                # A STREAM THAT IS NOT THE LISTED FILE (2026-12-23,
+                # pubmed26n1775.xml.gz, one RETR of one pass: 95,875,960 bytes
+                # against the 71,342,320 listed — München's map of it onto
+                # NCBI's file, 21 runs: ten times the stream went back to an
+                # earlier multiple of 2,502,656 bytes and went on from there,
+                # with 864-3,024 bytes of no part of the file before each
+                # return; our engine asked no REST in that pass, so NCBI's
+                # FTP front restarted its own read inside one data
+                # connection). The listing's size is exact on FTP
+                # (SIZE/MLSD): a resume that misses it is pulled whole once,
+                # as the 554 above is; a whole stream that misses it is never
+                # landed, and is the origin's episode — asked again a moment
+                # later in the same pass (engine.transient "is not the listed
+                # file"), as a dropped connection is. The md5 sidecar caught
+                # this one too, but only after 96 MB were staged, and an
+                # origin without one would have landed it.
+                if resume_from and remote.size and f.tell() != remote.size:
+                    f.seek(0)
+                    f.truncate()
+                    resume_from = 0
+                    ftp.retrbinary(f"RETR {name}", _write)
+                if remote.size and f.tell() != remote.size and not resume_from:
+                    got = f.tell()
+                    f.seek(0)
+                    f.truncate()
+                    raise TransportError(f"{endpoint.url}/{remote.rel_path}: RETR gave {got} bytes, the listing "
+                                         f"states {remote.size}: the stream is not the listed file")
             clean_exit = True
         except ftplib.all_errors as e:
             raise TransportError(f"{endpoint.url}/{remote.rel_path}: {e}") from e

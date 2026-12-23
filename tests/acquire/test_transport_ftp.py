@@ -84,3 +84,33 @@ def test_fetch_one_wraps_ftp_errors(tmp_path):
         with pytest.raises(TransportError):
             FtpTransport().fetch_one(_ENDPOINT, RemoteFile(rel_path="a.txt"),
                                       tmp_path / "a.txt", resume_from=0)
+
+
+def test_a_resume_the_server_sent_from_zero_is_pulled_whole(tmp_path):
+    """2026-12-23, pubmed26n1775.xml.gz: 95,875,960 bytes landed against the
+    71,342,320 listed — a whole stream appended to a 24,533,640-byte partial.
+    A resume that does not give the listed size is pulled whole once."""
+    dest = tmp_path / "a.txt"
+    (tmp_path / "a.txt.part").write_bytes(b"0123")
+    fake_ftp = MagicMock()
+    asked = []
+
+    def _retrbinary(cmd, callback, rest=None):
+        asked.append(rest)
+        callback(b"01234567")                   # REST taken, the file sent from 0
+    fake_ftp.retrbinary.side_effect = _retrbinary
+    with patch("app.acquire.transport_ftp._connect", return_value=fake_ftp):
+        size = FtpTransport().fetch_one(_ENDPOINT, RemoteFile(rel_path="a.txt", size=8), dest, resume_from=4)
+    assert asked == [4, None] and size == 8 and dest.read_bytes() == b"01234567"
+
+
+def test_a_whole_stream_of_another_size_is_never_landed(tmp_path):
+    dest = tmp_path / "a.txt"
+    fake_ftp = MagicMock()
+    fake_ftp.retrbinary.side_effect = lambda cmd, callback, rest=None: callback(b"0123456789")
+    with patch("app.acquire.transport_ftp._connect", return_value=fake_ftp), \
+            pytest.raises(TransportError, match="RETR gave 10 bytes, the listing states 8") as e:
+        FtpTransport().fetch_one(_ENDPOINT, RemoteFile(rel_path="a.txt", size=8), dest, resume_from=0)
+    assert not dest.exists() and (tmp_path / "a.txt.part").read_bytes() == b""
+    from app.acquire import engine
+    assert engine.transient(str(e.value)), "the origin's episode: asked again in the pass, never the file's error"
