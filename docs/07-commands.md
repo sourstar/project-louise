@@ -2986,6 +2986,11 @@ variable, a file, a log line or a message.
              # 2026-11-08: "Chat, speech, rerankers, madlad are preloaded too"); false: loaded at their first use.
              # Paused or seed-only preloads neither. Either way nothing is unloaded for being idle — "only if
              # space is claimed", and then in THE ROOM'S ORDER below (added 2026-11-08; amended 2026-12-23)
+             encoder_silent_alarm_s = 600
+             # AN ENCODER THAT ANSWERS NOBODY IS SAID (added 2026-12-23, the operator's "4";
+             # docs/notes/backend-recovery.md R4): past this many seconds with no answer to anyone while
+             # documents wait, the card of every collection it encodes says so (a hold that lifts by itself at
+             # its first answer), and the log says it once. No document is blamed
              make_room = "unload"   page_floor_gib = 12   page_over_gib = 3
              # HOW A LOAD THAT DOES NOT FIT THE CARD GETS ITS ROOM (added
              # 2026-11-24, operator: "Extend page instead of unload to the dense models"). "unload" (the default):

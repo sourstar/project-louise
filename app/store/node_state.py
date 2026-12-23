@@ -1017,7 +1017,8 @@ def _pause_entry(c: sqlite3.Connection, name: str) -> dict | None:
     latest = next((h for h in reversed(hist if isinstance(hist, list) else [])
                    if isinstance(h, dict) and h.get("collection") == name), None)
     leases = pause_leases(c).get(name, {})
-    lease = {"leased_by": sorted(leases), "until": max(leases.values())} if leases else {}
+    lease = ({"leased_by": sorted(leases), "until": max(leases.values()),
+              "operator": name in operator_paused(c)} if leases else {})
     if latest is None or not latest.get("paused"):
         # paused before the history was kept, or the history cut short
         return {"by": None, "at": None, "when": None, **lease}
@@ -1038,6 +1039,11 @@ def pause_of(name: str, con: sqlite3.Connection | None = None) -> dict | None:
 
 
 def _pause_says(name: str, pause: dict) -> str:
+    if pause.get("leased_by") and not pause.get("operator"):
+        holders = ", ".join(pause["leased_by"])
+        return (f'{name} is held paused by {holders}, a tool that renews its hold (`node pause --lease`): '
+                f"it runs again by itself once {holders} stops renewing, at the latest "
+                f"{_when(pause.get('until'))}. To resume it now, run `louise node resume {name}`.")
     if pause.get("by") or pause.get("when"):
         head = (f'{name} is paused on its own, by "{pause.get("by") or "unnamed"}"'
                 + (f" on {pause['when']}" if pause.get("when") else ""))

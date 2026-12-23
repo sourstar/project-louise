@@ -1205,6 +1205,8 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                     wrong_endpoint.append(e)    # the pause is made on this thread's caller
                 if worker_deferrals.resources_exhausted(e):
                     exhausted.append(e)         # said on this thread's caller, with the census
+                if worker_deferrals.endpoint_unavailable(e):
+                    unanswered.append(e)        # its silence kept on this thread's caller
                 why_deferred(f"{type(e).__name__}: {e}")
                 return (row, None, worker_deferrals.DEFERRED, False)
             return (row, None, f"{type(e).__name__}: {e}"[:400], False)
@@ -1278,6 +1280,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     timed_out: list[BaseException] = []        # read timeouts: the endpoint held as busy
     exhausted: list[BaseException] = []        # out of files or space: said with the census
     answered_here: list[bool] = []             # a document the encoder answered
+    unanswered: list[BaseException] = []       # the encoder away or refusing (`encoder_silence`)
     platform_waits: list[BaseException] = []   # documents waiting for a platform file (work)
     endpoint = encoder_timeouts.endpoint_of(recipe)
     place = str(collection.manifest_path)
@@ -1588,6 +1591,9 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         # timed out and answered nobody: a hung backend is sent nothing more
         # for a while (an answer to anyone else releases it)
         worker_deferrals._hold_busy(con, collection, endpoint, timed_out[-1])
+    if (timed_out or unanswered) and not answered_here:
+        # answered nobody: its silence, said on the card past the alarm
+        worker_deferrals._endpoint_silent(con, collection, endpoint, (unanswered or timed_out)[-1])
     if done:
         say_embedded()
     if platform_waits:

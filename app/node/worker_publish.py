@@ -950,6 +950,9 @@ def _stats_publisher() -> None:
             db.publish_worker_stats(con, stats.recorder().snapshot())
             # pinned now, left pinned, failed calls (app/engines/model_pins.py)
             db.publish_model_pins(con, model_pins.counters())
+            # an encoder that answers nobody, for the card (docs/notes/backend-recovery.md R4)
+            from app.engines import encoder_silence
+            encoder_silence.publish(con)
             # SEEDING lives on this thread: it is telemetry-shaped work
             # (start published torrents, gate on the worker state, credit
             # uploaded bytes to the UP bucket, publish the table) and the

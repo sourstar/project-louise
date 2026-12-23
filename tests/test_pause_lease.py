@@ -99,3 +99,13 @@ def test_node_show_lists_a_leased_collection_as_paused(store):
     node_state.lease_pause("wikipedia", "chain", 60)
     with closing(node_state.connect()) as c:
         assert node_show._paused(c) == ["wikipedia"]
+
+
+def test_the_card_says_a_leased_pause_lifts_by_itself_and_an_operators_as_before(store):
+    node_state.lease_pause("wikidata", "munchen-tekken2", 600)
+    said = node_state._pause_says("wikidata", node_state.pause_of("wikidata"))
+    assert "munchen-tekken2" in said and "runs again by itself" in said
+    node_state.set_paused("wikidata", True, by="the operator")
+    node_state.lease_pause("wikidata", "munchen-tekken2", 600)
+    said = node_state._pause_says("wikidata", node_state.pause_of("wikidata"))
+    assert "by itself" not in said and "paused on its own" in said

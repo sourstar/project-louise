@@ -610,6 +610,7 @@ def _run_step(con, collection, stage, row) -> bool:
                                            row["uid"])
             if n < encoder_timeouts.BLAME_AFTER:
                 worker_deferrals._hold_busy(con, collection, endpoint, timeout)
+                worker_deferrals._endpoint_silent(con, collection, endpoint, timeout)
                 db.log_event(con, "warn", stage,
                              f"{stage} deferred — {timeout}", row["uid"])
                 return False
@@ -636,6 +637,9 @@ def _run_step(con, collection, stage, row) -> bool:
             from ..engines import run_check
             person = run_check.for_a_person(e)
             why = "waits for a person's question" if person else "encoder unreachable"
+            if stage == "embed":
+                worker_deferrals._endpoint_silent(
+                    con, collection, encoder_timeouts.endpoint_of(worker_shared._recipe_or_none(collection)), e)
             db.log_event(con, "info" if person else "warn", stage,
                          f"{stage} deferred — {why} ({e}); "
                          f"the document is untouched and will be retried")
