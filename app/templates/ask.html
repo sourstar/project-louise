@@ -421,6 +421,14 @@ function rememberScope(){
   try{const off=sel=>[...document.querySelectorAll(sel)].filter(c=>!c.classList.contains('on')).map(c=>c.dataset.name);
     localStorage.setItem('ask.scope',JSON.stringify({off:off('#scope-chips .chip'),annotations_off:off('#annotation-chips .chip')}))
   }catch(e){}
+  tellScope();
+}
+// THE SELECTION TOLD TO THE NODE (operator, 2026-12-23): in query mode only the
+// selected collections' models are loaded before the question (/ask/scope)
+function tellScope(){
+  try{const on=[...document.querySelectorAll('#scope-chips .chip')].filter(c=>c.classList.contains('on')).map(c=>c.dataset.name);
+    fetch('/ask/scope',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({collections:on})}).catch(()=>{});
+  }catch(e){}
 }
 (function restoreScope(){
   try{const s=JSON.parse(localStorage.getItem('ask.scope')||'null'); if(!s)return;
@@ -430,6 +438,7 @@ function rememberScope(){
     if(scopeCollections()&&scopeCollections().length===0){for(const c of document.querySelectorAll('#scope-chips .chip'))c.classList.add('on')}
   }catch(e){}
 })();
+tellScope();
 function selectedLang(){const v=document.getElementById('lang').value;return v==='original'?null:v}
 // the two counts: a number in range, else the default the page was given
 function count(id){

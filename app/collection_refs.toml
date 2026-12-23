@@ -784,3 +784,24 @@ why = "history"
 [ref.forget]
 does = "past"
 why = "history: a forget does not rewrite what was asked"
+
+[[ref]]
+name = "ask scope"
+where = "node.sqlite control `ask_scope`"
+what = "the collections each reader's Ask page has selected, for query mode's preloads (app/engines/resident.py `selected`; operator, 2026-12-23)"
+writer = "app/store/node_state.py"
+by = ["name"]
+keys = ["ask_scope"]
+expires = "a reader's entry after ASK_SCOPE_TTL_S (12 h) without a word from the page; the page says it again at its opening and at every change"
+[ref.rename]
+does = "expire"
+why = "a stale name preloads nothing; the page says the new name at its next opening"
+[ref.id_change]
+does = "keep"
+why = "by local name"
+[ref.successor]
+does = "expire"
+why = "by name: the successor's models are preloaded once a page names it"
+[ref.forget]
+does = "expire"
+why = "a name no collection holds preloads nothing, and the entry expires"

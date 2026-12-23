@@ -36,6 +36,7 @@ every deploy. Do not "fix" it.
 """
 import json
 import sqlite3
+from collections.abc import Iterable
 import time
 from contextlib import closing
 from dataclasses import dataclass
@@ -700,6 +701,60 @@ def set_paused(name: str, paused: bool, *, by: str = "") -> set[str]:
                          "by": by or "unnamed"}])[-PAUSED_HISTORY_KEEP:]
         db.set_control(c, PAUSED_HISTORY_KEY, json.dumps(hist))
         return names
+
+
+#: THE COLLECTIONS THE READERS HAVE SELECTED ON THE ASK PAGE (operator,
+#: 2026-12-23: "in query mode only the embedders belonging to the selected
+#: collections are supposed to be loaded before the query"). The page keeps
+#: its scope in the browser (`localStorage['ask.scope']`, 2026-10-19) and
+#: says it here when it opens and at every change (`POST /ask/scope`): reader
+#: -> {"collections": [...], "at": epoch s}. A runtime record (invariant 10's
+#: tier 3): no file sets it, and a reader's entry EXPIRES after
+#: ASK_SCOPE_TTL_S without a word from the page. The keeper reads the union.
+ASK_SCOPE_KEY = "ask_scope"
+ASK_SCOPE_TTL_S = 12 * 3600.0
+ASK_SCOPE_READERS = 50
+
+
+def set_ask_scope(reader: str, collections: Iterable[str], *, now: float | None = None) -> None:
+    """Record `reader`'s selection; the oldest readers beyond ASK_SCOPE_READERS go."""
+    import json
+    import time
+    now = time.time() if now is None else now
+    names = sorted({str(n) for n in collections if isinstance(n, str) and n})
+    with closing(connect()) as c:
+        try:
+            got = json.loads(db.get_control(c, ASK_SCOPE_KEY) or "{}")
+        except ValueError:
+            got = {}
+        got = {k: v for k, v in (got if isinstance(got, dict) else {}).items()
+               if isinstance(v, dict) and now - float(v.get("at", 0)) < ASK_SCOPE_TTL_S}
+        got[str(reader)] = {"collections": names, "at": now}
+        keep = sorted(got, key=lambda k: got[k]["at"])[-ASK_SCOPE_READERS:]
+        db.set_control(c, ASK_SCOPE_KEY, json.dumps({k: got[k] for k in keep}))
+
+
+def ask_scope(con: sqlite3.Connection | None = None, *, now: float | None = None) -> set[str]:
+    """The union of the selections the readers' pages said within
+    ASK_SCOPE_TTL_S; empty where none did."""
+    import json
+    import time
+    now = time.time() if now is None else now
+
+    def read(c) -> set[str]:
+        try:
+            got = json.loads(db.get_control(c, ASK_SCOPE_KEY) or "{}")
+        except (TypeError, ValueError):
+            return set()
+        out: set[str] = set()
+        for v in (got.values() if isinstance(got, dict) else ()):
+            if isinstance(v, dict) and now - float(v.get("at", 0) or 0) < ASK_SCOPE_TTL_S:
+                out |= {n for n in v.get("collections", ()) if isinstance(n, str)}
+        return out
+    if con is not None:
+        return read(con)
+    with closing(connect()) as c:
+        return read(c)
 
 
 def pause_history() -> list[dict]:

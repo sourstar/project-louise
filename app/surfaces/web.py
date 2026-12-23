@@ -1985,6 +1985,22 @@ def ask_active(starting: str | None = None):
     return out
 
 
+class ScopeBody(BaseModel):
+    collections: list[str]
+
+
+@ask_router.post("/ask/scope")
+def ask_scope(request: Request, body: ScopeBody):
+    """THE READER'S SELECTED COLLECTIONS, said by the Ask page when it opens
+    and at every change of its chips (operator, 2026-12-23: "in query mode
+    only the embedders belonging to the selected collections are supposed
+    to be loaded before the query"; app/engines/resident.py `selected`).
+    Kept for node_state.ASK_SCOPE_TTL_S, by the reader the relay knows."""
+    from ..store import node_state
+    node_state.set_ask_scope(_relay_owner(request), body.collections[:1000])
+    return {"ok": True}
+
+
 @ask_router.post("/ask/relay")
 def relay_start(request: Request, body: RelayBody):
     """Start the page's search or answer as a job; `{"id"}` to listen to."""
