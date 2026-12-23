@@ -63,24 +63,6 @@ cost = "work"
 params = ["$retries"]
 
 [[query]]
-sql = "node.worker_shared:_RDF_PENDING_WINDOW"
-runs = "round"
-cost = "window"
-params = ["$lo", "$hi", "$retries"]
-
-[[query]]
-sql = "node.worker_shared:_TOP_ROWID"
-runs = "round"
-cost = "work"
-params = []
-
-[[query]]
-sql = "node.worker_shared:_ROWID_OF"
-runs = "round"
-cost = "work"
-params = ["$uid"]
-
-[[query]]
 sql = "node.worker_rdf:_RDF_BATCH_PEERS"
 runs = "round"
 cost = "work"
