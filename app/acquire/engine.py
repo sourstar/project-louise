@@ -898,6 +898,59 @@ def _writes_under(collection) -> "tuple[Path, ...] | None":
     return tuple(out)
 
 
+def _part_origin(part: Path) -> Path:
+    """The listed identity of the remote file a `.part` was begun from
+    (`_resume_offset`): beside it, hidden, ending in `.part` as a partial
+    does, so whatever passes over partials passes over it too."""
+    return part.with_name("." + part.name.removesuffix(".part") + ".origin.part")
+
+
+def _resume_offset(part: Path, f: RemoteFile) -> int:
+    """WHERE A FILE'S STREAM RESUMES: the `.part`'s size — but only while the
+    origin still lists the file the `.part` was begun from. A Range (or FTP
+    REST) appended to the bytes of an earlier version gives a file that is
+    neither (2026-12-23, pubmed26n1775.xml.gz landed from staging with md5
+    fe10999e… against its sidecar's 8ee27493…, while the origin served
+    8ee27493…; the sidecar caught it, an origin without one would not). So the
+    listing's size, mtime and checksum are written beside a `.part` when it is
+    begun, and a `.part` whose note differs, or that is longer than the size
+    listed, is begun again. Listed identity only decides to START OVER, never
+    that two versions are the same: the verification of the landed file
+    (`_verified`) still judges its content. A `.part` with no note (begun
+    before this rule) resumes as before, unless longer than the size listed.
+
+    THE STANDARD, NOT ADOPTED: HTTP's If-Range with the origin's validator
+    (RFC 9110 §13.1.5) makes the server answer the whole file when it changed;
+    it needs the validator kept per `.part` all the same, covers HTTPS alone
+    (not FTP's REST, which pubmed uses) and depends on each origin sending a
+    strong ETag. The note here is transport-neutral."""
+    mark = _part_origin(part)
+    stated = json.dumps({"checksum": f.checksum, "mtime": f.mtime, "size": f.size}, sort_keys=True)
+    if part.is_file():
+        have = part.stat().st_size
+        try:
+            held: str | None = mark.read_text()
+        except FileNotFoundError:
+            held = stated if have and not (f.size and have > f.size) else None   # begun before the note
+        except OSError:
+            held = None
+        if held == stated and not (f.size and have > f.size):
+            return have
+        part.unlink(missing_ok=True)
+    try:
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(stated)
+    except OSError:
+        pass                    # without its note a `.part` resumes as one begun before it
+    return 0
+
+
+def _staged_path(collection, f: RemoteFile) -> Path | None:
+    """Where `_staging_target` lands `f` when the staging area takes it."""
+    base = config.ACQUIRE_STAGING_DIR
+    return None if base is None else base / collection.name / f.rel_path
+
+
 def _staging_target(collection, f: RemoteFile, dest: Path) -> Path:
     """Where the streaming transports WRITE (STATUS 5i): the staging area
     on fast storage when config.ACQUIRE_STAGING_DIR names one and it has
@@ -917,7 +970,7 @@ def _staging_target(collection, f: RemoteFile, dest: Path) -> Path:
     need = int((f.size or 0) * 1.2) + (64 << 20)
     if free < need:
         return dest                     # too big for the staging area: in place
-    target = base / collection.name / f.rel_path
+    target = _staged_path(collection, f)
     target.parent.mkdir(parents=True, exist_ok=True)
     return target
 
@@ -1385,12 +1438,13 @@ def _fetch_one_file(transport, endpoint, f: RemoteFile, collection,
                 return adopted
         # Read at fetch time, never hoisted with the pending list: a file
         # retried within the same run would otherwise resume from a stale offset.
-        resume_from = part.stat().st_size if part.is_file() else 0
+        resume_from = _resume_offset(part, f)
         started = time.monotonic()
         segments = _segments_for(manager, endpoint, spec, f)
         if segments > 1:
             try:
                 size = transport.fetch_segments(endpoint, f, land, segments)
+                _part_origin(part).unlink(missing_ok=True)
                 elapsed = time.monotonic() - started
                 manager.record_throughput(endpoint_key, size, elapsed)
                 digest = _verified(land, dest, spec)
@@ -1443,6 +1497,7 @@ def _fetch_one_file(transport, endpoint, f: RemoteFile, collection,
                 r_.give_up()
         # One streaming pass for both digests (md5 sidecar + blake2), instead
         # of reading the whole file into memory twice.
+        _part_origin(part).unlink(missing_ok=True)      # landed: its `.part` is gone
         digest = _verified(land, dest, spec)
         if land != dest:
             _promote(land, dest)
@@ -2199,6 +2254,12 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
                     # BOTH sides so the next attempt re-fetches the pair.
                     dest = collection.corpus_dir / r.remote.rel_path
                     dest.unlink(missing_ok=True)
+                    # and the copy that failed, where it landed in STAGING
+                    # (2026-12-23: pubmed26n1775.xml.gz's 95,875,960 wrong
+                    # bytes stayed in /data/staging after its mismatch)
+                    staged = _staged_path(collection, r.remote)
+                    if staged is not None:
+                        staged.unlink(missing_ok=True)
                     if spec.checksums.kind == "sidecar" and spec.checksums.sidecar_suffix:
                         sidecar_rel = r.remote.rel_path + spec.checksums.sidecar_suffix
                         (collection.corpus_dir / sidecar_rel).unlink(missing_ok=True)

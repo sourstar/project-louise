@@ -306,6 +306,48 @@ def test_kill_mid_acquisition_then_restart_resumes(tmp_path, mock_server):
     assert not part.exists()
 
 
+def test_a_partial_of_a_file_the_origin_replaced_is_begun_again(tmp_path, mock_server):
+    """2026-12-23, pubmed26n1775.xml.gz: landed with an md5 its sidecar did
+    not state while the origin served the right one. A `.part` is resumed
+    only while the origin lists the file it was begun from; another version
+    starts over, never a Range appended to the old bytes."""
+    old = bytes((i % 256 for i in range(500_000)))
+    new = bytes(((i * 7) % 256 for i in range(480_000)))
+    _write_origin_file(mock_server, "bigfile.dat", old)
+    collection = _collection(tmp_path)
+    con = db.connect(collection)
+    mock_server.stall_after_bytes("bigfile.dat", 200_000)
+    assert engine.run_acquisition(con, collection, _spec(mock_server), "demo")["failed"] == 1
+    part = collection.corpus_dir / "bigfile.dat.part"
+    assert part.stat().st_size > 0 and engine._part_origin(part).is_file()
+
+    mock_server.unstall("bigfile.dat")
+    _write_origin_file(mock_server, "bigfile.dat", new)          # the origin replaced it
+    mock_server.last_range_header.pop("bigfile.dat", None)       # the first pass's own resumes
+    con.execute("UPDATE fetch_files SET updated_at=updated_at-61 WHERE rel_path='bigfile.dat'")
+    assert engine.run_acquisition(con, collection, _spec(mock_server), "demo")["fetched"] == 1
+    assert mock_server.last_range("bigfile.dat") is None, "begun again, no Range onto the old bytes"
+    assert (collection.corpus_dir / "bigfile.dat").read_bytes() == new
+    assert not part.exists() and not engine._part_origin(part).exists(), "nothing left beside it"
+
+
+def test_a_partial_resumes_only_under_the_listing_it_was_begun_from(tmp_path):
+    from app.acquire.spec import RemoteFile
+    part = tmp_path / "f.gz.part"
+    v1 = RemoteFile(rel_path="f.gz", size=100, mtime=1_000)
+    assert engine._resume_offset(part, v1) == 0 and engine._part_origin(part).is_file()
+    part.write_bytes(b"x" * 40)
+    assert engine._resume_offset(part, v1) == 40, "the same listing: resumed"
+    assert engine._resume_offset(part, RemoteFile(rel_path="f.gz", size=100, mtime=2_000)) == 0
+    assert not part.exists(), "another mtime, the same size: begun again"
+    part.write_bytes(b"x" * 40)
+    engine._part_origin(part).unlink()                      # a `.part` begun before the note
+    assert engine._resume_offset(part, v1) == 40
+    part.write_bytes(b"x" * 140)
+    assert engine._resume_offset(part, v1) == 0, "longer than the size listed: begun again"
+    assert engine._part_origin(part).name.endswith(".part"), "passed over as a partial is"
+
+
 # ---------------- STATUS 5i: staging on fast storage ----------------
 
 def test_staged_fetch_streams_into_staging_and_lands_in_the_corpus(tmp_path, mock_server, monkeypatch):
