@@ -141,3 +141,57 @@ def test_a_stream_is_fsynced_per_8_mib_not_per_block(tmp_path, monkeypatch):
                                         tmp_path / "a.txt", resume_from=0)
     assert size == n * len(block) and asked["blocksize"] == transport_ftp.BLOCK_BYTES
     assert len(synced) == 3, "two at 8 MiB, one before the rename — never one a block"
+
+
+def test_the_data_channel_is_read_without_waiting_on_the_budget(tmp_path, monkeypatch):
+    """Operator, 2026-12-23, B: NCBI's FTP front sends a stream that is not
+    the file when its reader stalls between blocks. The callback never waits
+    on the budget: every block is landed while the budget is still held shut,
+    and every byte is drawn before the file is landed."""
+    import threading as _th
+    from app.acquire import transport_ftp
+    gate, drawn, read_all = _th.Event(), [], _th.Event()
+
+    def _acquire(n):
+        gate.wait(10)
+        drawn.append(n)
+    monkeypatch.setattr(transport_ftp.budget, "acquire_bytes", _acquire)
+    block = b"y" * transport_ftp.BLOCK_BYTES
+
+    def _retrbinary(cmd, callback, rest=None, blocksize=8192):
+        for _ in range(40):
+            callback(block)
+        read_all.set()
+        assert not drawn, "the stream was read whole before the budget drew a byte"
+        gate.set()
+    fake_ftp = MagicMock()
+    fake_ftp.retrbinary.side_effect = _retrbinary
+    with patch("app.acquire.transport_ftp._connect", return_value=fake_ftp):
+        size = FtpTransport().fetch_one(_ENDPOINT, RemoteFile(rel_path="b.bin", size=40 * len(block)),
+                                        tmp_path / "b.bin", resume_from=0)
+    assert read_all.is_set() and size == 40 * len(block) and sum(drawn) == size
+
+
+def test_a_stop_in_the_budget_s_wait_ends_the_stream_and_lands_nothing(tmp_path, monkeypatch):
+    from app.acquire import transport_ftp
+    from app.acquire.spec import TransferAborted
+
+    def _acquire(n):
+        raise TransferAborted("stop")
+    monkeypatch.setattr(transport_ftp.budget, "acquire_bytes", _acquire)
+    block = b"z" * transport_ftp.BLOCK_BYTES
+    sent = []
+
+    def _retrbinary(cmd, callback, rest=None, blocksize=8192):
+        import time as _t
+        for _ in range(1000):
+            callback(block)
+            sent.append(1)
+            _t.sleep(0.001)
+    fake_ftp = MagicMock()
+    fake_ftp.retrbinary.side_effect = _retrbinary
+    with patch("app.acquire.transport_ftp._connect", return_value=fake_ftp):
+        with pytest.raises(TransferAborted):
+            FtpTransport().fetch_one(_ENDPOINT, RemoteFile(rel_path="c.bin", size=1000 * len(block)),
+                                     tmp_path / "c.bin", resume_from=0)
+    assert not (tmp_path / "c.bin").exists() and len(sent) < 1000
