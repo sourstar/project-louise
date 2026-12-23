@@ -290,6 +290,11 @@ def _fts_copy_round(con, collection) -> bool:
                                            entity_version=config.ENTITY_VERSION)
     if not rows:
         return False
+    # ONE PARSE (operator, 2026-12-23: A): her writer's parse of the records
+    # she has not parsed, then the marks of every row now parsed
+    rows = [dict(r) for r in rows]
+    took_parse = worker_rdf.copy_parse(con, collection, role, rows)
+    rows = [r for r in rows if r["rdf_done"]]
     t0 = time.monotonic()
 
     def _after(copied):
@@ -300,9 +305,9 @@ def _fts_copy_round(con, collection) -> bool:
             db.log_event(con, "info", "genesis",
                          f"fts crossed the range of final shard(s) {', '.join(reopened)}: "
                          f"reopened for one more pass")
-    copied = text_index.copy_marks(con, collection, role, rows, after=_after)
+    copied = text_index.copy_marks(con, collection, role, rows, after=_after) if rows else []
     if not copied:
-        return False
+        return bool(took_parse)
     took = time.monotonic() - t0
     worker_shared._batch_log(con, "fts", collection,
                f"copied {len(copied)} documents' index marks from {role.writer}, whose text index "
