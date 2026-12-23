@@ -190,6 +190,10 @@ def stage_rdf(con, row, collection) -> None:
 _COPY_PARSE = _sq.COPY_PARSE
 
 
+#: how long one parse-copy round walks on through windows that take nothing
+COPY_WALK_BUDGET_S = 1.0
+
+
 def copy_round(con, collection) -> bool:
     """The rdf stage of a sister of a parse group (app/hold/parse_share.py):
     a sister's parse copied onto her documents where that sister holds the
@@ -215,17 +219,23 @@ def copy_round(con, collection) -> bool:
     g = parse_share.group(collection)
     if g.alone:
         return False
-    rows, walked = text_index.parse_pending_rows(con, collection)
-    if not rows:
-        return False
+    # THE WALK GOES ON PAST WHAT IT CANNOT TAKE within COPY_WALK_BUDGET_S, as
+    # the index copy's walk (node/worker.py `_fts_copy_round`, 2026-12-23): a
+    # window that took nothing no longer ends the round before a sleep
     t0 = time.monotonic()
-    plan, orphans = text_index.parse_split(g.sources, rows)   # the sisters' reads, outside the lock
-    if orphans:
-        # NO SISTER HOLDS THESE IN THE SAME VERSION (a slice only she holds, a
-        # sister behind or ahead on her run): hers to parse, once
-        text_index.own_parse(collection, orphans)
-    if not plan:
-        return False           # queued is not progress: her rdf selection takes them
+    end = t0 + COPY_WALK_BUDGET_S
+    while True:
+        rows, walked = text_index.parse_pending_rows(con, collection)
+        if rows:
+            plan, orphans = text_index.parse_split(g.sources, rows)   # the sisters' reads, outside the lock
+            if orphans:
+                # NO SISTER HOLDS THESE IN THE SAME VERSION (a slice only she holds, a
+                # sister behind or ahead on her run): hers to parse, once
+                text_index.own_parse(collection, orphans)
+            if plan:
+                break
+        if not walked or time.monotonic() >= end:
+            return False           # queued is not progress: her rdf selection takes them
     plugin = collection.plugin_instance()
     checked = plugin_io.metadata_checks(plugin)
     by_source: dict = {}

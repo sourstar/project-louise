@@ -276,6 +276,11 @@ def _parse_stop():
     return worker_shared._AnyStop(worker_shared._stop, worker_shared._parse_held)
 
 
+#: how long one copy round walks on through windows that copy nothing
+#: (`_fts_copy_round`): a window is one rowid-range read, milliseconds
+COPY_WALK_BUDGET_S = 1.0
+
+
 def _fts_copy_round(con, collection) -> bool:
     """A reader's index stage: the writer's marks and tags copied onto this
     collection's documents where the writer holds the same record indexed
@@ -286,11 +291,21 @@ def _fts_copy_round(con, collection) -> bool:
     role = text_index.role(collection)
     if not role.reader or role.withheld:
         return False                # withheld: her placement no longer holds (the boot said why)
-    rows, walked = text_index.pending_rows(con, collection, fts_version=config.FTS_VERSION,
-                                           entity_version=config.ENTITY_VERSION)
-    if not rows:
-        return False
+    # A WALK GOES ON PAST WHAT IT CANNOT COPY, within COPY_WALK_BUDGET_S
+    # (München, 2026-12-23: wikipedia-nemo 5,504,173 documents unmarked, a
+    # contiguous tail at rowids 97M-103M, 176 of 177 sampled copyable): each
+    # window that copied nothing ended the round, and the thread slept
+    # WORKER_IDLE_SLEEP before the next one, so a walk of ~2,000 windows to
+    # the tail took hours and a restart began it again
     t0 = time.monotonic()
+    end = t0 + COPY_WALK_BUDGET_S
+    while True:
+        rows, walked = text_index.pending_rows(con, collection, fts_version=config.FTS_VERSION,
+                                               entity_version=config.ENTITY_VERSION)
+        if rows:
+            break
+        if not walked or time.monotonic() >= end:
+            return False
 
     def _after(copied):
         bundle_genesis.announce(collection, [r["uid"] for r in copied])
@@ -300,7 +315,14 @@ def _fts_copy_round(con, collection) -> bool:
             db.log_event(con, "info", "genesis",
                          f"fts crossed the range of final shard(s) {', '.join(reopened)}: "
                          f"reopened for one more pass")
-    copied = text_index.copy_marks(con, collection, role, rows, after=_after)
+    while True:
+        copied = text_index.copy_marks(con, collection, role, rows, after=_after)
+        if copied or not walked or time.monotonic() >= end:
+            break
+        rows, walked = text_index.pending_rows(con, collection, fts_version=config.FTS_VERSION,
+                                               entity_version=config.ENTITY_VERSION)
+        if not rows and not walked:
+            break
     if not copied:
         return False
     took = time.monotonic() - t0

@@ -363,3 +363,21 @@ def test_a_scan_that_adds_documents_walks_her_pending_parse_again(tmp_path, monk
     worker_shared._scanned_rows(b)
     with q.lock:
         assert q.walk_due and q.cursor == 0
+
+
+def test_a_parse_walk_goes_on_past_windows_it_cannot_take_within_one_round(tmp_path, monkeypatch):
+    """The index copy's walk defect, one layer down (2026-12-23): a window
+    that took nothing ended the round before a WORKER_IDLE_SLEEP."""
+    root, [(a, acon), (b, bcon)] = _sisters(tmp_path)
+    _parse_all(acon, a)
+    last = bcon.execute("SELECT MAX(rowid) FROM documents").fetchone()[0]
+    bcon.execute("UPDATE documents SET rdf_done=1 WHERE rowid<?", (last,))   # only the last is pending
+    bcon.commit()
+    monkeypatch.setattr(text_index, "WALK_WINDOW", 1)
+    text_index.reset_queues()
+    text_index.walk_parse_again(b)
+    assert worker_rdf.copy_round(bcon, b) is True, "one round reaches the last window"
+    assert bcon.execute("SELECT rdf_done FROM documents WHERE rowid=?", (last,)).fetchone()[0] == 1
+    monkeypatch.setattr(worker_rdf, "COPY_WALK_BUDGET_S", 0.0)
+    text_index.walk_parse_again(b)
+    assert worker_rdf.copy_round(bcon, b) is False, "nothing left: a bounded round"

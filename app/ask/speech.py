@@ -401,15 +401,36 @@ def hold_ahead(url: str, models: Iterable[str | None], holder: str) -> None:
     _arm(holder)
 
 
+def _search_live() -> bool:
+    """A person's search runs in this process (dispatch.searching_now). A
+    doubt reads as none: the reading keeps its pin, as before."""
+    try:
+        from app.rage import dispatch
+        return dispatch.searching_now()
+    except Exception:   # noqa: BLE001
+        return False
+
+
 @contextmanager
-def pinned(url: str, models: Iterable[str | None], holder: str = HOLDER) -> Iterator[None]:
+def pinned(url: str, models: Iterable[str | None], holder: str = HOLDER, *,
+           yields: bool = False) -> Iterator[None]:
     """`with pinned(url, [model], holder):` around one call of a run of them
     (the sentences of an answer, the clips a reader speaks): each model
     pinned as the call starts, and the holder released IDLE_S after the END
-    of the last call — a call longer than IDLE_S is never unpinned under it."""
-    for m in models:
-        if m:
-            model_pins.hold(url, m, holder)
+    of the last call — a call longer than IDLE_S is never unpinned under it.
+
+    `yields`: A READING YIELDS TO A SEARCH (operator, 2026-12-23: "the
+    question goes first", after a Wikidata search's Nemotron waited on
+    omnivoice "pinned by work in flight"). While a person's search runs here
+    (dispatch.searching_now), a sentence is spoken UNPINNED, and the holder
+    is released as soon as its last call ends, not IDLE_S later: the
+    question's models take the card within one sentence, where each sentence
+    re-pinning the voice held it for the whole reading. `release_idle` takes
+    only the pins with no call running when the question starts."""
+    if not (yields and _search_live()):
+        for m in models:
+            if m:
+                model_pins.hold(url, m, holder)
     with _lock:
         _in_flight[holder] = _in_flight.get(holder, 0) + 1
     _arm(holder)
@@ -418,7 +439,22 @@ def pinned(url: str, models: Iterable[str | None], holder: str = HOLDER) -> Iter
     finally:
         with _lock:
             _in_flight[holder] = max(0, _in_flight.get(holder, 0) - 1)
-        _arm(holder)
+            idle = not _in_flight[holder]
+        if yields and idle and _search_live():
+            _yield_to_search(holder)
+        else:
+            _arm(holder)
+
+
+def _yield_to_search(holder: str) -> None:
+    """`holder`'s pins released now: a person's search runs (`pinned`)."""
+    with _lock:
+        old = _timers.pop(holder, None)
+        if old is not None:
+            old.cancel()
+    model_pins.release(holder)
+    model_pins.node_event("info", f"model pin: a person's search runs; the reading's pins released after "
+                                  f"its sentence ({holder})")
 
 
 def release_idle() -> list[str]:
@@ -1059,7 +1095,7 @@ def _synthesize_call(url: str, model: str | None, out: dict, *, last: bool = Fal
         if not model:
             r = httpc.post(f"{url}/v1/audio/speech", json=out, timeout=CALL_TIMEOUT_S)
         else:
-            with pinned(url, [model]):
+            with pinned(url, [model], yields=True):
                 r = _spoken(url, model, out, background=background)
     if r.status_code == 200:
         from app.engines import model_use
