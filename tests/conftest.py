@@ -41,6 +41,20 @@ def the_process_default_viewer_is_restored():
 
 
 @pytest.fixture(autouse=True)
+def the_room_reads_no_measured_costs(monkeypatch, tmp_path_factory):
+    """`app/model_costs.json` is the node's measurement (München, 2026-12-23),
+    shipped with the code. The room's rules are tested on the costs a test
+    states, never on what the node measured: the shipped file named
+    vega-bge-m3 9.8 s back parked, where three tests' estimates read 0.4 s.
+    A test that wants costs points COSTS_FILE at its own file."""
+    from app.engines import room_order
+    monkeypatch.setattr(room_order, "COSTS_FILE", tmp_path_factory.getbasetemp() / "no-model-costs.json")
+    room_order._costs[0] = None
+    yield
+    room_order._costs[0] = None
+
+
+@pytest.fixture(autouse=True)
 def the_process_makes_manifests_again():
     """The web's entry point (app/surfaces/web_main.py) makes this process one that
     never makes a manifest (`db.never_make_manifests`). A test that runs it
