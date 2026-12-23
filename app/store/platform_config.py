@@ -267,10 +267,31 @@ class ModelsConfig:
     #: succeed, and a refused one kills its backend. Raised only by a
     #: measurement
     page_over_gib: int = 3
+    #: THE MODELS THE OPERATOR PERMITS THOUGH THEY ARE NEITHER PAGEABLE NOR
+    #: PARKABLE (operator, 2026-12-23: "must be either parkable or pageable, or
+    #: to be used in this … Projekt you have to … ask my permission";
+    #: `model_load.room_class`). Any other such model's load is refused, saying
+    #: why. The operator's four (2026-12-23: "Those four models are allowed"):
+    #: PubMed's reranker and encoder (OpenVINO) and the Italian legal encoder
+    #: (PyTorch) with its CPU twin, each encoder's gate twin with it. A file
+    #: that sets the key replaces the list
+    permitted_unpageable: tuple[str, ...] = (
+        "louise-rerank-medcpt", "vega-medcpt-article-ov", "vega-medcpt-article-ov--gate",
+        "vega-dar-legal-it", "vega-dar-legal-it--gate", "vega-dar-legal-it-cpu")
 
 
 #: `[models] make_room`
 MAKE_ROOM = ("unload", "page")
+
+
+def _names(raw: dict, key: str) -> tuple[str, ...]:
+    """A list of model names under `key`; ModelsConfig's default when absent."""
+    if key not in raw:
+        return getattr(ModelsConfig(), key)
+    v = raw[key]
+    if not isinstance(v, list) or not all(isinstance(x, str) and x.strip() for x in v):
+        raise schedule_mod.ScheduleError(f"models.{key} is a list of model names, got {v!r} (07 §7.8)")
+    return tuple(x.strip() for x in v)
 
 
 #: THE `[room]` KEYS (07 §7.8; operator, 2026-12-23: "make any hard coded
@@ -996,7 +1017,8 @@ def _load_one(path: Path) -> PlatformConfig:
         chat_large=(models_raw.get("chat_large") or "").strip() or None,
         chat_small=(models_raw.get("chat_small") or "").strip() or None,
         image_to_text=(models_raw.get("image_to_text") or "").strip() or None,
-        speaker=(models_raw.get("speaker") or "").strip() or None)
+        speaker=(models_raw.get("speaker") or "").strip() or None,
+        permitted_unpageable=_names(models_raw, "permitted_unpageable"))
     modes = _modes(raw.get("modes", {}) or {})
     room = _room(raw.get("room", {}) or {})
 

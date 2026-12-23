@@ -299,6 +299,7 @@ kind = "admin"
 what = "the model runner's management API: what it holds (/system, /v1/models), a model's file and settings, its pins, a backend stopped or parked, the reclaimer's threshold, the voice profiles"
 at = ["app/engines/model_load.py:_fetch_system", "app/engines/model_load.py:activity", "app/engines/model_load.py:configured_backend",
       "app/engines/model_load.py:park_asked", "app/engines/model_load.py:park_counts", "app/engines/model_load.py:unload",
+      "app/engines/model_load.py:room_class",
       "app/engines/embeddings.py:reload_model", "app/engines/localai_reclaimer.py:set_key",
       "app/engines/model_pins.py:_read", "app/engines/model_pins.py:_set",
       "app/engines/translate_slots.py:_config", "app/engines/translate_slots.py:apply",
