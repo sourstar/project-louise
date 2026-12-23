@@ -96,6 +96,16 @@ NOTICE = "notice.xml"
 FIRST_YEAR = 1952
 #: one page of a window: below Virtuoso's usual result cap (10,000 rows)
 PAGE = 5_000
+#: VIRTUOSO'S SORTED-TOP CAP (architecture, 2026-12-23, asked of Cellar from
+#: the architecture container): an `ORDER BY … LIMIT n OFFSET k` with n + k
+#: past 10,000 answers HTTP 500 in 0.65 s, "Virtuoso 22023 Error SR353: Sorted
+#: TOP clause specifies more then 10010 rows to sort. Only 10000 are allowed"
+#: — at any page size. So a window of more rows than this can never be paged
+#: to its end: EUR-Lex5's 1968 window at its 24 languages (11,884 rows; each
+#: language alone 18-2,440) failed at its third page on every pass from
+#: 2026-12-22, and no later year was listed. `_window_files` splits such a
+#: window by its languages before it asks a page.
+SORTED_TOP_MAX = 10_000
 #: one HTTP exchange's bound; a response streams past it chunk by chunk
 TIMEOUT_S = 120.0
 #: ONE SPARQL QUERY'S bound, apart (München, 2026-11-14, from the node, the
@@ -835,6 +845,25 @@ def _window_files(client, base: str, year: int, languages: tuple[str, ...], code
             yield RemoteFile(rel_path=rel_path(lang, celex, history), mtime=mtime,
                              remote=encode(celex, lang))
         return
+    if want > SORTED_TOP_MAX:
+        # MORE ROWS THAN VIRTUOSO WILL SORT (SORTED_TOP_MAX): its pages past
+        # 10,000 answer 500 on every pass, so the window is split by its
+        # languages, each half counted and paged on its own, as a count that
+        # timed out is (above). Only this window: the next year's may fit.
+        # One language past the cap (the largest measured, 1990 fr, 5,357)
+        # is said as what it is, never an episode asked again for ever.
+        # THE STANDARD, NOT ADOPTED: keyset ("seek") pagination — `FILTER`
+        # past the last row's (celex, language), `LIMIT` alone — pages a
+        # window of any size; it would pay when one language-year passes the
+        # cap, at the cost of ordering Cellar's mixed literal types (`_window`
+        # F1) the same in the filter as in the sort.
+        if len(languages) > 1:
+            half = len(languages) // 2
+            yield from _window_files(client, base, year, languages[:half], code_of, charge, place, learned)
+            yield from _window_files(client, base, year, languages[half:], code_of, charge, place, learned)
+            return
+        raise TransportError(f"cellar: the {year} window ({lang_text}) counts {want} rows, more than the "
+                             f"{SORTED_TOP_MAX} Virtuoso sorts for a page (SR353): it cannot be paged to its end")
     listed: list = []
     got = 0
     starts: list[int] = []                  # where each page's rows begin in `listed`
