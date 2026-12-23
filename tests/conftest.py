@@ -135,6 +135,12 @@ def fresh_worker_state():
     parallel.forget_deferred()
     # nor the rows that did not come back alone from a process of their own
     parallel.forget_gone_alone()
+    # nor what a part's rows were seen to need (pool-learns-memory.md), nor
+    # a test's in-process `_child_init`, which turns the measuring of rows on:
+    # a later test's own VmHWM reading must stay this process's own
+    parallel.forget_learned()
+    parallel._measures = False
+    parallel._life_peak = 0
     # nor a journal of what this process parses, nor a suspect of one before it
     from app.engines import parse_journal
     parse_journal.reset()

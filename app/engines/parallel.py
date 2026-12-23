@@ -310,6 +310,8 @@ def _child_init(knobs: dict, base: int | None = None, threads: int = 1, comm: st
     for k, v in knobs.items():
         setattr(config, k, v)
     _first_for_the_oom_killer()
+    global _measures
+    _measures = True          # a pool child's rows are measured (`_compute`)
 
 
 #: a parse child's `oom_score_adj` (2026-11-20): of the nine kills of that
@@ -1055,10 +1057,91 @@ def _one(kind: str, collection, row: dict):
     raise ValueError(f"unknown work kind {kind!r}")
 
 
+# WHAT A ROW NEEDS, MEASURED IN THE CHILD (2026-12-23, operator: B;
+# docs/notes/pool-learns-memory.md). Before each row a pool child resets its
+# VmHWM to its RSS (`5` to /proc/self/clear_refs, proc(5)) and reads the RSS;
+# after it, the VmHWM. The difference is the row's rise: its parse's peak and
+# the result kept. A part's real need is at most its rows times their largest
+# rise, the estimate `row_part_peak` makes, so the largest rise per row is
+# what the parent learns (`learn`). Only in a pool child: the main process's
+# VmHWM is what the OOM diagnostics read. A child folds each VmHWM into its
+# own lifetime peak before the reset and reports it, since the reset hides it
+# from /proc (`_room_for_a_child` folds the report into a child's weight).
+
+#: set by `_child_init`: this process is a pool child, and its rows are measured
+_measures = False
+#: this child's lifetime VmHWM, folded before each reset
+_life_peak = 0
+
+
+class Measured(list):
+    """A part's answers, in order, and what its rows were seen to need:
+    `rise_per_row` (bytes, the largest over its rows), `life_peak` (the
+    child's lifetime VmHWM) and `mature` (the child past CHILD_MATURE_CPU_S).
+    A list, so that every caller reads the answers as before."""
+    rise_per_row: int = -1
+    life_peak: int = 0
+    mature: bool = False
+
+
+#: this process's /proc/self/status and clear_refs, opened once (by pid: a
+#: fork's child opens its own)
+_proc_fds: dict[str, tuple[int, int]] = {}
+
+
+def _proc_fd(name: str, flags: int) -> int:
+    pid = os.getpid()
+    got = _proc_fds.get(name)
+    if got is None or got[0] != pid:
+        got = (pid, os.open(f"/proc/self/{name}", flags))
+        _proc_fds[name] = got
+    return got[1]
+
+
+def _kb_after(data: bytes, label: bytes) -> int:
+    i = data.index(label) + len(label)
+    return int(data[i:data.index(b"kB", i)]) * 1024
+
+
+def _status_self() -> tuple[int, int] | None:
+    """(VmRSS, VmHWM) of this process in bytes, or None."""
+    try:
+        data = os.pread(_proc_fd("status", os.O_RDONLY), 8192, 0)
+        return _kb_after(data, b"VmRSS:"), _kb_after(data, b"VmHWM:")
+    except (OSError, ValueError):
+        return None
+
+
+def _clear_peak(rss: int) -> int | None:
+    """`rss`, once this process's VmHWM is reset to its RSS (`5` to
+    clear_refs); None, and nothing measured again here, where it cannot."""
+    global _measures
+    try:
+        os.write(_proc_fd("clear_refs", os.O_WRONLY), b"5")
+    except OSError:
+        _measures = False
+        return None
+    return rss
+
+
+def _peak_reset() -> int | None:
+    """The RSS this process's VmHWM was reset to, the old VmHWM folded into
+    `_life_peak`; None, and nothing measured again here, where it cannot."""
+    global _measures, _life_peak
+    got = _status_self()
+    if got is None:
+        _measures = False
+        return None
+    _life_peak = max(_life_peak, got[1])
+    return _clear_peak(got[0])
+
+
 def _compute(kind: str, collection, rows: list[dict]) -> list[tuple[bool, object]]:
     """Runs in a child (or inline): one (ok, value) per row, in order.
     A failure is (False, {"type", "msg"}) — never an exception out of the
-    task, so one bad document never poisons its sub-batch."""
+    task, so one bad document never poisons its sub-batch. In a pool child
+    the answers come as `Measured`, with what the rows were seen to need."""
+    global _life_peak
     if kind in ("record", "held-record"):
         # the records build's task: the line encoded here too, in the child
         # (`with_line`), the task's lines shipped together and its layers
@@ -1073,13 +1156,31 @@ def _compute(kind: str, collection, rows: list[dict]) -> list[tuple[bool, object
     # no-op in a child and in any process that keeps no journal
     from . import parse_journal
     where = parse_journal.where_of(collection)
+    rise = -1
+    # one read and one write a row: a row's closing read opens the next
+    before = _peak_reset() if _measures else None
     for row in rows:
         try:
             with parse_journal.parsing(where, row.get("uid"), kind):
                 out.append((True, _one(kind, collection, row)))
         except Exception as e:   # noqa: BLE001 — recorded per document by the caller
             out.append((False, {"type": type(e).__name__, "msg": str(e)[:500]}))
-    return out
+        if before is None:
+            continue
+        after = _status_self()
+        if after is None:
+            before = None
+            continue
+        rise = max(rise, after[1] - before)
+        _life_peak = max(_life_peak, after[1])
+        before = _clear_peak(after[0])
+    if rise < 0:
+        return out
+    got = Measured(out)
+    got.rise_per_row, got.life_peak = rise, _life_peak
+    t = os.times()
+    got.mature = t.user + t.system >= CHILD_MATURE_CPU_S
+    return got
 
 
 def raise_for(err: dict):
@@ -1677,6 +1778,73 @@ def peak_per_row(collection, kind: str) -> int:
         return int(got.get(kind, 0) or 0)
     except Exception:   # noqa: BLE001 — a collection without a plugin here: none
         return 0
+
+
+#: THE FIGURE LEARNED PER ROW (2026-12-23, operator: B; docs/notes/
+#: pool-learns-memory.md): per (manifest path, kind), the largest rise a row
+#: was seen to need in a pool child (`Measured`), and how many parts said so.
+#: Used once LEARN_AFTER_PARTS parts have reported, rounded up to a MiB; it
+#: only rises. Not kept across a restart: until it is learned again a part
+#: reserves today's figure (the safe side). The standard it follows: the
+#: Vertical Pod Autoscaler's memory recommendation, a container's observed
+#: peaks; keeping it in state/node.sqlite as the VPA keeps its histogram is
+#: the written-down alternative.
+LEARN_AFTER_PARTS = 8
+_learned: dict[tuple[str, str], tuple[int, int]] = {}
+_learned_said: dict[tuple[str, str], int] = {}
+_learned_lock = threading.Lock()
+
+
+def _learn_key(collection, kind: str) -> tuple[str, str]:
+    """The manifest's path (physical identity, as `_row_key`) and the kind."""
+    return (str(getattr(collection, "manifest_path", None) or getattr(collection, "name", "")), kind)
+
+
+def _mib_up(n: int) -> int:
+    """`n` bytes rounded up to a whole MiB, and never below one."""
+    return max(1, -(-int(n) // 2 ** 20)) * 2 ** 20
+
+
+def learn(collection, kind: str, got) -> None:
+    """What a part's rows were seen to need (`Measured`), kept; anything else
+    is no report. Said when the figure first takes effect and each time it
+    at least doubles."""
+    global _child_weight
+    if not isinstance(got, Measured):
+        return
+    if got.mature:
+        _child_weight = max(_child_weight, int(got.life_peak))
+    if got.rise_per_row < 0:
+        return
+    key = _learn_key(collection, kind)
+    with _learned_lock:
+        rise, parts = _learned.get(key, (0, 0))
+        rise, parts = max(rise, int(got.rise_per_row)), parts + 1
+        _learned[key] = (rise, parts)
+        figure = _mib_up(rise) if parts >= LEARN_AFTER_PARTS else 0
+        said = _learned_said.get(key, 0)
+        say = bool(figure) and figure >= 2 * said
+        if say:
+            _learned_said[key] = figure
+    if say:
+        print(f"{_hms()} [parse pool] {getattr(collection, 'name', '?')}: a {kind} part now reserves "
+              f"{figure / 2 ** 20:.0f} MiB a row, learned from {parts} parts (the largest rise "
+              f"{rise:,} bytes a row; docs/notes/pool-learns-memory.md)", file=sys.stderr, flush=True)
+
+
+def learned_per_row(collection, kind: str) -> int:
+    """The figure learned for `kind` of this collection, rounded up to a MiB;
+    0 before LEARN_AFTER_PARTS parts have reported."""
+    with _learned_lock:
+        rise, parts = _learned.get(_learn_key(collection, kind), (0, 0))
+    return _mib_up(rise) if parts >= LEARN_AFTER_PARTS else 0
+
+
+def forget_learned() -> None:
+    """Tests: nothing learned."""
+    with _learned_lock:
+        _learned.clear()
+        _learned_said.clear()
 
 
 def row_part_peak(per_row: int, part: list[dict]) -> int:
@@ -3020,9 +3188,13 @@ def compute(kind: str, collection, rows, *, wait_for_room: bool = True) -> list[
                         continue
                     gives.append(_lane_releaser())
                 # a part with no estimate reserves the measured default
-                # (UNDECLARED_PART_PEAK_BYTES): never admitted unchecked
+                # (UNDECLARED_PART_PEAK_BYTES): never admitted unchecked. Its
+                # per-row figure is the larger of the declared and the
+                # learned one (`learned_per_row`); a per-byte figure, and the
+                # lane's peak, are their own
                 need = (max(part_peak(k, part), peak)
-                        or row_part_peak(peak_per_row(collection, kind), part)
+                        or row_part_peak(max(peak_per_row(collection, kind),
+                                             learned_per_row(collection, kind)), part)
                         or UNDECLARED_PART_PEAK_BYTES)
                 if need:
                     # THE POOL'S MEMORY: the estimates of every part in flight
@@ -3111,6 +3283,7 @@ def compute(kind: str, collection, rows, *, wait_for_room: bool = True) -> list[
             bound = max(progress + config.PARSE_TIMEOUT_S, ext.get(id(oldest), 0.0))
             got = oldest.result(timeout=max(1.0, bound - time.monotonic()))
             futures.popleft()
+            learn(collection, kind, got)
             out.extend(got)
             _leave(id(oldest))
             ext.pop(id(oldest), None)
@@ -3273,7 +3446,7 @@ def _submit(ex, kind, collection, part):
 CHILD_GUESS_BYTES = UNDECLARED_PART_PEAK_BYTES
 #: the CPU seconds after which a child's high-water mark is its weight
 CHILD_MATURE_CPU_S = 30.0
-_child_weight = 0                         # the largest VmHWM of a mature child seen here, bytes
+_child_weight = 0                         # the largest VmHWM of a mature child seen here, or reported (`learn`), bytes
 _child_room_said: tuple[int, int] | None = None
 
 
@@ -3474,6 +3647,7 @@ def compute_pages(kind: str, collection, pages, *, stop=None, say=None):
                 inflight.popleft()
                 deadline = time.monotonic() + config.PARSE_TIMEOUT_S
                 got = fut.result()
+                learn(collection, kind, got)
                 owner.pop(fut, None)
                 mine -= 1
                 _occupy(name, -1)

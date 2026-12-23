@@ -4688,3 +4688,50 @@ collection>` — the new row "local-archive residuals (500 uids)" under its
 100 ms flag; the embed producer's share of selection in `louise dev
 schedule-report` before and after, if the collection has residuals at all.
 If none does, the change is a cost that was waiting, not one being paid.
+
+## 2026-12-23 — the scope index without the documents in error, and the pool learns what a part needs (live-index, pool-learns-memory)
+
+**What.** Two changes, chosen together by the operator ("A and B").
+
+- **A** (e08c0b00 and 43818262). `idx_documents_live`, the scope index
+  `WHERE error IS NULL`, is built once at a collection's start. 06f2825f's
+  rdf cursor is reverted: it missed a document reopened below it for up to
+  300 s, and A removes the cost the cursor existed to avoid.
+- **B** (docs/notes/pool-learns-memory.md). A pool child measures each row's
+  rise in VmHWM. Per (manifest path, kind), the pool reserves the largest
+  rise a row, rounded up to a MiB, after 8 parts. This replaces
+  UNDECLARED_PART_PEAK_BYTES where nothing per byte is declared.
+
+**BEFORE, measured.**
+
+- München's py-spy, 2026-12-23: 35 % of wikipedia's pipeline thread in
+  `_RDF_PENDING`, 0.48 s a call, reading 38,349 withdrawn pages first.
+- München, 09:46Z: wikipedia's metadata parts reserved 1.1 GiB each, about
+  two fitted the 2.9 GiB of room, and all 7 parse children sat idle. That is
+  ~150k pages/h with 4.6M waiting.
+- Here, on the family of test manifests (tools/sql_cost.py): 11 round
+  statements whose cost grew with the errors.
+
+**AFTER, here.**
+
+- 0 round statements whose cost grows with the errors. Ten times the errors
+  cost `_RDF_PENDING` the same reads.
+- A learned part of 2 rows reserves 2 MiB plus the read cache (258 MiB),
+  against 1.1 GiB.
+- The measurement costs 6.4 µs a row (0.6 µs without it).
+
+**Scenario owed with the AFTER on the node.** Wikipedia parsing metadata
+with its backlog, the node in embed mode, and what else parses at the same
+time.
+
+**AFTER owed** (München):
+
+- the one-time index build's line and seconds per collection at the first
+  start;
+- `python -m tools.sched_report --queries wikipedia` for `_RDF_PENDING` and
+  the round selections;
+- the "[parse pool] <collection>: a <kind> part now reserves …" lines, with
+  their figures;
+- the parse children busy against idle, and wikipedia's pages/h before and
+  after;
+- the cgroup's peak working set over the first hours, against the 24 GiB cap.
