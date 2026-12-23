@@ -118,14 +118,22 @@ class FtpTransport:
                         ftp.retrbinary(f"RETR {name}", _write)
                     else:
                         raise
-                # A RESUME THAT DID NOT GIVE THE LISTED FILE (2026-12-23,
-                # pubmed26n1775.xml.gz: 95,875,960 bytes landed against the
-                # 71,342,320 listed, 24,533,640 more — a whole stream appended
-                # to a partial, a server that took REST and sent from 0, or a
-                # partial of another version): the append is not the file, so
-                # it is pulled whole once, as the 554 above is. The listing's
-                # size is exact on FTP (SIZE/MLSD); a whole stream that still
-                # differs is the origin changing under us, said, never landed.
+                # A STREAM THAT IS NOT THE LISTED FILE (2026-12-23,
+                # pubmed26n1775.xml.gz, one RETR of one pass: 95,875,960 bytes
+                # against the 71,342,320 listed — München's map of it onto
+                # NCBI's file, 21 runs: ten times the stream went back to an
+                # earlier multiple of 2,502,656 bytes and went on from there,
+                # with 864-3,024 bytes of no part of the file before each
+                # return; our engine asked no REST in that pass, so NCBI's
+                # FTP front restarted its own read inside one data
+                # connection). The listing's size is exact on FTP
+                # (SIZE/MLSD): a resume that misses it is pulled whole once,
+                # as the 554 above is; a whole stream that misses it is never
+                # landed, and is the origin's episode — asked again a moment
+                # later in the same pass (engine.transient "is not the listed
+                # file"), as a dropped connection is. The md5 sidecar caught
+                # this one too, but only after 96 MB were staged, and an
+                # origin without one would have landed it.
                 if resume_from and remote.size and f.tell() != remote.size:
                     f.seek(0)
                     f.truncate()
@@ -136,7 +144,7 @@ class FtpTransport:
                     f.seek(0)
                     f.truncate()
                     raise TransportError(f"{endpoint.url}/{remote.rel_path}: RETR gave {got} bytes, the listing "
-                                         f"states {remote.size}: the file changed under the fetch; asked again")
+                                         f"states {remote.size}: the stream is not the listed file")
             clean_exit = True
         except ftplib.all_errors as e:
             raise TransportError(f"{endpoint.url}/{remote.rel_path}: {e}") from e

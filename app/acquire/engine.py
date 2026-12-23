@@ -536,6 +536,10 @@ def _upsert_fetched(con, source_id: str, f: RemoteFile, endpoint_url: str, local
 #: A transport that dropped mid-stream said nothing about the FILE. Both
 #: of these are the mirror going away, verbatim from rsync.
 _TRANSIENT = ("connection reset by peer", "connection unexpectedly closed",
+              # an FTP stream of another size than the listing's exact one
+              # (transport_ftp: NCBI's front restarting its read inside one
+              # RETR, 2026-12-23) — the origin's episode, not the file
+              "the stream is not the listed file",
               "error in socket io", "error in rsync protocol data stream",
               "connection timed out", "connection refused",
               "temporary failure in name resolution", "broken pipe",

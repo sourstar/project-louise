@@ -109,6 +109,8 @@ def test_a_whole_stream_of_another_size_is_never_landed(tmp_path):
     fake_ftp = MagicMock()
     fake_ftp.retrbinary.side_effect = lambda cmd, callback, rest=None: callback(b"0123456789")
     with patch("app.acquire.transport_ftp._connect", return_value=fake_ftp), \
-            pytest.raises(TransportError, match="RETR gave 10 bytes, the listing states 8"):
+            pytest.raises(TransportError, match="RETR gave 10 bytes, the listing states 8") as e:
         FtpTransport().fetch_one(_ENDPOINT, RemoteFile(rel_path="a.txt", size=8), dest, resume_from=0)
     assert not dest.exists() and (tmp_path / "a.txt.part").read_bytes() == b""
+    from app.acquire import engine
+    assert engine.transient(str(e.value)), "the origin's episode: asked again in the pass, never the file's error"
