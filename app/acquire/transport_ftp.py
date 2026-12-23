@@ -1,7 +1,9 @@
 """FTP transport — stdlib ftplib. Dynamic listing via MLSD (falls back to a
 bare NLST when the server doesn't support it); resume via REST."""
+import contextvars
 import ftplib
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Iterator
@@ -9,6 +11,106 @@ from urllib.parse import urlparse
 
 from . import budget
 from .spec import AcquisitionSpec, Endpoint, RemoteFile, TransferAborted, TransportError
+
+
+#: one read of the data channel (ftplib's default is 8 KiB); the HTTPS
+#: transport's chunk (transport_https._CHUNK_SIZE)
+BLOCK_BYTES = 1 << 16
+#: one fsync per this many bytes written (transport_https.FSYNC_EVERY_BYTES)
+FSYNC_EVERY_BYTES = 8 << 20
+
+
+class _Charged:
+    """The data channel READ WITHOUT A STALL, the budget drawn beside it
+    (operator, 2026-12-23, B). ftplib's callback writes each block and
+    flushes it to the kernel, nothing more; a thread of its own draws those
+    bytes from the budget and fsyncs once per FSYNC_EVERY_BYTES.
+
+    Why: NCBI's FTP front sends a stream that is not the file when its client
+    stalls between reads (München, 2026-12-23: plain stdlib ftplib with a
+    callback sleeping 15 ms per 8 KiB got 72,528,200 and 72,448,400 bytes of
+    pubmed26n1775.xml.gz's 71,342,320, in the worker's container and on the
+    host; the same ftplib read at full speed, and curl paced smoothly at
+    500 kB/s, got the exact file). The worker's callback stalled on an fsync
+    per block and on the budget's waits.
+
+    What it costs, the operator's choice over HTTPS: within one file the
+    stream runs at the line's speed; the budget is still drawn for every
+    byte, as it lands, and `settle` waits until all of it is drawn, so the
+    budget's rate holds from one file to the next, not inside one. A stop
+    thrown while the budget waits ends the stream at the next block.
+    Standard not adopted: none shapes a TCP read without stalling it but a
+    smooth pacer (curl's --limit-rate); the token bucket is ours already.
+    """
+
+    def __init__(self, f) -> None:
+        self._f = f
+        self._landed = 0
+        self._cv = threading.Condition()
+        self._done = False
+        self._error: BaseException | None = None
+        self._thread = threading.Thread(target=contextvars.copy_context().run, args=(self._run,),
+                                        name="ftp-charge", daemon=True)
+
+    def __enter__(self) -> "_Charged":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        # not joined: after `settle` it has ended; on an error it goes on
+        # drawing what already landed (every byte moved is drawn, invariant 5)
+        # and ends by itself, or at the stop the budget's wait honours
+        with self._cv:
+            self._done = True
+            self._cv.notify()
+
+    def write(self, chunk: bytes) -> None:
+        if self._error is not None:            # a stop thrown in the budget's wait
+            raise self._error
+        self._f.write(chunk)
+        self._f.flush()                        # a `.part` is exactly its bytes
+        with self._cv:
+            self._landed += len(chunk)
+            self._cv.notify()
+
+    def settle(self) -> None:
+        """Every byte landed is drawn and the file fsynced; the stop or
+        error the drawing met, raised here."""
+        with self._cv:
+            self._done = True
+            self._cv.notify()
+        stop = _current_stop()
+        while self._thread.is_alive():
+            # bounded by the budget's own wait, which honours the stop; and
+            # by the stop here, which ends the fetch without waiting for it
+            self._thread.join(timeout=0.5)
+            if stop is not None and stop.is_set():
+                raise TransferAborted("ftp: stopped while the budget drew the bytes landed")
+        if self._error is not None:
+            raise self._error
+        os.fsync(self._f.fileno())
+
+    def _run(self) -> None:
+        charged = unsynced = 0
+        while True:
+            with self._cv:
+                while self._landed == charged and not self._done:
+                    self._cv.wait(0.25)
+                landed, done = self._landed, self._done
+            try:
+                while charged < landed:
+                    n = min(BLOCK_BYTES, landed - charged)
+                    budget.acquire_bytes(n)
+                    charged += n
+                    unsynced += n
+                    if unsynced >= FSYNC_EVERY_BYTES:
+                        os.fsync(self._f.fileno())
+                        unsynced = 0
+            except BaseException as e:   # noqa: BLE001 — raised in the reading thread
+                self._error = e
+                return
+            if done and charged == self._landed:
+                return
 
 
 def _connect(endpoint: Endpoint) -> ftplib.FTP:
@@ -90,19 +192,15 @@ class FtpTransport:
         ftp = _connect(endpoint)
         clean_exit = False
         try:
-            with open(part, mode) as f:
-                def _write(chunk: bytes) -> None:
-                    f.write(chunk)
-                    f.flush()
-                    os.fsync(f.fileno())
-                    budget.acquire_bytes(len(chunk))
+            with open(part, mode) as f, _Charged(f) as charged:
+                _write = charged.write
                 # `remote` when the file is requested by another name than
                 # its corpus path — an update file lands under `updatefiles/`
                 # and is RETR'd by its name in that directory (09 §9.17
                 # `updatefiles-dir`), as transport_https._url already reads it
                 name = remote.remote or remote.rel_path
                 try:
-                    ftp.retrbinary(f"RETR {name}", _write,
+                    ftp.retrbinary(f"RETR {name}", _write, blocksize=BLOCK_BYTES,
                                    rest=resume_from or None)
                 except ftplib.error_perm as e:
                     # "554 invalid REST argument": the server rejects our
@@ -115,7 +213,7 @@ class FtpTransport:
                         f.seek(0)
                         f.truncate()
                         resume_from = 0
-                        ftp.retrbinary(f"RETR {name}", _write)
+                        ftp.retrbinary(f"RETR {name}", _write, blocksize=BLOCK_BYTES)
                     else:
                         raise
                 # A STREAM THAT IS NOT THE LISTED FILE (2026-12-23,
@@ -138,13 +236,14 @@ class FtpTransport:
                     f.seek(0)
                     f.truncate()
                     resume_from = 0
-                    ftp.retrbinary(f"RETR {name}", _write)
+                    ftp.retrbinary(f"RETR {name}", _write, blocksize=BLOCK_BYTES)
                 if remote.size and f.tell() != remote.size and not resume_from:
                     got = f.tell()
                     f.seek(0)
                     f.truncate()
                     raise TransportError(f"{endpoint.url}/{remote.rel_path}: RETR gave {got} bytes, the listing "
                                          f"states {remote.size}: the stream is not the listed file")
+                charged.settle()               # every byte drawn, fsynced before its rename
             clean_exit = True
         except ftplib.all_errors as e:
             raise TransportError(f"{endpoint.url}/{remote.rel_path}: {e}") from e
