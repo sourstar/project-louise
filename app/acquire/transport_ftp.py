@@ -57,10 +57,12 @@ class _Charged:
         return self
 
     def __exit__(self, *exc) -> None:
+        # not joined: after `settle` it has ended; on an error it goes on
+        # drawing what already landed (every byte moved is drawn, invariant 5)
+        # and ends by itself, or at the stop the budget's wait honours
         with self._cv:
             self._done = True
             self._cv.notify()
-        self._thread.join()
 
     def write(self, chunk: bytes) -> None:
         if self._error is not None:            # a stop thrown in the budget's wait
@@ -77,7 +79,13 @@ class _Charged:
         with self._cv:
             self._done = True
             self._cv.notify()
-        self._thread.join()
+        stop = _current_stop()
+        while self._thread.is_alive():
+            # bounded by the budget's own wait, which honours the stop; and
+            # by the stop here, which ends the fetch without waiting for it
+            self._thread.join(timeout=0.5)
+            if stop is not None and stop.is_set():
+                raise TransferAborted("ftp: stopped while the budget drew the bytes landed")
         if self._error is not None:
             raise self._error
         os.fsync(self._f.fileno())
