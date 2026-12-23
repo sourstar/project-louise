@@ -688,8 +688,13 @@ PAGEABLE, PARKABLE, NEITHER = "pageable", "parkable", "neither"
 #: measured 2026-11-25, about 45 GiB of models on the 32 GiB card, 13.3–14.9 GiB
 #: in the driver's gtt), named `louise-sycl-…`, and VeGa's wrappers of them.
 #: LocalAI's stock `llama-cpp` is not one: upstream keeps the VRAM check on.
-#: Another backend is added here only with its measurement
-PAGEABLE_BACKENDS = ("louise-sycl-", "vega-louise-llama-cpp", "vega-llama-cpp")
+#: OUR CPU builds are pageable by design, not by the prefix they share: their
+#: weights are host memory, which the kernel pages (`louise-cpu-llama-cpp-*`,
+#: VeGa's `vega-louise-llama-cpp-cpu`; the Nemotron twin the gates' CPU
+#: reference uses, München 2026-12-23). Another backend is added here only
+#: with its measurement
+PAGEABLE_BACKENDS = ("louise-sycl-", "vega-louise-llama-cpp-cpu", "louise-cpu-llama-cpp-",
+                     "vega-louise-llama-cpp", "vega-llama-cpp")
 
 
 def _truthy(v: object) -> bool:
