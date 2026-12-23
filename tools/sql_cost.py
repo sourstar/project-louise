@@ -123,7 +123,7 @@ def users(name: str, app_dir: Path = ROOT / "app") -> list[str]:
 class Query:
     sql: str                      # "module:NAME"
     runs: str                     # round | pass | page | nothing
-    cost: str                     # work | window | errors | backlog | corpus
+    cost: str                     # work | window | batch | errors | backlog | corpus
     params: tuple[Any, ...]
     fill: dict[str, Any]
     plan: tuple[str, ...]         # plan words this row is allowed, each with its reason in `why`
@@ -135,7 +135,11 @@ class Query:
 
 
 RUNS = ("round", "pass", "page", "nothing")
-COSTS = ("work", "window", "errors", "backlog", "corpus")
+#: `batch`: reads what waits for embedding up to its LIMIT and no further —
+#: "is there a batch yet" (2026-12-23: with the documents in error out of the
+#: index, what such a count read was the backlog, bounded by its LIMIT; a
+#: backlog of `TIMES` as many costs it the same)
+COSTS = ("work", "window", "batch", "errors", "backlog", "corpus")
 
 
 def load(path: Path = TABLE) -> list[Query]:
@@ -227,7 +231,11 @@ def manifest(root: Path, name: str, *, done: int, errors: int, work: int, waitin
     each = errors // 6
     for stage in (dict(rdf_done=0, fts_done=0, embed_done=0), dict(fts_done=0, embed_done=0), dict(embed_done=0)):
         add(each, error="boom", **stage)
-        add(each, retries=config.MAX_RETRIES, **stage)
+        # out of retries WITH its error: every write that counts a retry
+        # writes the error beside it, and what clears an error resets or
+        # lowers the count (tests/test_live_index.py holds the code to it),
+        # so a document at MAX_RETRIES with no error is made by no code
+        add(each, error="boom", retries=config.MAX_RETRIES, **stage)
     add(waiting, embed_done=0, embed_version=0)
     for stage in (dict(rdf_done=0, fts_done=0, embed_done=0), dict(fts_done=0, embed_done=0),
                   dict(embed_done=0, embed_version=0)):
@@ -247,12 +255,13 @@ def manifest(root: Path, name: str, *, done: int, errors: int, work: int, waitin
     # worker has opened
     with contextlib.redirect_stdout(io.StringIO()):      # its two log lines
         db.ensure_browse_index(con)
+        db.ensure_live_index(con)
     con.commit()
     return con
 
 
 #: the manifests of the family: what each has more of than `base`
-WHICH = ("base", "corpus", "errors", "backlog")
+WHICH = ("base", "corpus", "errors", "backlog", "more")
 
 
 def family(root: Path) -> dict[tuple[str, int], sqlite3.Connection]:
@@ -268,6 +277,9 @@ def family(root: Path) -> dict[tuple[str, int], sqlite3.Connection]:
         out[("errors", work)] = manifest(root, f"errors{work}", done=DONE, errors=ERRORS * TIMES, work=work)
         out[("backlog", work)] = manifest(root, f"backlog{work}", done=DONE, errors=ERRORS, work=work,
                                           waiting=WAITING)
+        # `TIMES` the backlog: a count that stops at its LIMIT costs it the same
+        out[("more", work)] = manifest(root, f"more{work}", done=DONE, errors=ERRORS, work=work,
+                                       waiting=WAITING * TIMES)
     return out
 
 
@@ -333,9 +345,12 @@ def cost_of(counts: dict[str, int]) -> str:
     done), `backlog` (the documents waiting for embedding, more than it
     returns), `errors` (the documents in error or out of retries), or `work`
     (none of them: what it was asked for)."""
-    for which in ("corpus", "backlog", "errors"):
-        if grew(counts["base"], counts[which]):
-            return which
+    if grew(counts["base"], counts["corpus"]):
+        return "corpus"
+    if grew(counts["base"], counts["backlog"]):
+        return "batch" if not grew(counts["backlog"], counts["more"]) else "backlog"
+    if grew(counts["base"], counts["errors"]):
+        return "errors"
     return "work"
 
 

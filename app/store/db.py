@@ -808,6 +808,43 @@ def ensure_browse_index(con: sqlite3.Connection) -> bool:
     return True
 
 
+#: THE SCOPE INDEX WITHOUT THE DOCUMENTS IN ERROR (operator, 2026-12-23, A).
+#: Every selection of a stage asks `error IS NULL` and the scope index
+#: (`idx_documents_scope`) holds no `error`, so each one read the row of every
+#: document in error before the first it may return: wikipedia's rdf probe
+#: read 38,349 withdrawn pages at 0.48 s a call (München's py-spy, 35 % of
+#: its thread), and the named-query table counted eleven round statements
+#: whose cost was the errors. A PARTIAL index (SQLite's own, "Partial
+#: Indexes", sqlite.org/partialindex.html) over the same columns holds only
+#: the documents a selection may return: SQLite uses it wherever a query's
+#: WHERE says `error IS NULL`, and a document leaves it the moment its error
+#: is written. `retries` needs no term: every write that counts a retry
+#: writes an error with it (worker.py, worker_embed.py `record_error`), and
+#: what clears an error resets or lowers its retries (discovery, the api's
+#: retry, origin_missing).
+LIVE_INDEX = "idx_documents_live"
+LIVE_INDEX_SQL = (f"CREATE INDEX IF NOT EXISTS {LIVE_INDEX} "
+                  "ON documents(in_scope, rdf_done, fts_done, embed_done) WHERE error IS NULL")
+
+
+def ensure_live_index(con: sqlite3.Connection) -> bool:
+    """One-time, the worker's startup, like `ensure_browse_index` (and not in
+    SCHEMA for its reason: a first build reads the whole table — minutes on
+    a large manifest — and connect() runs from the web process too). Until
+    it is built, every selection runs on the scope index as before: slower,
+    never wrong. Returns True when it built."""
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+                   (LIVE_INDEX,)).fetchone():
+        return False
+    log_event(con, "info", "worker",
+              "building the selections' index without the documents in error — one-time, "
+              "may take minutes on a large collection")
+    t0 = time.monotonic()
+    con.execute(LIVE_INDEX_SQL)
+    log_event(con, "info", "worker", f"selections' index built in {time.monotonic() - t0:.0f} s")
+    return True
+
+
 def drop_catalog_fts(con: sqlite3.Connection) -> bool:
     """One-time: the SQLite FTS5 catalog goes. The catalog is the tantivy
     index of app/store/catalog.py since 2026-09-19. FTS5 ranked every match (57.3 s

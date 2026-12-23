@@ -44,10 +44,10 @@ PLAN_WORDS = ("TEMP B-TREE", "LIST SUBQUERY", "SCAN")
 
 # ── the debts: each number only goes down ──────────────────────────────────
 #: statements a ROUND runs whose count grows with the documents in error or
-#: out of retries at their stage: the scope index has no column for either,
-#: so they are walked, about ten instructions each, before fresh work is
-#: reached. An index that ends the walk is a schema change (ask first).
-ROUND_ERRORS_TODAY = 11
+#: out of retries at their stage. Eleven until 2026-12-23, when the operator
+#: chose the index that ends the walk (A): `db.LIVE_INDEX`, the scope index
+#: without the documents in error.
+ROUND_ERRORS_TODAY = 0
 #: statements a PAGE runs whose count grows with the corpus
 PAGE_CORPUS_TODAY = 1
 #: modules outside the store layer that run SQL on `documents` (§5.7's own
@@ -195,9 +195,19 @@ def test_the_count_tells_the_four_costs_apart(manifests):
     assert sql_cost.cost_of(sql_cost.counted(by_key, ("u00000000",), manifests)) == "work"
     everything = "SELECT COUNT(*) FROM documents WHERE in_scope=1"
     assert sql_cost.cost_of(sql_cost.counted(everything, (), manifests)) == "corpus"
-    past_the_errors = ("SELECT uid FROM documents WHERE in_scope=1 AND rdf_done=0 AND fts_done=0 AND embed_done=0 "
-                       "AND error IS NULL AND retries<9 LIMIT 1")
+    # the selections as they were until 2026-12-23: on the scope index, which
+    # holds the documents in error
+    past_the_errors = ("SELECT uid FROM documents INDEXED BY idx_documents_scope WHERE in_scope=1 AND rdf_done=0 "
+                       "AND fts_done=0 AND embed_done=0 AND error IS NULL AND retries<9 LIMIT 1")
     assert sql_cost.cost_of(sql_cost.counted(past_the_errors, (), manifests)) == "errors"
+    # and as they are: the index without them
+    assert sql_cost.cost_of(sql_cost.counted(past_the_errors.replace(
+        "INDEXED BY idx_documents_scope ", ""), (), manifests)) == "work"
+    a_batch_yet = ("SELECT COUNT(*) FROM (SELECT 1 FROM documents WHERE in_scope=1 AND rdf_done=1 AND fts_done=1 "
+                   "AND embed_done=0 AND error IS NULL LIMIT 500)")
+    assert sql_cost.cost_of(sql_cost.counted(a_batch_yet, (), manifests)) == "batch"
+    every_one_waiting = a_batch_yet.replace(" LIMIT 500", "")
+    assert sql_cost.cost_of(sql_cost.counted(every_one_waiting, (), manifests)) == "backlog"
     # the residuals lookup as it was until 2026-12-19 (key-lists-keep-their-key):
     # documented "by primary key", planned through the scope index — every
     # document waiting for embedding read for each call

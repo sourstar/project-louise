@@ -1708,6 +1708,7 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
                              f"new collection {added.name!r} not opened: {e}"[:500])
             continue
         db.ensure_browse_index(cons[added.name])
+        db.ensure_live_index(cons[added.name])
         db.drop_catalog_fts(cons[added.name])
         _apply_tier2_embed_mode(cons[added.name], added, "add")
         db.log_event(cons[added.name], "info", "worker",
@@ -2073,6 +2074,9 @@ def run_forever():
     for c in all_collections:
         db.log_event(cons[c.name], "info", "worker", "worker started")
         db.ensure_browse_index(cons[c.name])
+        # before any thread of the collection starts: the one-time build holds
+        # the manifest's write lock for its minutes, which no writer then waits on
+        db.ensure_live_index(cons[c.name])
         db.drop_catalog_fts(cons[c.name])
         _apply_tier2_embed_mode(cons[c.name], c, "restart")
         if c.embed is None:
