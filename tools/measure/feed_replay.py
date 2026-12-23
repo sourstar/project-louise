@@ -21,11 +21,15 @@ untagged texts straight to an engine (the OpenAI embeddings API), so a
 second replay splits the wrapper's share from the app's.
 
 TWO PROCESSES OF ONE ENGINE (2026-12-23, the operator's sweep item 3).
-`--raw URL --model A --model B` sends lane k's requests to model id
-k mod 2: two LocalAI model ids on the same weights and YAML are two backend
-processes on the card. The report then gives each id's requests and
-seconds in the engine (`per_model`). The same lanes as one id alone, so the
-only difference is how many processes the requests are split over.
+`--model A --model B` sends lane k's requests to model id k mod 2: two
+LocalAI model ids on the same weights and YAML are two backend processes on
+the card. Through the recorded door, each request is the RECORDED body, its
+tagged inputs byte for byte, with only `model` replaced: a vega- model
+refuses an untagged input (München's first try, 2026-12-23: every request
+answered 500 under `--raw`). With `--raw`, the plain texts go to the ids,
+for an engine that takes them. The report then gives each id's requests
+and seconds in the engine (`per_model`). The lanes are the same as one id
+alone, so the only difference is how many processes take the requests.
 
 WHAT IT REFUSES. A feed with holes (lines the recorder dropped: its last
 line says how many) unless `--allow-holes`, since the replay would not be
@@ -109,7 +113,8 @@ def _rates(lines: list[dict], span: float) -> dict[str, Any]:
 
 def _request_of(d: dict, raw: str | None, model: str | None) -> tuple[str, dict]:
     if raw is None:
-        return d["url"], d["body"]
+        # the recorded body; `model` alone replaced where an id is named
+        return d["url"], (d["body"] if not model else {**d["body"], "model": model})
     body: dict[str, Any] = {"input": d["plain"], "encoding_format": "base64"}
     if model or d["body"].get("model"):
         body["model"] = model or d["body"]["model"]
@@ -121,9 +126,8 @@ def replay(lines: list[dict], *, lanes: int, raw: str | None = None, model: str 
     """The same requests in the same order on `lanes` threads, each taking the
     next as soon as it is free; timed from the first send to the last answer.
     `post(url, json)` -> (status, answer dict) is the transport (httpx by
-    default). `models` (with `raw`): lane k sends to models[k % len]."""
-    if models and not raw:
-        raise ValueError("several model ids need --raw: the recorded door names its own")
+    default). `models`: lane k sends to models[k % len] (through the
+    recorded door, the recorded body with only `model` replaced)."""
     ids = list(models) if models else [model]
     if post is None:
         import httpx
@@ -196,8 +200,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--lanes", type=int, default=None, help="default: the feed's own number of lanes")
     ap.add_argument("--raw", default=None, help="an engine's base URL: the untagged texts sent straight to it")
     ap.add_argument("--model", action="append", default=None,
-                    help="with --raw: the model name (default the recorded one); twice: lanes alternate "
-                         "between the two ids")
+                    help="the model id (default the recorded one); twice: lanes alternate between the two "
+                         "ids, the recorded body with only `model` replaced (with --raw: the plain texts)")
     ap.add_argument("--allow-holes", action="store_true", dest="allow_holes")
     ap.add_argument("--json", type=Path, default=None, help="the report written here too")
     a = ap.parse_args(argv)
@@ -213,9 +217,6 @@ def main(argv: list[str] | None = None) -> int:
               f"(--allow-holes to replay it anyway)", file=sys.stderr)
         return 2
     prod = production(lines)
-    if a.model and len(a.model) > 1 and not a.raw:
-        print("several --model need --raw: the recorded door names its own model", file=sys.stderr)
-        return 2
     many = a.model if a.model and len(a.model) > 1 else None
     rep = replay(lines, lanes=a.lanes or prod["lanes"], raw=a.raw,
                  model=a.model[0] if a.model and not many else None, models=many)
