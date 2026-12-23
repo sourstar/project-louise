@@ -31,6 +31,9 @@ from app.store import collection_files as cf
 from app.surfaces import louise
 from app.hold import text_index
 from app.hold import held_file
+from app.hold import chunk_text
+from app.engines import embeddings
+from app.store import db
 from app.hold import carry as carry_mod, change, collection as col, forget as forget_mod, \
     records as rec, recreate, rename as rename_mod, snapshot as sn
 from app.hold.codex import CodexError
@@ -56,6 +59,14 @@ MATRIX = {
     "origin/": (
         "test_a_renamed_heir_still_reads_the_origin_it_read",
         "test_a_forgotten_owner_hands_its_origin_to_its_heir",
+    ),
+    "state/chunk-text.json": (
+        "test_a_re_creation_of_a_chunk_text_reader_reads_where_she_read_through_the_swap",
+        "test_a_re_creation_of_her_chunk_text_writer_waits_for_her_texts_and_leaves_her_whole",
+        "test_a_renamed_chunk_text_reader_reads_where_she_read",
+        "test_a_chunk_text_writer_is_not_renamed_from_under_her_reader",
+        "test_a_forgotten_chunk_text_writer_is_refused_until_her_reader_holds_her_texts",
+        "test_a_forgotten_chunk_text_reader_leaves_the_writer_whole",
     ),
 }
 
@@ -107,6 +118,7 @@ def _whole(root, *names) -> None:
     missing where the collection reads it, and a collection with marks reads
     language groups."""
     text_index.invalidate()
+    chunk_text.invalidate()
     for name in names:
         assert change.broken(root, name, every_group=True) == {}, name
         if _marks(root, name):
@@ -343,6 +355,169 @@ def test_a_forget_that_leaves_an_heir_s_link_leading_nowhere_ends_in_words(heir,
     monkeypatch.setattr(forget_mod, "origin_heirs", lambda *a, **k: [])
     with pytest.raises(CodexError, match="q/origin is a link to .*, which is not there"):
         forget_mod.forget(root, "p", with_corpus=True)
+
+
+# ---- chunk texts read at a sister's (B2) ----------------------------------------------------
+
+def _texts_of(root, name) -> dict:
+    """Every chunk text of `name` as the embed stage reads it: STRICT, her
+    NULL ones from her writer's table (app/engines/chunk_text.py)."""
+    c = rec.local_collection(root, name, col.read(root, name))
+    out: dict = {}
+    for batch in embeddings.scan_columns(c, ("id", "text")):
+        out.update(zip(batch.column("id").to_pylist(), batch.column("text").to_pylist()))
+    return out
+
+
+def _nulls(root, name) -> int:
+    import lance
+    c = rec.local_collection(root, name, col.read(root, name))
+    return lance.dataset(str(c.lance_dir / "chunks.lance")).count_rows(filter="text IS NULL")
+
+
+@pytest.fixture
+def texts(request, corpus_dir):
+    """`old` READS HER CHUNK TEXTS from `w`'s vector table (B2, 09 §9.6):
+    `w` a sister on the same records and layers holding every chunk's text,
+    each row with its record's `source_hash`; `old`'s rows of them NULL, by
+    the real migration (`chunk_text.migrate`), her record naming `w`."""
+    root, old, chunks = request.getfixturevalue("held")
+    chunk_text.invalidate()
+    w = col.create_from_recipe(root, "gutenberg", recipe(space={**OLD_SPACE, "tolerance": "0.998"}),
+                               platform_image=PLATFORM, embed=fake_embed, embed_query=fake_query_embed,
+                               name="w", key=KEY, now=NOW)
+    held_file._write_held_file(root, w, URL, api="vega", embed_model="vega-m", share=True, embed="all")
+    rec.build(root, "w", corpus_dir=corpus_dir, records_per_shard=2, log=quiet)
+    rec.write_validation(root, "w")
+    sn.create(root, "w", snapshot_id="2026-08", log=quiet)
+    mine = rec._local_collection(root, "old", old)
+    hers = rec._local_collection(root, "w", w)
+    con = db.connect(hers)
+    try:
+        con.execute("INSERT INTO space(id, space_id, dim, pinned_at) VALUES(1, ?, ?, 0)", (w.space_id, w.space.dim))
+    finally:
+        con.close()
+    con = sqlite3.connect(_manifest(root, "old"))
+    src = {int(n): embeddings.source_bytes(h) for n, h in
+           con.execute("SELECT native_id, content_hash FROM documents WHERE content_hash IS NOT NULL")}
+    con.close()
+    tbl = embeddings._conn(mine).open_table(embeddings.TABLE)
+    rows = [dict(r, **{embeddings.SOURCE_COLUMN: src[int(r["book_id"])]}) for r in
+            tbl.search().select(["id", "book_id", "lang", "seq", "chapter", "text", "vector"])
+            .limit(100_000).to_list()]
+    rows = [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]
+    tbl.delete("true")
+    embeddings.upsert_chunks(rows, collection=mine, dtype=old.space.dtype)
+    embeddings.upsert_chunks(rows, collection=hers, dtype=old.space.dtype)
+    embeddings.forget(mine)
+    texts_before = {r["id"]: r["text"] for r in rows}
+    chunk_text.write_record(root, "old", "w", chunk_text.chunk_key(chunk_text.LOAD(root, "old")))
+    got = chunk_text.migrate(root, "old", dry_run=False)
+    assert got["writer"] == "w" and _nulls(root, "old") == chunks, got
+    assert _texts_of(root, "old") == texts_before
+    assert chunk_text.readers(root, "w") == ["old"] and change.pointed_from(root, "w") == ["old"]
+    _whole(root, "old", "w")
+    return root, old, texts_before
+
+
+@pytest.mark.usefixtures("steps")
+def test_a_re_creation_of_a_chunk_text_reader_reads_where_she_read_through_the_swap(texts, tmp_path):
+    """`hold collection new --re-create` of a READER, the operator's forget,
+    the swap: her successor reads her texts where she read them (her record
+    carried, `chunk_text.carry_record`) or holds them itself — never a NULL
+    that reads nothing."""
+    root, _old, before = texts
+    recipe_path = _new_recipe(tmp_path)
+    assert _new(root, recipe_path) == SWAP_WAITS
+    assert chunk_text.record(root, "old.next")["writer"] == "w", "the successor of a reader reads what she read"
+    assert _texts_of(root, "old.next") == before
+    _whole(root, "old.next", "old", "w")
+    forget_mod.forget(root, "old")
+    _whole(root, "old.next", "w")
+    assert _new(root, recipe_path) == 0
+    chunk_text.invalidate()
+    assert chunk_text.record(root, "old")["writer"] == "w" and chunk_text.readers(root, "w") == ["old"]
+    assert _texts_of(root, "old") == before
+    _whole(root, "old", "w")
+
+
+@pytest.mark.usefixtures("steps")
+def test_a_re_creation_of_her_chunk_text_writer_waits_for_her_texts_and_leaves_her_whole(texts, tmp_path, capsys):
+    """The other side: `w`, whose table `old` reads, is re-created. Her
+    successor is made and proven; the swap's forget of the predecessor
+    refuses while `old` reads its table (never a NULL left without the
+    table it is read from), in words that name the repair. Her texts given
+    back (`chunk_text.restore`), the re-creation goes on to the swap, and she
+    holds every text herself."""
+    root, _old, before = texts
+    args = ["hold", "collection", "new", "gutenberg", "--root", str(root), "--recipe", _new_recipe(tmp_path),
+            "--name", "w", "--re-create", "--cpu-model", "vega-m-cpu", "--sample", "4"]
+    capsys.readouterr()
+    assert louise.main(args) == 2
+    assert "old reads its chunk texts from w's vector table" in capsys.readouterr().err
+    assert (root / "w").is_dir() and chunk_text.record(root, "old")["writer"] == "w"
+    assert _texts_of(root, "old") == before
+    _whole(root, "w.next", "w", "old")
+    with pytest.raises(CodexError, match="old reads its chunk texts from w's vector table"):
+        forget_mod.forget(root, "w")
+    assert chunk_text.restore(root, "old", dry_run=False)["record"] == "removed"
+    assert louise.main(args) == SWAP_WAITS
+    forget_mod.forget(root, "w")
+    _whole(root, "w.next", "old")
+    assert louise.main(args) == 0
+    assert _nulls(root, "old") == 0 and _texts_of(root, "old") == before
+    _whole(root, "w", "old")
+
+
+def test_a_renamed_chunk_text_reader_reads_where_she_read(texts):
+    root, _old, before = texts
+    rename_mod.rename(root, "old", "older")
+    chunk_text.invalidate()
+    assert chunk_text.record(root, "older")["writer"] == "w" and chunk_text.readers(root, "w") == ["older"]
+    assert change.pointed_from(root, "w") == ["older"] and _texts_of(root, "older") == before
+    _whole(root, "older", "w")
+
+
+def test_a_chunk_text_writer_is_not_renamed_from_under_her_reader(texts):
+    root, _old, before = texts
+    with pytest.raises(CodexError, match="old reads its chunk texts from w's vector table"):
+        rename_mod.rename(root, "w", "v")
+    assert (root / "w").is_dir() and not (root / "v").exists()
+    assert _texts_of(root, "old") == before
+    _whole(root, "old", "w")
+
+
+def test_a_forgotten_chunk_text_writer_is_refused_until_her_reader_holds_her_texts(texts):
+    root, _old, before = texts
+    with pytest.raises(CodexError, match="old reads its chunk texts from w's vector table"):
+        forget_mod.forget(root, "w")
+    _whole(root, "old", "w")
+    chunk_text.restore(root, "old", dry_run=False)
+    assert chunk_text.record(root, "old") is None and change.pointed_from(root, "w") == []
+    forget_mod.forget(root, "w")
+    assert _nulls(root, "old") == 0 and _texts_of(root, "old") == before
+    _whole(root, "old")
+
+
+def test_a_forgotten_chunk_text_reader_leaves_the_writer_whole(texts):
+    root, _old, _before = texts
+    forget_mod.forget(root, "old")
+    chunk_text.invalidate()
+    assert chunk_text.readers(root, "w") == [] and change.pointed_from(root, "w") == []
+    _whole(root, "w")
+
+
+def test_a_reader_whose_record_a_remake_lost_is_said(texts):
+    """Whichever act loses the record: her table still says it holds texts
+    read elsewhere (`chunk_text.MARK`), and `broken` says so."""
+    root, _old, _before = texts
+    body = chunk_text.record_at(root, "old").read_bytes()
+    chunk_text.record_at(root, "old").unlink()
+    chunk_text.invalidate()
+    assert set(change.broken(root, "old")) == {"chunk-text"}
+    chunk_text.record_at(root, "old").write_bytes(body)
+    chunk_text.invalidate()
+    _whole(root, "old", "w")
 
 
 # ---- the two questions, alone ----------------------------------------------------------------

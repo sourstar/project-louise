@@ -10,7 +10,7 @@
   "context_size": 513,
   "threads": 8,
   "gpu_layers": 0,
-  "mmap": true,
+  "mmap": false,
   "parameters": {
     "model": "weights/medcpt/MedCPT-Query-Encoder-f16.gguf",
     "batch": 512,

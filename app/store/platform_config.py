@@ -23,6 +23,7 @@ With no platform.toml present, bandwidth is UNLIMITED and the schedule is
 always-full — an existing deployment upgrades with zero behavior change, the
 same philosophy collections.py follows for a missing collections/ directory.
 """
+import hashlib
 import os
 import re
 import tomllib
@@ -270,6 +271,50 @@ class ModelsConfig:
 
 #: `[models] make_room`
 MAKE_ROOM = ("unload", "page")
+
+
+#: THE `[room]` KEYS (07 §7.8; operator, 2026-12-23: "make any hard coded
+#: timing configurable (i.e. K4 120s) for future tuning";
+#: docs/notes/room-order.md §4.7): every timing a room rule, the keeper, a
+#: question's chain or a mode switch reads, in seconds. A key the file leaves
+#: out keeps its code's default — the module constant
+#: app/engines/room_timings.py names for it, so the default is written once.
+ROOM_KEYS = (
+    "chain_idle_s", "conversation_s", "embed_recent_s", "embed_late_s", "question_linger_s",
+    "embed_pin_idle_s", "room_wait_s", "room_poll_s", "work_wait_s", "work_poll_s", "page_again_s",
+    "paging_held_s", "host_idle_s", "leftover_again_s", "park_bind_after_s", "park_refused_s",
+    "keeper_reevicted_within_s", "keeper_retry_unloaded_s", "keeper_penalty_halving_s",
+    "keeper_settle_s", "keeper_margin_window_s", "keeper_margin_bucket_s", "keeper_start_hold_s",
+    "keeper_first_beat_wait_s", "at_rest_s", "ahead_every_s", "ahead_fast_s", "ahead_slow_s",
+    "ahead_for_s", "card_unload_retry_s", "card_watch_every_s", "twin_room_wait_s",
+    "twin_room_poll_s", "mode_answer_wait_s", "mode_room_poll_s", "mode_wake_s", "behind_grace_s",
+    "keeper_backoff_first_s", "keeper_backoff_cap_s", "keeper_own_unload_slack_s", "park_idle_s",
+    "mode_room_wait_s", "person_quiet_s")
+
+
+@dataclass(frozen=True)
+class RoomConfig:
+    """`[room]` (07 §7.8, added 2026-12-23): the timings the file sets, as
+    (key, seconds), each a key of ROOM_KEYS and a positive number. Desired
+    state; what the file leaves out is the code's default."""
+    timings: tuple[tuple[str, float], ...] = ()
+
+    def get(self, key: str) -> float | None:
+        return dict(self.timings).get(key)
+
+
+def _room(raw: Any) -> RoomConfig:
+    if not isinstance(raw, dict):
+        raise schedule_mod.ScheduleError("room must be a table (07 §7.8)")
+    out = []
+    for key, value in sorted(raw.items()):
+        if key not in ROOM_KEYS:
+            raise schedule_mod.ScheduleError(f"room.{key} is no timing of the card's room (07 §7.8)")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+            raise schedule_mod.ScheduleError(
+                f"room.{key} is a positive number of seconds, got {value!r} (07 §7.8)")
+        out.append((key, float(value)))
+    return RoomConfig(tuple(out))
 
 
 #: the run modes CHAT mode may switch the node to (operator, 2026-11-25: "a
@@ -523,6 +568,7 @@ class PlatformConfig:
     ask: AskConfig = AskConfig()
     web: WebConfig = WebConfig()
     models: ModelsConfig = ModelsConfig()
+    room: RoomConfig = RoomConfig()
     modes: ModesConfig = ModesConfig()
     speech: SpeechConfig = SpeechConfig()
     speaker: SpeakerConfig = SpeakerConfig()
@@ -952,6 +998,7 @@ def _load_one(path: Path) -> PlatformConfig:
         image_to_text=(models_raw.get("image_to_text") or "").strip() or None,
         speaker=(models_raw.get("speaker") or "").strip() or None)
     modes = _modes(raw.get("modes", {}) or {})
+    room = _room(raw.get("room", {}) or {})
 
     speech = _speech(raw.get("speech", {}) or {})
     speaker = _speaker(raw.get("speaker", {}) or {})
@@ -1044,7 +1091,7 @@ def _load_one(path: Path) -> PlatformConfig:
                           admission=admission,
                           ask=ask,
                           web=web_cfg,
-                          models=models,
+                          models=models, room=room,
                           modes=modes,
                           speech=speech,
                           speaker=speaker,
@@ -1231,20 +1278,29 @@ def load() -> PlatformConfig:
     return _load_one(path)
 
 
-_SEEN: tuple = (None, None)     # ((path, mtime_ns, size), PlatformConfig)
+_SEEN: tuple = (None, None)     # ((path, sha256 of its bytes), PlatformConfig)
+
+
+def identity(path: Path) -> tuple[str, str]:
+    """(path, sha256 of its bytes): what the file IS, by its content (CLAUDE.md,
+    "a file's change is judged by its content, never by its size and tick"; two
+    edits of one size within one tick kept the old file before). The file is a
+    few KB: reading it is cheaper than the parse it decides. Raises OSError."""
+    return str(path), hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def seen() -> PlatformConfig:
-    """`load()`, re-read only when the file changed (its path, mtime and
-    size): for a reader on a hot path — the worker's round reads `[modes]`
-    (app/store/node_mode.py), as `config._file_models` reads `[models]`. A file that
-    does not load gives the last one that did, the defaults where there was
-    none: the System page says a broken file, a round does not stop on it."""
+    """`load()`, re-parsed only when the file changed (its content): for a
+    reader on a hot path — the worker's round reads `[modes]` and `[budget]`
+    (app/store/node_mode.py), as `config._file_models` reads `[models]`. The
+    same object comes back while the file is the same, so a caller can tell a
+    change by identity. A file that does not load gives the last one that did,
+    the defaults where there was none: the System page says a broken file, a
+    round does not stop on it."""
     global _SEEN
     path = platform_path()
     try:
-        st = path.stat()
-        key = (str(path), st.st_mtime_ns, st.st_size)
+        key = identity(path)
     except OSError:
         return PlatformConfig()
     if _SEEN[0] != key:

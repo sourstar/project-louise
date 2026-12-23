@@ -8,7 +8,7 @@ from __future__ import annotations
 import threading
 import time
 import traceback
-from app.engines import slice_scope
+from app.engines import scan_share, slice_scope
 from app.store import db
 from app.node import worker_shared
 from app.node import worker_models
@@ -39,11 +39,14 @@ def _wait_for_slice_scope(con, collection) -> bool:
     with worker_acquire._discover_req_lock:
         queued = worker_acquire._discover_requests.get(name)
     asked = False
-    if not running and queued is None:
+    fetch_alone = queued is not None and queued[0] == worker_acquire.FETCH_ONLY
+    if not running and (queued is None or fetch_alone):
         # THE PASS ALONE (`PASS_ONLY`): it reads the manifest, so nothing
-        # waits for a corpus scan that has nothing to find
+        # waits for a corpus scan that has nothing to find. A queued fetch
+        # alone runs no pass: the pass takes it in (`_request_discovery`)
         worker_acquire._request_discovery(name, worker_acquire.PASS_ONLY, acquire=False)
         asked = True
+        queued = None               # said as the pass alone, asked now
     where = slice_scope.waits(con, collection)
     worker_acquire._say_once(con, name, "slice-scope",
               f"waiting for the slice scope: {where} — "
@@ -99,10 +102,13 @@ def _scan_worker(collection, reason: str, acquire: bool, gone: threading.Event) 
     con = db.connect(collection)            # connections are thread-affine
     stop = worker_shared._AnyStop(worker_shared._stop, gone)
     try:
-        if acquire:
-            worker_acquire._discover(con, collection, reason, stop=stop)
-        else:
-            worker_acquire._scan_only(con, collection, reason, stop=stop)
+        # THE SCAN THREAD MAY WAIT for its folder's turn (app/engines/scan_share.py):
+        # it holds no round up; the main loop never waits for one
+        with scan_share.waiting():
+            if acquire:
+                worker_acquire._discover(con, collection, reason, stop=stop)
+            else:
+                worker_acquire._scan_only(con, collection, reason, stop=stop)
         _last_discover[collection.name] = time.time()
     except Exception:   # noqa: BLE001 — a scan must never take a thread down silently
         try:

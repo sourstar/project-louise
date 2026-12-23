@@ -36,6 +36,7 @@ every deploy. Do not "fix" it.
 """
 import json
 import sqlite3
+from collections.abc import Iterable
 import time
 from contextlib import closing
 from dataclasses import dataclass
@@ -700,6 +701,66 @@ def set_paused(name: str, paused: bool, *, by: str = "") -> set[str]:
                          "by": by or "unnamed"}])[-PAUSED_HISTORY_KEEP:]
         db.set_control(c, PAUSED_HISTORY_KEY, json.dumps(hist))
         return names
+
+
+#: THE COLLECTIONS THE LAST QUESTION SEARCHED (operator, 2026-12-23, "B": the
+#: selection is the last question's, until the next question;
+#: docs/notes/room-order.md §4.5). The Ask page's question path writes them
+#: when its search starts (app/surfaces/web.py `_relay_search_traced`); in
+#: query mode the keeper preloads only their query encoders and rerankers
+#: (app/engines/resident.py `selected`). A RECORD OF USE, as the encoders' use
+#: record is, not a setting: no file sets it, nothing expires it, and it
+#: survives a restart. A JSON list of local names: a rename moves its name
+#: (app/hold/rename.py), a forget drops it (app/hold/forget.py `_release_name`).
+LAST_SCOPE_KEY = "last_question_scope"
+
+
+def set_last_question_scope(collections: Iterable[str]) -> list[str]:
+    """Record the collections the question now searching asks; what was written."""
+    names = sorted({n for n in collections if isinstance(n, str) and n})
+    with closing(connect()) as c:
+        db.set_control(c, LAST_SCOPE_KEY, json.dumps(names))
+    return names
+
+
+def last_question_scope(con: sqlite3.Connection | None = None) -> set[str] | None:
+    """The collections the last question searched; None where no question
+    has been asked since the record began."""
+    def read(c) -> set[str] | None:
+        raw = db.get_control(c, LAST_SCOPE_KEY, None)
+        if raw is None:
+            return None
+        try:
+            got = json.loads(raw)
+        except (TypeError, ValueError):
+            return set()
+        return {n for n in got if isinstance(n, str)} if isinstance(got, list) else set()
+    if con is not None:
+        return read(con)
+    with closing(connect()) as c:
+        return read(c)
+
+
+def move_in_last_question_scope(old: str, new: str) -> bool:
+    """A RENAME: the last question's collection is so under its new name.
+    Whether the record named it."""
+    with closing(connect()) as c:
+        got = last_question_scope(c)
+        if not got or old not in got:
+            return False
+        db.set_control(c, LAST_SCOPE_KEY, json.dumps(sorted((got - {old}) | {new})))
+        return True
+
+
+def drop_from_last_question_scope(name: str) -> bool:
+    """A FORGET: a collection made later under the name was never searched.
+    Whether the record named it."""
+    with closing(connect()) as c:
+        got = last_question_scope(c)
+        if not got or name not in got:
+            return False
+        db.set_control(c, LAST_SCOPE_KEY, json.dumps(sorted(got - {name})))
+        return True
 
 
 def pause_history() -> list[dict]:

@@ -53,7 +53,12 @@ _LANCE_LAYER = {"app/engines/embeddings.py", "app/engines/spaces.py", "app/store
                 # the `figures` table (2026-12-13, docs/notes/figure-embeddings.md
                 # D3): embeddings' connection and write lock, vector_index's
                 # compaction — the same layer
-                "app/store/figure_vectors.py"}
+                "app/store/figure_vectors.py",
+                # a reading sister's chunk text read from her writer's table
+                # (B2, 2026-12-20, docs/09 §9.6's REST form) and the one-time
+                # migration that drops it, node stopped, under the operator's
+                # yes: the same table, read and rewritten, no regime of its own
+                "app/engines/chunk_text.py", "app/hold/chunk_text.py"}
 _LANCE_TOUCH = re.compile(
     r"^\s*(?:import|from)\s+(?:lancedb|lance)\b|lancedb\.connect\(|\.to_lance\(",
     re.MULTILINE)

@@ -121,18 +121,9 @@ plugin, because a verifier needs it to reproduce our records:
     from EuroVoc's and the authority tables' dumps, OWED). The DATA DUMP
     builds the units of every act it holds (app/acquire/eurlex_dump.py: the
     MTD's tree scoped to the language, the items from the language's zips),
-    the unit Cellar gives for the same form AS OF THE MTD'S MOMENT, which
+    byte for byte the unit Cellar gives for the same form, which
     `records-vs-origin` re-fetches from Cellar (`cellar.fetch_unit_from_tree`:
-    the tree, then the items it names). The MTD's trees LAG the dump's
-    `created` (architecture, 2026-12-17, eurlex5-nemo-1024's check: 221 of
-    1,820 units "changed"; sv 32005R1967 held against live: every item
-    identical, tree.json alone differs — the expression and XHTML dates
-    2026-02-03, one sameAs, an NBSP in the title, Cellar's build_info "manual
-    loading SDCC-2325"; 61 of 64 examined dated 2025-10..2026-02): Cellar's
-    re-ingestions after the MTD's snapshot. Not a builder defect: such a unit
-    is Cellar's older state, and the complete listing, which dates every unit
-    (`cellar.MODIFIED`), sees Cellar's later date and fetches it again. CELLAR
-    stays the origin. What the
+    the tree, then the items it names). CELLAR stays the origin. What the
     dump lacks is the HISTORY slice (`history/lang=<l>/…`): consolidated
     versions, and acts not in force when first held; optional to hold and to
     embed. Cellar is asked per unit only once the dump of every language held
@@ -143,16 +134,14 @@ plugin, because a verifier needs it to reproduce our records:
   * THE TREE OF A UNIT THE DUMP LACKS (2026-11-26, architecture's decision):
     a unit the dump lists but does not hold whole (its items missing) takes
     its tree from the stamped dump's MTD where the listing, known whole
-    after that dump's `created`, shows the unit unchanged since AND the MTD's
-    tree dates the unit at least as late as the listing does
-    (`cellar._bulk_tree`: the MTD lags `created`, above, so `created` alone
-    is no guarantee); Cellar's tree where it changed, or where the listing
-    states no date; its items from Cellar. Either way the tree is the one
-    Cellar served for the unit's last modification (München's proof on 20
-    units), so a verifier needs no ledger to tell them apart: the tree's own
-    latest modification (`Notice.modified`) says which moment it is, and
-    `records-vs-origin` re-fetches the tree from Cellar and compares. The
-    node also writes where each tree came from
+    after that dump's `created`, shows the unit unchanged since; Cellar's
+    tree where it changed; its items from Cellar. Either way the tree is the
+    one Cellar served for the unit's last modification, byte for byte
+    (München's proof on 20 units), so a verifier needs no ledger to tell
+    them apart: the tree's own latest modification (`Notice.modified`)
+    against the stamped dump's `created` (`.eurlex-dump.json`) says which
+    moment it is, and `records-vs-origin` re-fetches the tree from Cellar
+    and compares. The node also writes where each tree came from
     (`.eurlex-tree-sources.jsonl`, work_trees.record_source): LOCAL, beside
     the corpus, never in a SHARD or a record (no wire format changed). A
     window vouches as of when its count was asked, and is asked again once
@@ -1003,6 +992,10 @@ def _unit_day(unit: Path, celex: str, entries: list[os.DirEntry], tree_facts: bo
 
 
 class EurlexSource:
+    #: THE LEGAL TEMPLATE'S REFRESH (operator, 2026-12-22): its source is
+    #: asked weekly once the collection is made; a peer's `[fetch] refresh`
+    #: wins (app/acquire/fetch_settings.py `refresh_of`)
+    REFRESH = "weekly"
     #: its figures are described with the legal collections' prompt (eli.py)
     describe_prompt = eli.DESCRIBE_PROMPT
     source_id = "eurlex"

@@ -42,6 +42,9 @@ from . import cancel, language_plan, superseded, work_dedup
 from ..store import catalog, config, db, fts
 from ..engines import collections as collections_mod, embeddings, model_evict, model_load, httpc
 from ..hold import copy_state
+# a reading sister's hit text, her writer's, else her record cut again: the hold
+# layer installs the cut into the engines' read (B2, app/engines/chunk_text.py)
+from ..hold import chunk_text as hold_chunk_text
 from .. import refs
 from . import work_kind as work_kind_mod
 # the refusal check by its own name: a test that swaps `httpc` for an httpx
@@ -52,6 +55,7 @@ from .language_plan import LanguagePlan
 from ..refs.resolver import row_of
 from ..bundles import verify_on_use
 from ..hold import runs as hold_runs
+hold_chunk_text.install()
 
 RRF_K = 60
 

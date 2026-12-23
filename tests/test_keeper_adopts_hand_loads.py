@@ -40,14 +40,18 @@ def test_a_hand_load_idle_since_seen_goes_as_the_oldest_use(card):
     assert out.fits is True and r.unloaded == ["lightning"], "seen 2 h ago and idle: older than louise-x's use"
 
 
-def test_a_hand_load_seen_working_counts_as_used_then(card):
+def test_a_hand_load_seen_working_counts_as_used_then(card, monkeypatch):
+    """Its use is when it was seen working, and that use ages it as any use does: L, the room's
+    inflation, rose between louise-x's use and its own (app/engines/room_order.py)."""
+    from app.engines import room_order
     r = card({"lightning": 19_000, "louise-x": 2_000}, extra_mib=9_500)
     _used(louise_x=1)
     _hand(lightning=2)
     model_evict.hand_use(S, ["lightning"], {"lightning": 80.0}, now=base.NOW - 0.5 * H)   # the operator's chat
+    monkeypatch.setattr(room_order, "inflation", lambda: [(base.NOW - 0.75 * H, 100.0)])
     _known(louise_chat=2_000)
     out = model_evict.make_room_for(S, "louise-chat", horizon=base.NOW)
-    assert out.fits is True and r.unloaded == ["louise-x"], "used 30 min ago: after louise-x's 1 h"
+    assert out.fits is True and r.unloaded == ["louise-x"], "used 30 min ago, after L rose: after louise-x's 1 h"
     assert _record()[f"{S}|lightning"]["working"] == pytest.approx(base.NOW - 0.5 * H)
 
 
@@ -78,9 +82,16 @@ def test_a_refusal_makes_room_by_unloading_in_query_mode_too(card, monkeypatch):
     r = card({"vega-nemotron": 2_000, "louise-chat": 20_000, "omnivoice-cpp": 1_700,
               "louise-translate-madlad": 5_000}, extra_mib=2_300)
     _used(omnivoice_cpp=9, louise_translate_madlad=2, louise_chat=5, vega_nemotron=0.01)
+    from app.engines import resident
+    with resident._lock:                         # MADLAD is the node's translator: needed soon in query mode
+        resident._last = {(S, "louise-translate-madlad"): resident.Resident(S, "louise-translate-madlad",
+                                                                            ("translation",))}
+    # a PERSON'S question's encoder was refused (2026-11-29, "B"): no tier keeps its room (B2 binds no question)
+    monkeypatch.setattr(model_evict, "question_asked", lambda server, model: {(S, "vega-nemotron")})
     out = model_evict.room_for_refused(S, "vega-nemotron", protect=[(S, "louise-chat")])
     assert out.fits is True
-    assert r.unloaded == ["omnivoice-cpp", "louise-translate-madlad"], "oldest first, a context's worth"
+    assert r.unloaded == ["omnivoice-cpp", "louise-translate-madlad"], \
+        "what is not needed soon first, then the needed one: a context's worth"
     assert "louise-chat" in r.models and "vega-nemotron" in r.models, "the question's own and the refused one stay"
     assert any("refused vega-nemotron memory" in t for t in card.said)
 

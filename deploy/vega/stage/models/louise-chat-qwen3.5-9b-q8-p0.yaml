@@ -28,7 +28,7 @@
   "known_usecases": [
     "chat"
   ],
-  "mmap": true,
+  "mmap": false,
   "name": "louise-chat-qwen3.5-9b-q8-p0",
   "options": [
     "use_jinja:true",

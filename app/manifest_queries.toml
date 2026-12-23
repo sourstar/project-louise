@@ -29,8 +29,14 @@
 #   cost    work     the count is the same whatever is done or in error
 #           window   the same, GIVEN the rowid window it is handed (`$lo`,
 #                    `$hi`): its caller walks, one window a call
+#           batch    the count grows with the documents waiting for
+#                    embedding up to its LIMIT, and no further ("is there a
+#                    batch yet"): `TIMES` the backlog costs it the same
 #           errors   the count grows with the documents in error or out of
-#                    retries waiting at its stage
+#                    retries waiting at its stage. Since 2026-12-23 (operator,
+#                    A) the selections read `idx_documents_live`, the scope
+#                    index without the documents in error (db.LIVE_INDEX),
+#                    and a document out of retries always has its error
 #           backlog  the count grows with the documents waiting for
 #                    embedding, more than it returns
 #           corpus   the count grows with the documents already done
@@ -53,43 +59,43 @@
 [[query]]
 sql = "node.worker_shared:_RDF_PENDING"
 runs = "round"
-cost = "errors"
+cost = "work"
 params = ["$retries"]
 
 [[query]]
 sql = "node.worker_rdf:_RDF_BATCH_PEERS"
 runs = "round"
-cost = "errors"
+cost = "work"
 params = ["$retries", "$uid", "$limit"]
 
 [[query]]
 sql = "node.worker_shared:_RDF_AHEAD"
 runs = "round"
-cost = "errors"
+cost = "work"
 params = [0, "$retries", 0]
 
 [[query]]
 sql = "node.worker_shared:_FTS_FRESH"
 runs = "round"
-cost = "errors"
+cost = "work"
 params = ["$retries"]
 
 [[query]]
 sql = "node.worker_fts:_FTS_FRESH_PEERS"
 runs = "round"
-cost = "errors"
+cost = "work"
 params = ["$retries", "$uid", "$limit"]
 
 [[query]]
 sql = "node.worker_shared:_FTS_AHEAD"
 runs = "round"
-cost = "errors"
+cost = "work"
 params = [0, "$retries", 0]
 
 [[query]]
 sql = "node.worker_fts:_FTS_NEXT"
 runs = "round"
-cost = "errors"
+cost = "work"
 params = [0, 0, "$retries", "$limit"]
 
 [[query]]
@@ -149,19 +155,19 @@ params = ["$retries"]
 [[query]]
 sql = "node.worker_embed:_EMBED_BACKLOG"
 runs = "round"
-cost = "errors"
+cost = "batch"
 params = ["$retries", 64]
 
 [[query]]
 sql = "node.worker_embed:_FTS_BACKLOG"
 runs = "round"
-cost = "errors"
+cost = "work"
 params = ["$retries", 64]
 
 [[query]]
 sql = "node.worker_embed:_BACKFILL_SQL"
 runs = "round"
-cost = "errors"
+cost = "work"
 fill = { covered = "" }
 params = ["$retries", 0, "$limit"]
 
@@ -195,7 +201,7 @@ params = ["$uids", "$retries"]
 [[query]]
 sql = "engines.embed_select:_LENGTH_PENDING"
 runs = "round"
-cost = "errors"
+cost = "work"
 params = ["$retries"]
 
 [[query]]
@@ -438,3 +444,75 @@ runs = "pass"
 cost = "work"
 fill = { marks = 900 }
 params = ["$now", "$uids"]
+
+# ── sisters share the work (02 §2.7; app/store/sister_queries.py) ─────────────
+[[query]]
+sql = "store.sister_queries:PARSE_ROW"
+runs = "round"
+cost = "work"
+params = ["$uid"]
+
+[[query]]
+sql = "store.sister_queries:PARSE_WALK"
+runs = "round"
+cost = "window"
+params = ["$lo", "$hi", "$limit"]
+
+[[query]]
+sql = "store.sister_queries:PARSE_SOURCE"
+runs = "round"
+cost = "work"
+params = ["$uid"]
+
+[[query]]
+sql = "store.sister_queries:OWN_ROW"
+runs = "round"
+cost = "work"
+params = ["$uid", "$retries"]
+
+[[query]]
+sql = "store.sister_queries:TOP"
+runs = "round"
+cost = "work"
+params = []
+
+[[query]]
+sql = "store.sister_queries:COPY_PARSE"
+runs = "round"
+cost = "work"
+fill = { fts = "" }
+params = ["t", "a", "en", "s", "b", "w", "fact", "", 1, "$now", "$rowid", "$uid", "$none", "$none", "$none", "$none", "$none"]
+
+[[query]]
+sql = "store.sister_queries:RECORD_ROW"
+runs = "round"
+cost = "work"
+params = ["$uid"]
+
+[[query]]
+sql = "store.sister_queries:RECORDS_BY_UIDS"
+runs = "round"
+cost = "work"
+fill = { marks = 500 }
+params = ["$uids"]
+
+[[query]]
+sql = "store.sister_queries:RESET_RDF_BY_UIDS"
+runs = "round"
+cost = "work"
+fill = { marks = 500 }
+params = ["$uids"]
+
+[[query]]
+sql = "store.sister_queries:EMBEDDED_HASHES"
+runs = "round"
+cost = "work"
+fill = { marks = 500 }
+params = ["$uids"]
+
+[[query]]
+sql = "store.sister_queries:ROWS_BY_UIDS"
+runs = "round"
+cost = "work"
+fill = { marks = 500 }
+params = ["$uids"]

@@ -223,7 +223,6 @@ def test_the_units_not_noted_only_go_down():
 
 WAITS: dict[str, tuple[int, str]] = {
     "acquire.block_origin:BlockOrigin.many_with.many.routed.settle:result": (1, "threads"),
-    "acquire.cellar:listing:result": (1, "threads"),
     "acquire.cellar:TreeUnits._prepare_bulk.run_listing:result": (1, "done"),
     "acquire.range_origin:RangeOrigin.many_with.many.routed.settle:result": (1, "threads"),
     "acquire.transport_https:_fetch_segmented:result": (1, "threads"),
@@ -242,9 +241,11 @@ WAITS: dict[str, tuple[int, str]] = {
     "hold.figure_embed:build.take:result": (1, "threads"),
     "hold.figure_embed:build:result": (1, "threads"),
     "hold.figures:reproduced:result": (1, "threads"),
-    "hold.model_pass:run_turn.land:result": (1, "threads"),
-    "hold.model_pass:run_turn:result": (3, "threads"),
+    "hold.model_pass:run_turn:result": (2, "threads"),
     "hold.seed:_copy_parts:result": (1, "threads"),
+    # B1's hashing pool (2026-12-21): its own threads reading files, each group stored as it is done
+    "hold.part_store:_hashed_groups:as_completed": (1, "threads"),
+    "hold.part_store:_hashed_groups:result": (1, "done"),
     "hold.sources:_metered_clone:wait": (1, "killed"),
     "hold.truncate:derive_vectors:result": (1, "threads"),
     "store.lance_child:_call:result": (1, "OPEN"),

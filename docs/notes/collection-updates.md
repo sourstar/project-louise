@@ -442,3 +442,46 @@ operator's word.
     read from the previous run's index while it is on disk;
   - a row discovery never hashed (`txt_hash` NULL: the first scan does not hash) read as changed on every new run;
     the scan now hashes the unit the row still names while it is on disk (`discovery._held_hash`).
+
+## 7. The refresh from source (2026-12-22)
+
+The operator, the same day: "Run these scans monthly, not every 6 hours";
+"All of this goes in the montly cycle. When a collection is created the
+source is fully fetched, the content parsed, indexed and embedded. Then you
+have weekly or monthly snapshots in which it is done what you are doinge
+every 6 hours"; "Weekly for legal, monthly for the rest. The update
+frequency from source can be set by each peer, or not be set at all relying
+on the p2p seeding. The default template shall have a monthly frequency;
+the legal template a weekly frequency."
+
+- **Being made.** Until a fetch pass has seen the origin whole (run to its
+  end; nothing failed, aborted, waiting, refused or left unread:
+  `worker_acquire.fetched_whole`, the manifest's `corpus_fetched_whole`),
+  the fetch is asked at every `DISCOVER_INTERVAL_MIN` (6 h) and at startup,
+  as before. An incomplete pass removes the mark.
+- **Made.** The source is asked only in the collection's CYCLE: its file's
+  `[fetch] refresh` (weekly | monthly | off), its plugin's template's
+  otherwise (`REFRESH = "weekly"` on eurlex, legi, neuris, normattiva;
+  monthly for every other plugin). The cycle is the fetch AND the whole
+  corpus walk, at the node's night (`update.window_open`), counted from the
+  beginning of the last whole walk. A made collection whose cycle is not
+  due is not contacted: the startup asks nothing, the interval checks again
+  every 15 min (`CYCLE_RECHECK_S`, three control reads) so a cycle falling
+  due is met inside the night.
+- **off.** Never asked again: what changes reaches this peer by seeding.
+- **What still walks at once:** a collection never walked (a new or
+  replaced manifest), files landed by a fetch since the last walk began, the
+  Library's Rescan, a config change, a resume, a walk cut short.
+- **The update by cadence (§1) is unchanged.** The dated chain fetches its
+  own run. The live chain (the Met, the Louvre) freezes what the fetch
+  keeps current; with their monthly refresh, three of a month's weekly
+  freezes find nothing changed and make no snapshot (`_live_unchanged`).
+- `SCAN_INTERVAL_MIN` is now an override for a test or a bench only: N > 0
+  sets every collection's cycle to N minutes, 0 walks at every discovery.
+
+Measured cost removed: EUR-Lex's no-change walk, 933,268 units in 827 s,
+every 6 h, the embed stream at 1.4-4.7 chunks/s during it against 4.4-29.9
+after (2026-12-22, 19:33-19:46:47Z). Con: an outside rsync into a corpus
+(gutenberg's /corpus) is picked up at the next cycle or by Rescan, no
+longer within 6 h.
+

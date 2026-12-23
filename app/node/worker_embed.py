@@ -8,7 +8,7 @@ from __future__ import annotations
 import threading
 from collections import Counter
 import time
-from app.engines import collections as collections_mod, parallel, embeddings, encoder_timeouts, model_pins
+from app.engines import collections as collections_mod, parallel, embeddings, encoder_timeouts, feed_record, model_pins
 from app.store import config, db, stats
 from app.format import layers as layers_mod
 from app.node import origin_missing, sizing, stage_progress
@@ -21,6 +21,13 @@ from app.node import worker_deferrals
 
 
 def _load_chunks(row, collection):
+    # W2, THE CUT ONCE (app/hold/chunk_text.py `take`): a document her writing
+    # sister's table holds whole for this very record is taken from there —
+    # no record read, no parse, no chunking — and its texts stay there (B2)
+    from app.hold import chunk_text
+    taken = chunk_text.take(collection, [row]).get(row["uid"])
+    if taken is not None:
+        return taken
     plugin = collection.plugin_instance()
     # ONE PARSE (docs/notes/one-parse.md): the fresh record where there is one
     from app.engines import parse_journal
@@ -823,7 +830,17 @@ def _next_book(con, scope, embed_allowed=True, collection=None):
             _FTS_BACKLOG, (config.MAX_RETRIES, want)).fetchone()[0]
         if ready >= want:
             return "fts", fts_row
-    r = con.execute(worker_shared._RDF_PENDING, (config.MAX_RETRIES,)).fetchone()
+    # A SISTER THAT COPIES HER WRITER'S PARSE selects no rdf work either
+    # (`worker_rdf.copy_round`; operator, 2026-12-20: one parse per corpus)
+    # — but for what NO sister holds in the same version, hers to parse once
+    # (`text_index.parse_split`: sisters are not aligned)
+    if worker_shared._copies_parse(collection):
+        from app.hold import text_index
+        own = text_index.own_parse_rows(con, collection, 1, config.MAX_RETRIES)
+        text_index.own_parse_unget(collection, own)     # a selection only: parsed, it leaves by itself
+        r = own[0] if own else None
+    else:
+        r = con.execute(worker_shared._RDF_PENDING, (config.MAX_RETRIES,)).fetchone()
     if r:
         return "rdf", r
     # rdf is exhausted, so drain whatever the tail holds even if it is short
@@ -1040,9 +1057,15 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         by its own thread as before (the encoder is its cost, and a group of
         books would sit in memory), and so is one the pool could not cut,
         whose failure stays the document's own."""
-        short = [r for r in group_rows if 0 < (r["chunks"] or 0) <= EMBED_PREPARE_MAX_CHUNKS]
+        # W2 (app/hold/chunk_text.py `take`): what her writing sister's table
+        # holds whole for the same record, in one read for the group, taken
+        # from there and cut by no one — short or long
+        from app.hold import chunk_text
+        taken = chunk_text.take(collection, group_rows)
+        short = [r for r in group_rows if 0 < (r["chunks"] or 0) <= EMBED_PREPARE_MAX_CHUNKS
+                 and r["uid"] not in taken]
         if not short:
-            return {}
+            return taken
         try:
             # ASKED WITHOUT WAITING (2026-12-03, live 17:21Z): what the pool
             # cannot take at once, each thread cuts itself, as before the pool
@@ -1050,8 +1073,8 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             # wikidata documents sat ~5 min behind the pool's room
             got = parallel.chunks_for_rows(collection, short, wait_for_room=False)
         except Exception:   # noqa: BLE001 — each thread cuts its own, as before
-            return {}
-        return {r["uid"]: v for r, (ok, v) in zip(short, got) if ok}
+            return taken
+        return {**{r["uid"]: v for r, (ok, v) in zip(short, got) if ok}, **taken}
 
     # A LONG DOCUMENT THAT DECLARES ITS PEAK IS CUT UNDER THE ADMISSION
     # (2026-12-03, the fourth worker hold: the kernel killed the MAIN process
@@ -1499,6 +1522,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             tally = embeddings.EmbedCounts()
         started = time.monotonic()
         deadline = time.time() + getattr(config, "EMBED_STREAM_S", 120.0)
+        feed_record.watch(collection)      # a feed record asked or ended (measuring.md §15)
         # what is marked is out of the selection by itself; `seen` keeps only
         # what is not yet, so it never grows with the stream's length
         seen.intersection_update(set(in_flight.values()) | set(awaiting.values()) | writing_uids
@@ -1508,6 +1532,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     left = {r["uid"] for r in settle_empty([q[0] for q in queue], first_held)}
     queue = [q for q in queue if q[0]["uid"] in left]
     pin = _pin_begin(collection, recipe)
+    feed_record.watch(collection)
     try:
         if coalesce:
             co = embeddings.Coalescer(recipe, size=size, lanes=slots, name=collection.name)

@@ -406,26 +406,43 @@ def holding(root: Path, name: str, codex, con, uid: str, native_id) -> "tuple[Po
     return None
 
 
-def part_records(root: Path, name: str, snapshot, shard) -> list[tuple[str, str]]:
-    """(uid, content_hash) of a part's records, read once per part ROOT."""
+def part_records(root: Path, name: str, snapshot, shard, *, also: tuple[str, ...] = ()) -> list[tuple[str, str]]:
+    """(uid, content_hash) of a part's records, read once per part ROOT. A
+    sister's list for the same root (`also`: her name) is the same list — the
+    root is the part's content address — and is taken before the part is
+    read (02 §2.7: sisters share what they can)."""
     from app.hold import land as landing
-    p = _share_dir(root, name) / PARTS / f"{str(shard.root).split(':')[-1]}.json"
-    try:
-        return [tuple(x) for x in json.loads(p.read_bytes())]
-    except (OSError, ValueError):
-        pass
+    leaf = f"{str(shard.root).split(':')[-1]}.json"
+    p = _share_dir(root, name) / PARTS / leaf
+    for q in (p, *(_share_dir(root, s) / PARTS / leaf for s in also)):
+        try:
+            got = [tuple(x) for x in json.loads(q.read_bytes())]
+        except (OSError, ValueError):
+            continue
+        if q != p:
+            try:
+                _keep(p, got)             # hers from now on: a sister's forget does not take it
+            except OSError:
+                pass
+        return got
     # STREAMED (2026-11-08): two fields a record are kept, so the part's
     # records are never all held at once — a wikipedia part decoded whole is
     # thousands of full texts, for each part asked while its file is missing
     got = [(r["uid"], r.get("content_hash")) for r in
            landing.records_for(Path(root), name, snapshot, f"{shard.slice}/{shard.n:05d}", None,
                                stream=True)]
+    _keep(p, got)
+    return got
+
+
+def _keep(p: Path, got: list) -> None:
+    """A part's list written at `p`. A temp file of its OWN
+    (tempfile.mkstemp): the worker's round and a CLI `hold vectors show`
+    fill the same missing entry at once, and one shared `.json.tmp` let the
+    second rename find nothing — the exception sent `counting.view_kwargs`
+    to its row-count fallback, 114,154 of 10.47 M covered for one call
+    (Perugia, 2026-10-25)."""
     p.parent.mkdir(parents=True, exist_ok=True)
-    # a temp file of its OWN (tempfile.mkstemp): the worker's round and a CLI
-    # `hold vectors show` fill the same missing entry at once, and one shared
-    # `.json.tmp` let the second rename find nothing — the exception sent
-    # `counting.view_kwargs` to its row-count fallback, 114,154 of 10.47 M
-    # covered for one call (Perugia, 2026-10-25)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{p.name}.")
     try:
         with os.fdopen(fd, "wb") as f:
@@ -434,7 +451,6 @@ def part_records(root: Path, name: str, snapshot, shard) -> list[tuple[str, str]
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
-    return got
 
 
 def explain_part(root: Path, name: str, codex, con, part: str, snapshot=None) -> dict[str, Any]:

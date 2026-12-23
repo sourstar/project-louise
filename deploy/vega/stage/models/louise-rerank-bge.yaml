@@ -13,7 +13,7 @@
   },
   "flash_attention": "on",
   "gpu_layers": 999,
-  "mmap": true,
+  "mmap": false,
   "name": "louise-rerank-bge",
   "options": [
     "fit:off",

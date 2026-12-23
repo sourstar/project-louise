@@ -452,6 +452,19 @@ class WikipediaSource:
     corpus_attribution = "Wikipedia contributors, CC BY-SA 4.0"
     privacy_class = PrivacyClass.PUBLIC
     chunking_profile = "wiki"
+    #: the parse pool's estimate of a part, per row, by kind
+    #: (app/engines/parallel.py `peak_per_row`): a row's `size` is its shard's,
+    #: so no PARSE_PEAK_PER_BYTE reads off it, and every part reserved
+    #: UNDECLARED_PART_PEAK_BYTES, 1.1 GiB — two parts fitted beside the
+    #: worker, five of seven children idle (München, 2026-12-23). MEASURED the
+    #: same day (München, tools/measure/parse_peak, each in a 4 GiB container
+    #: of its own): `metadata` of the three largest of 487,941 pending pages
+    #: (253,706 / 238,815 / 209,595 bytes) and two median ones rose the
+    #: process's VmHWM by 0, 651,264, 0, 0 and 0 bytes over a plugin-loaded
+    #: child's 90-98 MB — the largest, rounded up to 1 MiB. A part adds the
+    #: read cache its reads may fill (`row_part_peak`). The other kinds are
+    #: not measured: they reserve the undeclared figure
+    PARSE_PEAK_PER_ROW = {"metadata": 1 << 20}
     # The one source here that revises in place, indefinitely, and
     # the reason content-defined chunking exists in this codebase.
     mutability = Mutability.MUTABLE
@@ -536,6 +549,21 @@ class WikipediaSource:
     #: line as it is, and no longer rewrites an `origin` (02 §2.7, amended
     #: 2026-11-17)
     ORIGIN_MOVES_ALONE = True
+
+    def unit_files(self, locator: str) -> list[str] | None:
+        """THE FILES A PAGE IS READ FROM: every segment's (the dump, or the
+        archive's parquet, and the page_props unit) — for the held unit's
+        ledger (app/engines/scan_share.py `held_hash`), which keys a hash on
+        their stat. None where a segment names no absolute file."""
+        out = []
+        for seg in str(locator).split(archive.SEG_SEP):
+            head = seg.rpartition(_LOCATOR_SEP)[0]
+            path = head.rpartition(_LOCATOR_SEP)[0]
+            if not path or not os.path.isabs(path):
+                return None
+            out.append(path)
+        return out or None
+
     #: parser 5's records named the run's dated file and byte range, so a
     #: new run re-issued every part; parser 6's name the page (locate.py) and
     #: the update by cadence runs (app/hold/update.py `origin_names_run`:

@@ -46,6 +46,7 @@ from __future__ import annotations
 import calendar
 import math
 import re
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
@@ -291,11 +292,82 @@ def _drop_part(pcon, part_id: int) -> None:
     pcon.execute("DELETE FROM range_parts WHERE id=?", (part_id,))
 
 
+def open_sisters(index_dirs) -> list[sqlite3.Connection]:
+    """Read-only connections on the sisters' postings (their index dirs),
+    where each has one: what a part of the same root is copied from."""
+    from app.ask import filters
+    out = []
+    for d in index_dirs or ():
+        p = Path(d) / "facets" / filters.POSTINGS
+        if not p.is_file():
+            continue
+        try:
+            c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=30)
+        except sqlite3.Error:
+            continue
+        c.row_factory = sqlite3.Row
+        out.append(c)
+    return out
+
+
+def close_all(cons) -> None:
+    for c in cons:
+        try:
+            c.close()
+        except sqlite3.Error:
+            pass
+
+
+def sister_read(scons, read: Callable[[sqlite3.Connection], Any]) -> Any:
+    """`read(con)` on the first sister where it gives something, inside one
+    read transaction (a part's mark and its postings are one state); None
+    where none does or none can be read."""
+    for c in scons:
+        try:
+            c.execute("BEGIN")
+            try:
+                got = read(c)
+            finally:
+                c.commit()
+        except sqlite3.Error:
+            continue                     # not built there, or not readable: nothing taken
+        if got is not None:
+            return got
+    return None
+
+
+def _from_sisters(scons, field: str, root: str) -> dict[str, Any] | None:
+    """A part of this ROOT as a sister read it for `field` — the same bytes,
+    so the same postings (02 §2.7: sisters share what they can; the pieces
+    root is the part's content address) — in `_read_part`'s shape."""
+    def read(c):
+        p = c.execute("SELECT * FROM range_parts WHERE field=? AND root=? LIMIT 1", (field, root)).fetchone()
+        if p is None:
+            return None
+        rows = [tuple(r) for r in c.execute("SELECT lo, hi, native_id FROM range_postings WHERE part=?",
+                                            (p["id"],))]
+        return {"rows": rows, "records": p["records"], "unparsed": p["unparsed"], "type": p["type"],
+                "lo_min": p["lo_min"], "lo_text": p["lo_text"], "hi_max": p["hi_max"], "hi_text": p["hi_text"]}
+    return sister_read(scons, read)
+
+
 def index(pcon, field: str, *, shard_dir: Path, snapshot, snapshot_id: str | None, rows_bound: int,
-          stop: Callable[[], bool] | None = None) -> dict[str, Any]:
+          stop: Callable[[], bool] | None = None, sisters=()) -> dict[str, Any]:
     """Bring `field`'s range postings to `snapshot`'s parts held here, and
     mark them built for `snapshot_id`: `{postings, documents, type, bounds}`
-    for the facet cache. Stopped between parts by `stop` (Stopped)."""
+    for the facet cache. Stopped between parts by `stop` (Stopped). A part
+    a sister (`sisters`: their index dirs) read at the same root is copied
+    from her postings, never read again (`_from_sisters`)."""
+    scons = open_sisters(sisters)
+    try:
+        return _index(pcon, field, shard_dir=shard_dir, snapshot=snapshot, snapshot_id=snapshot_id,
+                      rows_bound=rows_bound, stop=stop, scons=scons)
+    finally:
+        close_all(scons)
+
+
+def _index(pcon, field: str, *, shard_dir: Path, snapshot, snapshot_id: str | None, rows_bound: int,
+           stop: Callable[[], bool] | None, scons) -> dict[str, Any]:
     ensure_schema(pcon)
     held = [s for s in snapshot.shards if (Path(shard_dir) / s.path).is_file()]
     documents = sum(int(s.records) for s in held)
@@ -325,7 +397,7 @@ def index(pcon, field: str, *, shard_dir: Path, snapshot, snapshot_id: str | Non
             continue
         if stop is not None and stop():
             raise Stopped(f"{field!r}: the pass was stopped before it finished")
-        got = _read_part(Path(shard_dir) / s.path, field)
+        got = (_from_sisters(scons, field, s.root) if scons else None) or _read_part(Path(shard_dir) / s.path, field)
         pcon.execute("BEGIN IMMEDIATE")
         try:
             old = pcon.execute("SELECT id FROM range_parts WHERE field=? AND part=?", (field, s.path)).fetchone()

@@ -59,35 +59,6 @@ Read first: `CLAUDE.md` (the rules), `docs/notes/STATUS.md` (where things stand)
   link: idle-context-brief.md §6 "What the spill costs". The
   iGPU is `0000:13:00.0`. `/dev/dri/cardN` numbers can swap across reboots (§12):
   always check by PCI address.
-  - **THE B70'S FIRMWARE COMES FROM A PREINIT SCRIPT, NOT FROM TRUENAS**
-    (operator, 2026-12-11, option B, set before the upgrade to 27.0.0).
-    TrueNAS 27.0.0 shipped without the i915/xe firmware packages
-    (NAS-145691): `/lib/firmware/xe/bmg_*` does not exist on the node, and
-    without `xe/bmg_guc_70.bin` the card does not initialize.
-    - The script `/mnt/tank/firmware-xe/intel-b70-guc.sh` (PREINIT, enabled)
-      sets `firmware_class.path=/mnt/tank/firmware-xe`, which holds
-      `xe/bmg_guc_70.bin` (70.72.1) and `xe/bmg_huc.bin`, then reloads xe so
-      that it asks for its firmware again. There is no `bmg_dmc.bin`, and none
-      is needed: `kernel_extra_options` has `xe.probe_display=0` (no display).
-      The script uses absolute paths because 27.0.0 no longer passes
-      middlewared's environment to init scripts. Its header records the same.
-    - Check (read 2026-12-19, 27.0.0, kernel 6.18.65-production+truenas):
-      debugfs `gt0/uc/guc_info` reads `GuC firmware: xe/bmg_guc_70.bin,
-      status: RUNNING, wanted 70.49.4, found 70.72.1`. After any reboot,
-      upgrade or reinstall, read it again. A card with no GuC running serves
-      nothing.
-    - TrueNAS 27.0.1 (2026-12-15, kernel 6.18.67) puts the Intel firmware
-      packages back. The script's path is searched first, so on the B70 the
-      firmware stays 70.72.1 either way: the image's copy becomes a fallback.
-      The upgrade is the operator's decision: a new kernel means every
-      encoder run on the card goes through the gate again (invariant 12).
-    - **The script stays as it is, and its 70.72.1 always wins** (operator,
-      2026-12-20, A; the other choices were B, the script fills the gap only
-      when the image has no file, and C, the newer version wins by its
-      header). In the 27.0.1 upgrade window, read the version of the image's
-      `xe/bmg_guc_70.bin`. If it is 70.72.1 or newer, the script is retired;
-      if it is older, the script stays. A firmware change on the card is
-      gated in the same window as the kernel change.
 - **Pools**:
   - `ssd4` (NVMe, **not redundant**): Louise's app and data (`/mnt/ssd4/apps/louise-rag`);
   - `ssd5` (**not redundant**): LocalAI's models (`/mnt/ssd5/apps/localai/models`);
@@ -226,6 +197,13 @@ byte-identical (`tools/measure/records_ab.py`).
 | 08:00–12:00, 13:30–16:30 day | 12 cores (8 until 2026-11-02) | 230 W | `all` |
 | 06:00–08:00, 12:00–13:30, 16:30–22:30 QUIET | 12 cores (stopped until 2026-11-02) | 230 W, serving searches only | none: the worker's processing suspended |
 
+  - **230 W is the B70's firmware maximum** (München, 2026-12-20, on the operator's
+    "A"): `power1_cap` written to 260 W read back 230 W every 5 s for 60 s — xe
+    clamps it (`power1_crit` 460 W; no `power1_max`, no `power1_rated_max`).
+    Draws above 230 W are short excursions; PL1 bounds the average. The governor
+    now reads a knob back after each write and says a clamp ("asked 260 W, the
+    card holds 230 W") in its log, its status and the System tab
+    (app/engines/gpu_level.py, READ BACK).
   - The quiet limit is the B70's `power1_cap` (xe hwmon, PL1), the only lever on its
     noise: its blower has no pwm (firmware-controlled), and `fancontrol.py` reads its
     rpm but never sets it. A power limit changes how fast a vector comes, never its

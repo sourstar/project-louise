@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from app.engines import parallel, plugin_io
-from app.store import catalog, config, fts, issues as issues_mod
+from app.store import catalog, config, fts, issues as issues_mod, sister_queries as _sq
 from app.node import sizing
 from app.node import worker_shared
 
@@ -98,7 +98,12 @@ def stage_rdf(con, row, collection) -> None:
     t0 = time.monotonic()
     peers = []
     want = batch_docs(collection, "rdf", config.RDF_BATCH_DOCS)
-    if want > 1:
+    from app.hold import text_index
+    if want > 1 and worker_shared._copies_parse(collection):
+        # a copying sister parses only what no sister will (her own queue)
+        peers = [p for p in text_index.own_parse_rows(con, collection, want - 1, config.MAX_RETRIES)
+                 if p["uid"] != row["uid"]]
+    elif want > 1:
         peers = con.execute(
             _RDF_BATCH_PEERS,
             (config.MAX_RETRIES, row["uid"], want - 1)).fetchall()
@@ -178,3 +183,118 @@ def stage_rdf(con, row, collection) -> None:
                + ("" if lead is row else f"; {row['uid']} deferred, left pending "
                                          f"({str(metas[0][1].get('msg', ''))[:200]})"),
                docs=n, secs=took, emit=n > 1 or lead is not row)
+
+
+#: guarded on the reader's row being the one read: the same record version
+#: (hashes and discovery signature), its parse still pending, no error since
+_COPY_PARSE = _sq.COPY_PARSE
+
+
+def copy_round(con, collection) -> bool:
+    """The rdf stage of a sister of a parse group (app/hold/parse_share.py):
+    a sister's parse copied onto her documents where that sister holds the
+    same record parsed — one parse of a corpus on the node however many
+    sisters hold it (operator, 2026-12-20; 02 §2.7). The writer runs it too,
+    before her own parse, so what a sister parsed while she was paused is
+    taken, not parsed again.
+
+    What is HERS is made here from the copied values, never copied: her
+    catalogue rows (keyed on her rowids), work_kind (her rules), and for a
+    collection that declares validity her chains (her versions, her day) —
+    its statements are copied with the parse (`text_index.validity_of`) and
+    recorded through `validity.record`, as her own parse would. A document
+    whose language changed has its index marks reset; its old groups' rows
+    are deleted here when the index is hers, and are her writer's to delete
+    when she reads a sister's index. Invariant 2: the marks commit with the
+    catalogue written before them, in one `BEGIN IMMEDIATE` per batch; a
+    crash copies again. True when something was copied — a walk window that
+    copied nothing is not progress."""
+    from app.hold import parse_share, text_index
+    from app.ask import work_kind
+    from app.engines import validity
+    g = parse_share.group(collection)
+    if g.alone:
+        return False
+    rows, walked = text_index.parse_pending_rows(con, collection)
+    if not rows:
+        return False
+    t0 = time.monotonic()
+    plan, orphans = text_index.parse_split(g.sources, rows)   # the sisters' reads, outside the lock
+    if orphans:
+        # NO SISTER HOLDS THESE IN THE SAME VERSION (a slice only she holds, a
+        # sister behind or ahead on her run): hers to parse, once
+        text_index.own_parse(collection, orphans)
+    if not plan:
+        return False           # queued is not progress: her rdf selection takes them
+    plugin = collection.plugin_instance()
+    checked = plugin_io.metadata_checks(plugin)
+    by_source: dict = {}
+    for row, _w, src in plan:
+        by_source.setdefault(src, []).append(row["uid"])
+    found: dict[str, list] = {}
+    for src, uids in by_source.items():
+        found.update(text_index.issues_of(src, uids, checked))
+    declares = validity.declared(collection) is not None
+    stated = {row["uid"]: text_index.validity_of(src, row["uid"]) for row, _w, src in plan} if declares else {}
+    names = dict(zip(g.sources, g.names))
+    now = int(time.time())
+    own = not con.in_transaction
+    if own:
+        con.execute("BEGIN IMMEDIATE")
+    try:
+        entries, done, used = [], [], set()
+        left: dict[str, list[int]] = {}
+        targets: set[str] = set()
+        day = validity.today(collection) if declares else None
+        for row, w, src in plan:
+            moved = bool(row["fts_done"] or (row["fts_version"] or 0) > 0) and row["lang"] != w["lang"]
+            cur = con.execute(
+                _COPY_PARSE.format(fts=",fts_done=0" if moved else ""),
+                (w["title"], w["authors"], w["lang"], w["subjects"], w["bookshelves"], w["work"],
+                 *work_kind.row_values(collection, w["subjects"], w["bookshelves"]), now,
+                 int(row["rid"]), row["uid"], row["content_hash"], row["txt_hash"],
+                 row["path"], row["mtime"], row["size"]))
+            if not cur.rowcount:
+                continue
+            if moved and not g.index_reader:
+                # her own index: the old language's groups lose the document, as
+                # stage_rdf's `left` (the writer's commit before the marks)
+                gone = set(fts.groups_for_lang(collection, row["lang"])) - \
+                    set(fts.groups_for_lang(collection, w["lang"]))
+                for grp in gone:
+                    left.setdefault(grp, []).append(int(row["native_id"]))
+            if declares:
+                meta = stated.get(row["uid"])
+                if meta is not None:
+                    validity.record(con, row["uid"], int(row["native_id"]), meta, day=day, targets=targets)
+                else:
+                    validity.forget(con, row["uid"], day=day)
+            done.append(row["uid"])
+            used.add(names.get(src, str(src)))
+            entries.append((int(row["rid"]), w["title"], w["authors"], w["subjects"], w["lang"]))
+        if targets:
+            validity.recompute_many(con, targets, day=day)
+        if done:
+            issues_mod.record_many(con, [(u, found.get(u, [])) for u in done],
+                                   codes=issues_mod.declared(plugin), checked=checked, now=now)
+            for grp, ids in sorted(left.items()):
+                fts.delete_books(grp, ids, collection)
+            # the catalogue before the marks commit, as stage_rdf's (invariant 2)
+            catalog.write(collection, entries)
+        if own:
+            con.execute("COMMIT")
+    except BaseException:
+        if own and con.in_transaction:
+            con.execute("ROLLBACK")
+        raise
+    if not done:
+        return False
+    # committed: her index copy may take these now, and her own sisters theirs
+    text_index.parsed(collection, done)
+    took = time.monotonic() - t0
+    worker_shared._batch_log(con, "rdf", collection,
+                             f"copied {len(done)} documents' parse from {', '.join(sorted(used))}, "
+                             f"her sister{'s' if len(used) > 1 else ''} of one parse "
+                             f"({took:.2f}s{', walking' if walked else ''})",
+                             docs=len(done), secs=took, emit=True)
+    return True

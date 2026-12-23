@@ -11,9 +11,10 @@ import time
 from pathlib import Path
 from typing import Any
 from app.engines import collections as collections_mod, parallel, sched
-from app.store import catalog, config, db, fetch_switches, node_state
+from app.store import catalog, collection_files, config, db, fetch_switches, node_state
 from app.node import origin_missing
 from app.node import worker_shared
+from app.hold import update as update_mod
 
 
 _vindex_last: dict[str, float] = {}     # lance dir -> last maintenance attempt
@@ -224,8 +225,9 @@ def _claim_index_keeper() -> None:
             worker_shared._stop.wait(1.0)
 
 
-#: the pauses this worker's update keeper made, by name ("by" of the pause)
-UPDATE_PAUSE_BY = "the update pass (worker)"
+#: the pauses this worker's update keeper made, by name ("by" of the pause):
+#: app/hold/update.py's, which the update's sisters read too (parse_share)
+UPDATE_PAUSE_BY = update_mod.KEEPER_PAUSE_BY
 
 
 def _update_keeper() -> None:
@@ -553,7 +555,7 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
 _ask_indexed: dict[str, tuple] = {}
 
 
-def _fill_content_hashes(con, collection) -> int:
+def _fill_content_hashes(con, collection, also: tuple[str, ...] = ()) -> int:
     """09 §9.5's `content_hash` onto the manifest's rows that have none,
     from the current snapshot's records — once per snapshot (the caller's).
     Only `hold records build` wrote the column, so a peer that FETCHED its
@@ -561,7 +563,9 @@ def _fill_content_hashes(con, collection) -> int:
     (2026-10-23), and the freshness check, verify-on-use and the embed
     stage's possession lookup each read it. Never overwrites a value: a
     records build writes the column as its shards close, ahead of the
-    snapshot that will carry them."""
+    snapshot that will carry them. A part whose (uid, hash) list a sister
+    (`also`) already read at the same root is taken from her
+    (`possession.part_records`), never read again."""
     from app.share import possession
     root = collections_mod.louise_root() / "collections"
     # the rows first: a manifest with no row missing its hash reads nothing
@@ -576,8 +580,9 @@ def _fill_content_hashes(con, collection) -> int:
     # (the same dict four embed threads built at once took the worker to
     # 46 GB and the OOM killer, 2026-10-30)
     filled = 0
+    kw = {"also": tuple(also)} if also else {}
     for s_ in snap.shards:
-        pairs = [(h, u) for u, h in possession.part_records(root, collection.name, snap, s_) if h]
+        pairs = [(h, u) for u, h in possession.part_records(root, collection.name, snap, s_, **kw) if h]
         if not pairs:
             continue
         con.execute("BEGIN IMMEDIATE")
@@ -689,7 +694,11 @@ def _rederive_amendments(con, collection) -> bool:
     version that still holds a row of the old labelled form
     (validity.STALE_LABELLED) and was not rewritten has its rdf stage reset
     (re-parsed from the origin), and no other. The version is marked last
-    (invariant 2), so the pass runs once, an unreadable part included."""
+    (invariant 2), so the pass runs once, an unreadable part included.
+    ONCE PER PARSE GROUP (W4): where a sister's table is at this version
+    already, her rows are copied for the same record version and no part is
+    read (app/hold/maintain_share.py `copy_amendments`); a sister that copies
+    her group's parse waits for her writer's re-derivation and copies it."""
     from app.engines import validity
     if validity.declared(collection) is None or validity.amendments_current(con):
         return False
@@ -706,6 +715,28 @@ def _rederive_amendments(con, collection) -> bool:
             con.execute("ROLLBACK")
             raise
         return True
+    # ONCE PER PARSE GROUP (02 §2.7; app/hold/maintain_share.py): a sister's
+    # table at this version is copied, version by version, for the same
+    # record; a sister that copies her group's parse never re-derives — her
+    # writer does, and she copies it then
+    from app.hold import maintain_share, parse_share
+    src = maintain_share.amendments_source(collection)
+    if src is not None:
+        out = maintain_share.copy_amendments(
+            con, collection, src,
+            should_stop=lambda: (worker_shared._stop.is_set() or collection.name in node_state.paused_collections()
+                                 or not _maintenance_allowed() or time.monotonic() - t0 > 60.0))
+        if not (out["windows"] or out["done"]):
+            return False                    # stopped before a window: nothing moved
+        if out["copied"] or out["reset"] or out["done"]:
+            db.log_event(con, "info", "validity",
+                         f"amendments (version {validity.AMENDMENTS_VERSION}) copied from her sister "
+                         f"{src.parent.parent.name}: {out['copied']} version(s), {out['reset']} still in the old "
+                         f"labelled form reset to her parse copy{' — done' if out['done'] else ''} "
+                         f"({time.monotonic() - t0:.1f}s), nothing parsed or read")
+        return True
+    if parse_share.copies(collection):
+        return False                        # deferred: her writer re-derives first
     from app.hold import collection as col
     from app.share import seeder
     shard_tree = col.shard_dir_of(collections_mod.louise_root() / "collections", collection.name)
@@ -799,13 +830,22 @@ def _maintain_ask_indexes(con, collection) -> bool:
     t0 = time.monotonic()
     did = False
     failed = False
+    # WHAT A SISTER ALREADY READ OUT OF THE SAME BYTES IS TAKEN FROM HER
+    # (02 §2.7, W4): a relation shard, a part's facet values and its (uid,
+    # hash) list by the part's pieces root. Counted here, hers: the
+    # manifest's columns over her own rows in scope (her slices, her
+    # progress) and her vector table's validity columns (her space)
+    from app.hold import parse_share
+    sisters = parse_share.sisters(collection)
+    names = tuple(s.name for s in sisters)
     try:
-        did = _fill_content_hashes(con, collection) or did
+        did = _fill_content_hashes(con, collection, also=names) or did
     except Exception as e:   # noqa: BLE001 — one fill, not the maintainer
         failed = True
         db.log_event(con, "warn", "ask", f"content hashes: {type(e).__name__}: {e}"[:300])
     try:
-        got = ask_traverse.index_edges(con, shard_tree, snap)
+        got = ask_traverse.index_edges(con, shard_tree, snap,
+                                       sisters=[Path(s.manifest_path) for s in sisters])
         did = did or bool(got["shards"])
     except Exception as e:   # noqa: BLE001 — one index, not the maintainer
         failed = True
@@ -816,7 +856,8 @@ def _maintain_ask_indexes(con, collection) -> bool:
         # worker; a field too wide to count says so, and stops with the node
         built = ask_facets.build(con, codex, index_dir, snapshot_id=snap.snapshot_id,
                                  stop=worker_shared._stop.is_set, shard_dir=shard_tree, snapshot=snap,
-                                 log=lambda m: db.log_event(con, "warn", "ask", m[:400]))
+                                 log=lambda m: db.log_event(con, "warn", "ask", m[:400]),
+                                 sisters=[collection_files.at(root / n, "index/") for n in names])
         did = did or bool(built)
         try:
             # app/engines/validity.py: the vector table's validity columns of rows the
@@ -853,15 +894,23 @@ def _refresh_anchor(con, collection) -> bool:
         return False
     if not fetch_switches.mode_fetches(node_state.worker_state()):
         return False
-    from app.hold import anchor as anchor_mod
+    from app.hold import anchor as anchor_mod, maintain_share
     root = collections_mod.louise_root() / "collections"
     now = time.time()
     try:
         if not anchor_mod.due(root, collection.name, codex, now=now):
             return False
         before = anchor_mod.status(root, collection.name, codex, now=now)["state"]
-        st = anchor_mod.refresh(root, collection.name, codex, now=now, stop=worker_shared._stop,
-                                log=lambda m: db.log_event(con, "warn", "anchor", m[:300]))
+        # ONE FETCH A DAY PER URL (02 §2.7, W4): a sister of her parse group
+        # that fetched the same anchor since her last is taken, at its time
+        took = maintain_share.adopt_anchor(root, collection, now=now)
+        if took is not None:
+            st = anchor_mod.status(root, collection.name, codex, now=now)
+            db.log_event(con, "info", "anchor", f"anchor taken from her sister {took} (the same URL, fetched "
+                                                f"{int(now - (st.get('fetched_at') or now))} s ago)")
+        else:
+            st = anchor_mod.refresh(root, collection.name, codex, now=now, stop=worker_shared._stop,
+                                    log=lambda m: db.log_event(con, "warn", "anchor", m[:300]))
     except Exception as e:   # noqa: BLE001 — one fetch, not the maintainer
         db.log_event(con, "warn", "anchor", f"{type(e).__name__}: {e}"[:300])
         return False

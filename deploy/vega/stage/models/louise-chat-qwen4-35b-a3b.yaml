@@ -41,7 +41,7 @@
   "known_usecases": [
     "chat"
   ],
-  "mmap": true,
+  "mmap": false,
   "mmproj": "",
   "options": [
     "use_jinja:true",

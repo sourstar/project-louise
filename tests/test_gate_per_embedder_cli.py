@@ -210,3 +210,23 @@ def test_another_writer_than_the_worker_is_not_skipped(node, endpoint, tmp_path,
     finally:
         held.release()
     assert "skipped" not in capsys.readouterr().out
+
+
+def test_a_collection_the_worker_holds_and_has_gated_passes(node, endpoint, tmp_path, capsys, monkeypatch):
+    """München, 2026-12-22: a chain's gate of a collection the worker held
+    deferred for ever, while the worker had gated the run itself. Its own
+    passing statement of the run answering now is read, and nothing written."""
+    from app.hold import lock as lock_mod
+    root, collection, codex = node
+    _gated_for_the_space(root, collection, codex)
+    run_check.reset_cache()
+    d = hold_runs.directory(root, collection.name)
+    before = sorted((p.name, p.read_bytes()) for p in d.rglob("*") if p.is_file())
+    held = lock_mod.take(lock_mod.state_dir(root, collection.name), collection.name, lock_mod.WORKER)
+    try:
+        assert louise.main(["hold", "embedder", "check", collection.name, "--root", str(root)]) == 0
+    finally:
+        held.release()
+    out = capsys.readouterr().out
+    assert f"PASS  {collection.name} is held by the worker, which has gated the run answering now" in out
+    assert sorted((p.name, p.read_bytes()) for p in d.rglob("*") if p.is_file()) == before, "read only"

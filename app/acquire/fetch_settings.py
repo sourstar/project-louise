@@ -51,7 +51,17 @@ import time
 from dataclasses import dataclass, replace
 from typing import Any
 
-KEYS = ("connections", "retry_delay_s", "max_requests_per_day", "requests_per_second", "trial")
+KEYS = ("connections", "retry_delay_s", "max_requests_per_day", "requests_per_second", "trial",
+        "refresh")
+#: HOW OFTEN THIS PEER ASKS THE SOURCE, once the collection is made (operator,
+#: 2026-12-22: "The update frequency from source can be set by each peer, or
+#: not be set at all relying on the p2p seeding. The default template shall
+#: have a monthly frequency; the legal template a weekly frequency"). "off":
+#: never asked again; what changes arrives from the peers. The file's
+#: `refresh` wins; absent, the plugin's template's (`REFRESH`: "monthly",
+#: "weekly" for the four legal plugins). `refresh_of` is THE resolution.
+REFRESHES = {"weekly": 7 * 24 * 3600, "monthly": 30 * 24 * 3600, "off": None}
+DEFAULT_REFRESH = "monthly"
 CONTROL_KEY = "fetch_requests"
 #: the node store's key prefix of a trial's outcome (`trial_state`), keyed on
 #: the manifest's PATH: the node store names it too (`node_state.FETCH_TRIAL_KEY`),
@@ -70,6 +80,7 @@ class FetchSettings:
     max_requests_per_day: int | None = None
     requests_per_second: float | None = None
     trial: bool = False
+    refresh: str | None = None
 
     def stated(self) -> dict[str, Any]:
         return {k: getattr(self, k) for k in KEYS if getattr(self, k) not in (None, False)}
@@ -105,14 +116,40 @@ def parse(raw: Any, where: str) -> FetchSettings | None:
     trial = raw.get("trial", False)
     if not isinstance(trial, bool):
         raise ValueError(f"{where}: [fetch] trial is true or false, got {trial!r}")  # noqa: TRY004 — the file's error, as above
+    refresh = raw.get("refresh")
+    if refresh is not None and refresh not in REFRESHES:
+        raise ValueError(f"{where}: [fetch] refresh is {', '.join(repr(k) for k in REFRESHES)}, "
+                         f"got {refresh!r}")
     got = FetchSettings(connections=whole("connections"),
                         retry_delay_s=above_zero("retry_delay_s", "seconds"),
                         max_requests_per_day=whole("max_requests_per_day"),
                         requests_per_second=above_zero("requests_per_second", "requests a second"),
-                        trial=trial)
+                        trial=trial, refresh=refresh)
     if trial and not got.tried():
         raise ValueError(f"{where}: [fetch] trial = true tries {' or '.join(TRIED)}, and it states neither")
     return got
+
+
+def template_refresh(plugin) -> str:
+    """The plugin's template's refresh: its `REFRESH`, monthly where it
+    states none (the default template)."""
+    got = getattr(plugin, "REFRESH", None)
+    return got if got in REFRESHES else DEFAULT_REFRESH
+
+
+def refresh_of(collection) -> str:
+    """How often this peer asks `collection`'s source once it is made: the
+    file's `[fetch] refresh`, else its plugin's template's."""
+    stated = getattr(getattr(collection, "fetch", None), "refresh", None)
+    if stated is not None:
+        return stated
+    from app.engines.collections import PLUGIN_REGISTRY
+    return template_refresh(PLUGIN_REGISTRY.get(getattr(collection, "plugin", None)))
+
+
+def refresh_period_s(collection) -> float | None:
+    """The seconds between two refreshes; None for "off"."""
+    return REFRESHES[refresh_of(collection)]
 
 
 def effective_spec(spec, settings: FetchSettings | None):

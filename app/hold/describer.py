@@ -42,8 +42,8 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import dataclasses
 import hashlib
-import re
 import io
 import json
 import math
@@ -710,6 +710,10 @@ def held(corpus_root: Path, fig: Figure, method: dict[str, Any] | None = None) -
             and (method is None or r.get("carry_key") == carry_key(fig, method)))
 
 
+def _dumps(r: dict[str, Any]) -> bytes:
+    return json.dumps(r, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
 def carry(corpus_root: Path, fig: Figure, method: dict[str, Any]) -> bool:
     """THE READING CARRIED (RULE 1; the cascade, stage (d)): a reading of the
     SAME figure bytes (its native id is a function of the record's uid and the
@@ -726,8 +730,22 @@ def carry(corpus_root: Path, fig: Figure, method: dict[str, Any]) -> bool:
         r = json.loads(p.read_bytes())
     except (OSError, ValueError):
         return False
-    if r.get("figure_sha256") != fig.figure_sha256:
+    got = _carried(r, fig, method)
+    if got is None:
         return False
+    if got != r:
+        _write(p, _dumps(got))
+    return True
+
+
+def _carried(r: Any, fig: Figure, method: dict[str, Any]) -> dict[str, Any] | None:
+    """`carry`'s answer for a reading file's body `r`: the body this figure's
+    reading has under `method` — `r` itself where nothing moved — or None
+    where `r` cannot be carried and the figure is read again. `r` is never
+    changed."""
+    if not isinstance(r, dict) or r.get("figure_sha256") != fig.figure_sha256:
+        return None
+    r = dict(r)
     src = source_of(fig)
     key = carry_key(fig, method)
     if r.get("carry_key") != key:
@@ -739,22 +757,86 @@ def carry(corpus_root: Path, fig: Figure, method: dict[str, Any]) -> bool:
         # is rewritten with no model asked; where it disagrees, the model
         # must correct it, so it is read again (False).
         if not method.get("check") or r.get("read_key") != read_key(fig, method):
-            return False
+            return None
         first = (r.get("check") or {}).get("read", r.get("text"))
         if not isinstance(first, str):
-            return False
+            return None
         if r.get("unread") is None or r.get("check"):
             if attribution.disagreements(first, attribution.of_fields(fig.fields)):
-                return False
+                return None
             r["text"], r["unread"], r["check"] = first, None, None
             r["consistency"] = dict(r.get("consistency") or {},
                                     output_sha256=hashlib.sha256(first.encode("utf-8")).hexdigest())
         r["carry_key"] = key
-    elif r.get("source") == src:
-        return True
     r["source"] = src
-    _write(p, json.dumps(r, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-    return True
+    return r
+
+
+@dataclass(frozen=True)
+class Sister:
+    """Another step-sister held on this node, as a reading is carried from
+    her (`carry_across`): her name, her corpus and her `step_of.method`."""
+    name: str
+    corpus_root: Path
+    method: dict[str, Any]
+
+
+def same_author(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Two methods whose readings have ONE AUTHOR (CLAUDE.md, "every
+    machine-made content names its author"; `reliability.author_of`: the
+    model and every prompt it answers) and one first reading of a figure
+    (`read_key`: the method but for its check). Only then is a reading made
+    under one the reading the other would make. A method naming no author
+    has none to share."""
+    from . import reliability
+    from .codex import CodexError
+    try:
+        if reliability.author_of(a) != reliability.author_of(b):
+            return False
+    except CodexError:
+        return False
+    return {k: v for k, v in a.items() if k != "check"} == {k: v for k, v in b.items() if k != "check"}
+
+
+def carry_across(corpus_root: Path, fig: Figure, method: dict[str, Any],
+                 sisters: Sequence[Sister]) -> str | None:
+    """A READING MADE ONCE ON THE NODE (W7 of docs/notes/sisters-share-the-work.md;
+    operator, 2026-12-20: "se ci sono lavori in corso da fare, questo viene
+    fatto una sola volta"): the reading of this figure another step-sister
+    holds, under a method of the SAME AUTHOR and the same `read_key`
+    (`same_author`), written as this one's — her source and carry key, her
+    attribution check run again on the first text without the model, as
+    `carry` does for her own (`_carried`). The author travels with it: it is
+    the reading this method's author makes, and nothing else is carried —
+    another model, prompt or decoding is another author's reading, read
+    again. The sister it came from, or None (nothing to carry: then she
+    reads it). Her reading file is the bytes a reading of her own would be:
+    nothing in it names the sister (step/source.py's form is fixed)."""
+    rel = step_source.reading_path(step_source.native_id(fig.source_uid, fig.figure_sha256))
+    mine = read_key(fig, method)
+    for s in sisters:
+        if not same_author(method, s.method) or read_key(fig, s.method) != mine:
+            continue
+        try:
+            r = json.loads((Path(s.corpus_root) / rel).read_bytes())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(r, dict) or r.get("figure_sha256") != fig.figure_sha256:
+            continue
+        # HERS, made under her method as it is now: the read key her check
+        # writes, or — with no check — the carry key of the figure alone
+        made = (r.get("read_key") == mine if s.method.get("check")
+                else r.get("carry_key") == carry_key(dataclasses.replace(fig, fields=()), s.method))
+        if not made:
+            continue
+        if method.get("check"):
+            r = dict(r, read_key=mine)
+        got = _carried(r, fig, method)
+        if got is None:
+            continue
+        _write(Path(corpus_root) / rel, _dumps(got))
+        return s.name
+    return None
 
 
 @dataclass
@@ -878,10 +960,13 @@ def _loop_start(text: str) -> int:
 def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describer, *,
                pin: str, config_digest: Callable[[], str],
                load_of: Callable[[], Any], errors_path: Path | None = None,
-               now: Callable[[], str] | None = None, again: bool = False) -> BatchResult:
+               now: Callable[[], str] | None = None, again: bool = False,
+               sisters: Sequence[Sister] = ()) -> BatchResult:
     """`again`: a faulted figure among them is read once more (`hold
     collection read --only FILE`), its fault replaced by what it
     gives now — a reading, or the fault again with what the reading was.
+    `sisters`: the step-sisters whose readings of the same author are carried
+    here before any figure is read (`carry_across`).
 
     Read one batch of figures and write their readings — only if, BEFORE
     the batch and AFTER it, the describer's model file hashes to `pin`
@@ -903,7 +988,8 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
         todo = [f for f in todo if figure_key(f) not in faulted or is_cut(faulted[figure_key(f)])]
     pending = [f for f in todo
                if not held(corpus_root, f, describer.method)
-               and not carry(corpus_root, f, describer.method)]
+               and not carry(corpus_root, f, describer.method)
+               and carry_across(corpus_root, f, describer.method, sisters) is None]
     out.carried = len(todo) - len(pending)
     if not pending:
         return out
@@ -1011,23 +1097,6 @@ def served_yaml(answer: dict[str, Any]) -> bytes:
     return config.encode("utf-8")
 
 
-#: `parallel:<n>` in a model file's options, a JSON string or a YAML scalar
-_PARALLEL = re.compile(r"(?<![\w-])parallel:\d+")
-
-
-def slots_neutral(text: bytes) -> bytes:
-    """THE SLOTS ARE THE RUN'S, NOT THE METHOD'S (operator, 2026-12-14: "Make
-    the describer read several figures at once"; amendment to 09 §9.3
-    `step_of.method.config`, docs/notes/describer-slots.md): the model file is
-    pinned with its `parallel:<n>` read as `parallel:1`, so a held Codex pinned
-    at one slot stays pinned, byte for byte, when the file runs more. Whether
-    the readings are the same at n slots is not assumed: the read gate
-    measures it at the run's own slots (03 §3.2 `read-gate`, "at the
-    producer's own batch and slots"), and the stage asks no more at once than
-    the passing gate measured."""
-    return _PARALLEL.sub("parallel:1", text.decode("utf-8")).encode("utf-8")
-
-
 def served_digest(server: str, model: str, *, get: Callable[..., Any] | None = None
                   ) -> Callable[[], str]:
     """`config_digest` over the describer's model file AS THE NODE SERVES IT
@@ -1043,7 +1112,7 @@ def served_digest(server: str, model: str, *, get: Callable[..., Any] | None = N
             raise DescribeError(f"the model server could not be asked: {type(e).__name__}: {e}") from e
         if r.status_code != 200:
             raise DescribeError(f"the model server answered HTTP {r.status_code} for {model}'s file")
-        return "sha256:" + hashlib.sha256(slots_neutral(served_yaml(r.json()))).hexdigest()
+        return "sha256:" + hashlib.sha256(served_yaml(r.json())).hexdigest()
     return digest
 
 

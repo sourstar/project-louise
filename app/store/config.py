@@ -130,20 +130,18 @@ GPU_PROBE_URL = os.getenv("GPU_PROBE_URL", "").rstrip("/")
 # now") is a creation default, written into the Codex and the file by
 # `hold collection new` (app/hold/default_space.py, 02 §2.4).
 ENV_CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3.6-35b-a3b:latest")
-_MODELS_SEEN: tuple = (None, None)     # ((path, mtime_ns, size), ModelsConfig)
+_MODELS_SEEN: tuple = (None, None)     # ((path, sha256 of its bytes), ModelsConfig)
 
 
 def _file_models():
     """platform.toml's `[models]`, re-read only when the file changed (its
-    mtime and size): a translation reads TRANSLATE_MODEL several times a call.
+    content, `platform_config.identity`): a translation reads TRANSLATE_MODEL several times a call.
     A file that does not load gives no override — the environment's models,
     never a failed chat."""
     global _MODELS_SEEN
     from . import platform_config
     try:
-        p = platform_config.platform_path()
-        st = p.stat()
-        key = (str(p), st.st_mtime_ns, st.st_size)
+        key = platform_config.identity(platform_config.platform_path())
     except OSError:
         return None
     if _MODELS_SEEN[0] != key:
@@ -357,9 +355,22 @@ EMBED_STREAM_S = float(os.getenv("EMBED_STREAM_S", "120"))
 # one-document commit left a fragment that every later read scans.
 EMBED_BATCH_DOCS = int(os.getenv("EMBED_BATCH_DOCS", "128"))
 EMBED_COMMIT_S = float(os.getenv("EMBED_COMMIT_S", "10"))
-# Rescan the corpus for new/changed books: always at worker startup, then every
-# N minutes while running (0 = only at startup / manual rescan).
+# Ask each origin what it has new (a fetch started): at worker startup, then
+# every N minutes while running (0 = only at startup / manual rescan).
 DISCOVER_INTERVAL_MIN = int(os.getenv("DISCOVER_INTERVAL_MIN", "360"))
+# THE CYCLE OF A MADE COLLECTION — the fetch from its source and the whole
+# corpus walk — is the collection's own `[fetch] refresh` (weekly | monthly |
+# off), its plugin's template's where its file states none: weekly for the
+# legal plugins, monthly for the rest (operator, 2026-12-22: "Run these scans
+# monthly, not every 6 hours"; "Weekly for legal, monthly for the rest. The
+# update frequency from source can be set by each peer, or not be set at all
+# relying on the p2p seeding"; app/acquire/fetch_settings.py `refresh_of`).
+# EUR-Lex's no-change walk of 933,268 units took 827 s inside the worker and
+# its embed stream fell from 7-30 to 1-5 chunks/s while it ran, every 6 h.
+# This override is for a test or a bench only: unset, each collection's own;
+# N > 0, every collection's cycle is N minutes; 0, every discovery walks.
+_scan_override = os.getenv("SCAN_INTERVAL_MIN", "").strip()
+SCAN_INTERVAL_MIN: int | None = int(_scan_override) if _scan_override else None
 # Per-collection pipeline threads: each collection's rdf/fts stages run on
 # their own thread (one per collection — never two writers on one tantivy
 # index), while the main loop keeps embed (GPU-serial across collections by

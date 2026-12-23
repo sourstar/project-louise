@@ -113,9 +113,9 @@ def test_seed_shards_copies_in_threads_and_a_rerun_finds_every_part_present(pair
     names = []
     real = seed._copy
 
-    def spy(src, dst, root_):
+    def spy(src, dst, root_, **kw):
         names.append(threading.current_thread().name)
-        return real(src, dst, root_)
+        return real(src, dst, root_, **kw)
     monkeypatch.setattr(seed, "_copy", spy)
     src = sn.load(root / "old" / "shard" / "snapshots" / "2026-08.json")
     assert len(src.shards) > 1

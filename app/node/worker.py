@@ -718,6 +718,9 @@ def _run_step(con, collection, stage, row) -> bool:
     try:
         if stage == "rdf" and worker_shared._committed.rdf:
             text_index.parsed(collection, worker_shared._committed.rdf)
+            # a writer's parse: each sister reading her index copies it
+            # (text_index.copies_parse, worker_rdf.copy_round)
+            text_index.parsed_by_writer(collection, worker_shared._committed.rdf)
         elif stage == "fts" and worker_shared._committed.fts:
             text_index.indexed(collection, worker_shared._committed.fts)
     except Exception:   # noqa: BLE001 — a push lost is a walk at the next start, never a failure
@@ -777,6 +780,8 @@ def _run_one_step(con, collection, last_idle_log: dict,
         if stage == "embed" and not _embedding_allowed(con, collection):
             return False        # rdf/fts continue on the pipeline thread, or the profile's pause ends
     else:
+        if worker_rdf.copy_round(con, collection):
+            return True             # a reader's rdf stage: her writer's parse, copied
         if _fts_copy_round(con, collection):
             return True             # a reader's index stage (app/hold/text_index.py)
         stage, row = worker_embed._next_book(con, scope, collection=collection)
@@ -1061,6 +1066,7 @@ def _pipeline_worker(collection, gone: threading.Event) -> None:
     # a reader of a shared text index walks its pending rows once: the
     # pushes of its writer's commits are in memory, and a stop loses them
     text_index.walk_again(collection)
+    text_index.walk_parse_again(collection)
     last_idle = 0.0
     try:
         while not worker_shared._stop.is_set() and not gone.is_set():
@@ -1151,6 +1157,8 @@ def _pipeline_worker(collection, gone: threading.Event) -> None:
                     continue
                 # a sister reading a shared text index: its writer's marks
                 # copied, as its index stage (app/hold/text_index.py)
+                if worker_rdf.copy_round(con, collection):
+                    continue
                 if _fts_copy_round(con, collection):
                     continue
                 scope = db.get_scope(con)
@@ -1700,6 +1708,7 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
                              f"new collection {added.name!r} not opened: {e}"[:500])
             continue
         db.ensure_browse_index(cons[added.name])
+        db.ensure_live_index(cons[added.name])
         db.drop_catalog_fts(cons[added.name])
         _apply_tier2_embed_mode(cons[added.name], added, "add")
         db.log_event(cons[added.name], "info", "worker",
@@ -2065,6 +2074,9 @@ def run_forever():
     for c in all_collections:
         db.log_event(cons[c.name], "info", "worker", "worker started")
         db.ensure_browse_index(cons[c.name])
+        # before any thread of the collection starts: the one-time build holds
+        # the manifest's write lock for its minutes, which no writer then waits on
+        db.ensure_live_index(cons[c.name])
         db.drop_catalog_fts(cons[c.name])
         _apply_tier2_embed_mode(cons[c.name], c, "restart")
         if c.embed is None:
@@ -2218,11 +2230,20 @@ def run_forever():
     # QUEUED rather than run here: scanning five collections serially before
     # the loop starts meant nothing processed at all until the slowest scan
     # finished (minutes, at 19M-document collections).
+    # ...and, since 2026-12-22, the corpus is WALKED only where its walk is
+    # due (`worker_acquire.walk_due`: its cycle, or what a fetch landed), and
+    # a made collection's source is not asked between two cycles: a restart
+    # fetches only what is still being made — the deploy's bunch of seven
+    # walks at once (19:12-19:46Z, one of 933,268 units in 827 s) is not paid
+    # at every deploy
     for c in all_collections:
+        why = worker_acquire.discovery_reason(cons[c.name], c, "startup")
+        if why is None:
+            continue                # made, and its cycle not due: nothing asked
         if pipeline:
-            worker_acquire._request_discovery(c.name, "startup")
+            worker_acquire._request_discovery(c.name, why)
         else:
-            worker_acquire._discover(cons[c.name], c, "startup")
+            worker_acquire._discover(cons[c.name], c, why)
 
     last_discover = worker_scan._last_discover
     last_discover.update({c.name: time.time() for c in all_collections})
@@ -2319,13 +2340,26 @@ def run_forever():
                 if (config.DISCOVER_INTERVAL_MIN > 0 and
                         time.time() - last_discover.get(collection.name, 0.0)
                         > config.DISCOVER_INTERVAL_MIN * 60):
-                    if pipeline:
-                        worker_acquire._request_discovery(collection.name, "interval")
+                    # its cycle where due (the fetch and the whole walk, at
+                    # night: `[fetch] refresh`, weekly for legal, monthly for
+                    # the rest; operator, 2026-12-22), the fetch alone while
+                    # it is still being made, nothing otherwise
+                    why = worker_acquire.discovery_reason(con, collection, "interval")
+                    if why is None:
+                        # made, and its cycle not due: the origin is not
+                        # contacted. Asked again in CYCLE_RECHECK_S, not in
+                        # six hours, so a cycle falling due is met inside the
+                        # night's window: three control reads, no walk
+                        last_discover[collection.name] = (
+                            time.time() - config.DISCOVER_INTERVAL_MIN * 60
+                            + worker_acquire.CYCLE_RECHECK_S)
+                    elif pipeline:
+                        worker_acquire._request_discovery(collection.name, why)
                         # stamped at REQUEST time so a long scan cannot
                         # queue a second request behind itself
                         last_discover[collection.name] = time.time()
                     else:
-                        worker_acquire._discover(con, collection, "interval")
+                        worker_acquire._discover(con, collection, why)
                         last_discover[collection.name] = time.time()
             # The heavy work, after the discovery housekeeping above (which
             # runs for every collection in every mode). acquire-only stands

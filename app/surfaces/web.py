@@ -78,6 +78,7 @@ from ..rage import fetch_progress
 from ..store import live_counts
 from ..hold import status as status_mod
 from ..node import collection_card
+from ..engines import room_timings
 
 TEMPLATES = Jinja2Templates(directory=str(APP_DIR / "templates"))
 
@@ -1493,6 +1494,18 @@ def _question_collections(names: list[str] | None) -> list:
         return []
 
 
+def _note_scope(cols: list) -> None:
+    """The collections this question searches, recorded for the keeper
+    (app/store/node_state.py `set_last_question_scope`). A record not written
+    costs the next preload, never the question."""
+    from ..store import node_state
+    try:
+        node_state.set_last_question_scope(c.name for c in cols)
+    except Exception as e:   # noqa: BLE001
+        print(f"{time.strftime('%H:%M:%S')} [web warn:ask] the question's collections not recorded for the "
+              f"keeper: {type(e).__name__}: {str(e)[:200]}", flush=True)
+
+
 def _say_search_timings(body: AskQueryBody, result: dict, what: str = "search") -> str:
     """ONE LINE PER ASK SEARCH, its steps in ms (München, 2026-11-09: a
     41-46 s search with at most one cold load, and nothing said where the
@@ -1599,6 +1612,9 @@ def _relay_search(job: relay.Job, body: AskQueryBody, admin: bool | None = None)
 def _relay_search_traced(job: relay.Job, body: AskQueryBody, trace) -> dict:
     from ..ask import question_card
     cols = _question_collections(body.collections)
+    # THE SELECTION IS THE LAST QUESTION'S (operator, 2026-12-23, "B"; docs/notes/room-order.md §4.5):
+    # in query mode the keeper preloads only these collections' query encoders and rerankers
+    _note_scope(cols)
     # the question's chain at its search: its stages' models kept by it (app/ask/question_chain.py)
     question_card.chain_search(job.owner, cols, speed=body.speed)
     question_card.before_search(cols, speed=body.speed)
@@ -1972,7 +1988,7 @@ def ask_active(starting: str | None = None):
     from ..rage import dispatch
     with dispatch.question():
         pass
-    out: dict[str, object] = {"linger_s": dispatch.QUESTION_LINGER_S}
+    out: dict[str, object] = {"linger_s": room_timings.get("question_linger_s")}
     if starting in STARTING:
         from ..ask import transcribe, warmup
         if starting == "mic":
@@ -3924,6 +3940,16 @@ def _encoder_label(c) -> str:
     return f"{r.model} @ {r.url}" + (" (+query encoder)" if r.query_url else "")
 
 
+def _refresh_of(c) -> str:
+    """How often this peer asks the collection's source once it is made
+    (`fetch_settings.refresh_of`, the resolution the worker's cycle uses)."""
+    from app.acquire import fetch_settings
+    try:
+        return fetch_settings.refresh_of(c)
+    except Exception:   # noqa: BLE001 — a view: an unknown plugin reads the default
+        return fetch_settings.DEFAULT_REFRESH
+
+
 def _falls_back(names: list[str]) -> str:
     return ("used by " + ", ".join(names)) if names else \
         "used by no collection — each names its own"
@@ -3954,11 +3980,14 @@ def _effective_config() -> dict:
         "FTS_VERSION": config.FTS_VERSION, "EMBED_VERSION": config.EMBED_VERSION,
         "ENTITY_VERSION": config.ENTITY_VERSION, "FETCH_VERSION": config.FETCH_VERSION,
         "DISCOVER_INTERVAL_MIN": config.DISCOVER_INTERVAL_MIN,
+        "SCAN_INTERVAL_MIN": (config.SCAN_INTERVAL_MIN if config.SCAN_INTERVAL_MIN is not None
+                              else "(unset — each collection's [fetch] refresh)"),
         "ADMIN_TOKEN": "(set)" if config.ADMIN_TOKEN else "(unset — admin routes locked)",
     }
     tier2 = [{
         "collection": c.name, "plugin": collection_card._plugin_label(c.plugin), "profile": c.profile,
         "embed_mode": c.embed_mode_default, "acquire_enabled": c.acquire_enabled,
+        "refresh": _refresh_of(c),
         "license_ack": "(recorded)" if c.license_ack else "(none)",
         "embed_recipe": _encoder_label(c),
         # THE resolution search uses (collections.reranker_for): the

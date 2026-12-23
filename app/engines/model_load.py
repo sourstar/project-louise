@@ -53,6 +53,7 @@ import httpx
 
 from .. import APP_DIR
 from . import httpc
+from . import room_timings
 
 #: how long one `/system` answer is trusted by the worker's hot path
 SYSTEM_TTL_S = 2.0
@@ -196,7 +197,7 @@ _anchor: dict[tuple[str, str], tuple[int | None, int, float, float]] = {}
 #: AS ITS LOAD LEFT IT (2026-11-25). (server, model) -> the backend pid of a
 #: load THIS PROCESS SAW BEGIN — the reading before showed the model absent, or
 #: under another pid — and (server, model) -> (pid, bytes): what that process
-#: held the first time it was STEADY (the same bytes for LOAD_REST_S) after it.
+#: held the first time it was STEADY (the same bytes for `[room] at_rest_s`) after it.
 #: The one reading of a model that keeps its context which is known to be the
 #: model whole and at rest: the fewest reading (`_rest`) is not — on the node
 #: in query mode the 35B, 21,449 MiB loaded, was read at 13,275 while the
@@ -207,8 +208,8 @@ _load_seen: dict[tuple[str, str], int] = {}
 _load_rest: dict[tuple[str, str], tuple[int, int]] = {}
 #: how long a new load's bytes must stay the same to be "as its load left it":
 #: past the parts of a load (weights 0.2–0.8 s, the warm-up 1.5–3.5 s; the
-#: 35B's 99 s load changes at every reading), = app/engines/resident.py AT_REST_S
-LOAD_REST_S = 10.0
+#: 35B's 99 s load changes at every reading) — `[room] at_rest_s`, the figure
+#: app/engines/resident.py AT_REST_S holds (app/engines/room_timings.py)
 #: the clock the readings are timed on (a test's own)
 _rest_clock = time.monotonic
 #: = app/engines/resident.py REST_FLOOR (that module's reasons; kept here, where the
@@ -394,7 +395,7 @@ def _fetch_system(server: str) -> frozenset[str] | None:
                     _load_rest.pop(k, None)
                 a = _anchor[k]
                 if (_load_seen.get(k) == pid and _load_rest.get(k, (None, 0))[0] != pid
-                        and a[3] - a[2] >= LOAD_REST_S):
+                        and a[3] - a[2] >= room_timings.get("at_rest_s")):
                     _load_rest[k] = (pid, v)
     return frozenset(m["id"] for m in held)
 
@@ -1193,7 +1194,7 @@ def _make_room(server: str, model: str) -> LoadDeferred | None:
     if got is not None and got.deferred:
         # dropped at once (a question's step with a fallback, the host short): nothing was waited for
         return LoadDeferred(f"{model}: not loaded now — {got.why}", model=model,
-                            bound_s=0.0 if got.dropped else model_evict.WORK_WAIT_S
+                            bound_s=0.0 if got.dropped else room_timings.get("work_wait_s")
                             + (model_evict.late_s() if got.question else 0.0))
     return None
 
@@ -1229,7 +1230,7 @@ def warm_behind(url: str, model: str | None, warm: Callable[[float], object], *,
         got = _behind.get(key)
         if got is not None and got[0].is_alive():
             return False
-        if got is not None and got[1] is not None and time.monotonic() - got[1] < BEHIND_GRACE_S:
+        if got is not None and got[1] is not None and time.monotonic() - got[1] < room_timings.get("behind_grace_s"):
             return True
         # the admin's question it loads for, its ask noted as made ahead (app/ask/query_trace.py)
         from app.ask import query_trace

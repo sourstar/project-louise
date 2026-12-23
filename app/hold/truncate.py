@@ -105,6 +105,10 @@ def _rows(coll, books: list[int]) -> dict[int, list[dict]]:
         return out
     col = at.column("vector").combine_chunks()
     vectors = col.flatten().to_numpy(zero_copy_only=False).reshape(at.num_rows, col.type.list_size)
+    # her sister's NULL texts, her sister's writer's (B2), strict: a copied row
+    # carries the text its vector was made for
+    from app.engines import chunk_text
+    at = chunk_text.fill_batch(coll, at, strict=True)
     sources = embeddings._sources_of(at)
     for i, (cid, book, lang, seq, chapter, text) in enumerate(zip(
             *(at.column(c).to_pylist() for c in ("id", "book_id", "lang", "seq", "chapter", "text")))):

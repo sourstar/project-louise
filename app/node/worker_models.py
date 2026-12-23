@@ -12,6 +12,7 @@ from app.store import config, db, node_state
 from app.rage import dispatch
 from app.transfer.manager import get_manager
 from app.node import worker_shared
+from app.engines import room_timings
 
 
 _read_landed: dict[str, float] = {}       # name -> time the newest reading landed
@@ -157,8 +158,20 @@ MODE_ANSWER_WAIT_S = 120.0
 #: they go by themselves, PIN_IDLE_S after their last batch and at the next
 #: settle beat (60 s): the wait covers that, plus a batch (the second read of
 #: 2026-11-26: at 120 s it gave up before the pins it waited for went)
-MODE_ROOM_WAIT_S = worker_shared.PIN_IDLE_S + 60.0 + 60.0
+MODE_ROOM_WAIT_S = room_timings.get("embed_pin_idle_s") + 60.0 + 60.0
+
 MODE_ROOM_POLL_S = 5.0
+#: how often a switch checks the condition it waits on — a call running, a
+#: load of the old model in flight (operator, 2026-12-20: "any useless idle
+#: time must be removed", and the 0.25 s check agreed in his session;
+#: docs/notes/voice-first.md §11, W1). Each check is a read of the claim rows
+#: in state/node.sqlite, or of this process's loads: microseconds. The room
+#: itself is asked again at MODE_ROOM_POLL_S at most, since every ask reads
+#: LocalAI's /system. So 5 s is now the pace of making room, not of noticing
+#: that a call has ended. Standard not adopted: SQLite has no cross-process
+#: notify; a Unix socket from the web process would push a call's end, not
+#: worth its code for a quarter second a switch.
+MODE_WAKE_S = 0.25
 
 
 def _rate_said(bps: int | None) -> str:
@@ -252,21 +265,24 @@ def _busy_for_room() -> bool:
     return _live_call() or _keeper_loading() or _cold_loading()
 
 
-def _mode_models(before: str, mode: str, *, wait_s: float = MODE_ANSWER_WAIT_S,
-                 question=None, sleep=None, room_wait_s: float = MODE_ROOM_WAIT_S,
+def _mode_models(before: str, mode: str, *, wait_s: float | None = None,
+                 question=None, sleep=None, room_wait_s: float | None = None,
                  clock=time.monotonic, busy=None, gen: int | None = None,
                  expect: str | None = None) -> dict:
     """A switch's models, off the round's thread: the chat model of the mode
     left is unloaded (LocalAI's `/backend/shutdown`, `model_load.unload` —
     its memory is what the switch is for), after any answer in flight has
     ended or `wait_s` has passed and any load of it has ended, and the chat
-    model of the mode entered is loaded (`llm.warm`) once its room is made
+    model of the mode entered — never in embed mode (2026-12-17), where it loads at
+    the first question — is loaded (`llm.warm`) once its room is made
     from the models used least recently — asked again until it is, within
     `room_wait_s`, never beside a call running (`busy`), never sent into a
     card that cannot hold it. A newer switch (`gen`) or a store no longer on
     the mode the round read (`expect`) ends it. Where both modes name one
     model nothing is unloaded. Never raises: a model that does not load is
     said, and loads at its first question as it always did."""
+    wait_s = room_timings.get("mode_answer_wait_s") if wait_s is None else wait_s
+    room_wait_s = room_timings.get("mode_room_wait_s") if room_wait_s is None else room_wait_s
     from app.engines import llm, model_evict
     from app.store import node_mode
     log = worker_shared._node_line("models")
@@ -311,14 +327,14 @@ def _mode_models(before: str, mode: str, *, wait_s: float = MODE_ANSWER_WAIT_S,
         return out
     until = time.monotonic() + wait_s
     while question() and time.monotonic() < until and not worker_shared._stop.is_set() and not newer():
-        sleep(1.0)
+        sleep(room_timings.get("mode_wake_s"))
     # A LOAD OF THE OLD MODEL STILL RUNNING (an earlier switch's, the keeper's):
     # unloaded now, `unload` finds it not listed and does nothing, and its load
     # then ends on a card the new model shares (the fourth read, run: both chat
     # models resident in embed mode). Waited for, within its load bound
     loading = clock() + model_load.load_timeout_s(old)
     while model_load.in_flight(server, old) and clock() < loading and not worker_shared._stop.is_set() and not newer():
-        sleep(1.0)
+        sleep(room_timings.get("mode_wake_s"))
     try:
         # what it holds NOW (a model at rest holds far under its largest); its
         # largest only where it was not read
@@ -340,7 +356,7 @@ def _mode_models(before: str, mode: str, *, wait_s: float = MODE_ANSWER_WAIT_S,
         # (the card's reading lags a process's exit): counted from a reading
         # that still holds it, the room would stop models the switch need not
         # stop. Half of what it held, within ROOM_WAIT_S
-        settle = clock() + model_evict.ROOM_WAIT_S
+        settle = clock() + room_timings.get("room_wait_s")
         while clock() < settle and not worker_shared._stop.is_set():
             try:
                 card = resident._card()
@@ -348,7 +364,17 @@ def _mode_models(before: str, mode: str, *, wait_s: float = MODE_ANSWER_WAIT_S,
                 card = None
             if card is None or card[1] <= card_before[1] - gives // 2:
                 break
-            sleep(model_evict.ROOM_POLL_S)
+            sleep(room_timings.get("room_poll_s"))
+    if mode == node_mode.EMBED:
+        # INTO EMBED MODE NOTHING IS LOADED (operator, 2026-12-17, verbatim: "In embed
+        # mode chat related models shall not even be preloaded"; app/engines/resident.py
+        # keeps to it, this switch did not until 2026-12-21): the card is the
+        # embedders' and the OCR passes' ("during OCR we might not even need a chat
+        # model loaded"; "It falls under the embedding kind of activity"); the small
+        # chat model loads at the first question, late, and gives the card back after
+        log(f"{mode} mode: {old} {'unloaded' if out['unloaded'] else 'was not unloaded'}; {new} is not "
+            f"preloaded — it loads at the first question")
+        return out
     # THE ROOM FIRST, AND WAITED FOR (München, 2026-11-26, the switch to query
     # mode at 10:44:41Z): the room for the 35B was asked while the embed mode's
     # batches still pinned their encoders — "10,172 MiB over the line", nothing
@@ -369,7 +395,7 @@ def _mode_models(before: str, mode: str, *, wait_s: float = MODE_ANSWER_WAIT_S,
             # back: the idle ones go now, a batch's as it ends (RULE 1) — not
             # PIN_IDLE_S and a beat later. Read at each ask (unread: embedding)
             try:
-                worker_shared._release_idle_pins(time.time() + worker_shared.PIN_IDLE_S)
+                worker_shared._release_idle_pins(time.time() + room_timings.get("embed_pin_idle_s"))
             except Exception:   # noqa: BLE001 — they go by themselves at the beat
                 pass
         try:
@@ -387,7 +413,7 @@ def _mode_models(before: str, mode: str, *, wait_s: float = MODE_ANSWER_WAIT_S,
                 waited_busy, room = True, None
                 if clock() >= until:
                     break
-                sleep(MODE_ROOM_POLL_S)
+                sleep(room_timings.get("mode_wake_s"))
                 continue
             waited_busy = False
             if room is None or room.fits is False:
@@ -404,14 +430,14 @@ def _mode_models(before: str, mode: str, *, wait_s: float = MODE_ANSWER_WAIT_S,
             if busy():
                 waited_busy, room = True, None
                 if clock() < until:
-                    sleep(MODE_ROOM_POLL_S)
+                    sleep(room_timings.get("mode_wake_s"))
                     continue
             break
         # a refusal that unloaded or parked something has made what room it can:
         # asked again, it would stop again what the keeper loads back between asks
         if room.unloaded or room.parked or clock() >= until:
             break
-        sleep(MODE_ROOM_POLL_S)
+        sleep(room_timings.get("mode_room_poll_s"))
     gone = None if worker_shared._stop.is_set() else stale()
     if worker_shared._stop.is_set() or gone is not None or waited_busy or (room is not None and room.fits is False):
         # NO LOAD GOES: a room made by paging on an earlier ask is not left marked

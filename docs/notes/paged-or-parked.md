@@ -17,6 +17,8 @@ touches only its active experts' pages.
 else paged"): park where the run is admitted to park, else page. Nothing is
 stopped, except where the host floor refuses (412).
 
+*Amended 2026-12-23: the order in which models give their room is docs/notes/room-order.md (R1); where this says otherwise, that note stands.*
+
 ## What is recorded
 
 An admin's question line in `state/query-traces/<day>.jsonl`

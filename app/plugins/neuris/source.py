@@ -492,6 +492,10 @@ def _is_main(name: str) -> int | None:
 
 
 class NeurisSource:
+    #: THE LEGAL TEMPLATE'S REFRESH (operator, 2026-12-22): its source is
+    #: asked weekly once the collection is made; a peer's `[fetch] refresh`
+    #: wins (app/acquire/fetch_settings.py `refresh_of`)
+    REFRESH = "weekly"
     #: its figures are described with the legal collections' prompt (eli.py)
     describe_prompt = eli.DESCRIBE_PROMPT
     source_id = "neuris"

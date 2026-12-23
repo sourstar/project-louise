@@ -1,0 +1,40 @@
+# louise-ocr: DeepSeek-OCR (deepseek-ai/DeepSeek-OCR, MIT) — ggml-org's official Q8_0 GGUF and mmproj.
+# Served by the node's LocalAI on Louise's llama.cpp engine through its VeGa wrapper (backend
+# vega-louise-llama-cpp): the wrapper names the engine, so this model always runs on the newest
+# engine Louise has rolled out. Weights: llama-cpp/models/louise-ocr/deepseek-ocr/ (SHA256SUMS beside them).
+# Reproducibility mode as every SYCL model on the node (CLAUDE.md invariant 12: GGML_SYCL_ENABLE_DNN=0).
+# Staged from the node's live file (München, 2026-12-21: /mnt/ssd5/apps/localai/models, verbatim
+# in its values; written here in this directory's JSON form).
+{
+  "name": "louise-ocr-deepseek-ocr",
+  "backend": "vega-louise-llama-cpp",
+  "context_size": 8192,
+  "gpu_layers": 999,
+  "flash_attention": "on",
+  "mmap": false,
+  "threads": 6,
+  "mmproj": "llama-cpp/models/louise-ocr/deepseek-ocr/mmproj-DeepSeek-OCR-Q8_0.gguf",
+  "env": {
+    "GGML_SYCL_ENABLE_DNN": "0",
+    "GGML_SYCL_FA_ONEDNN": "0",
+    "NEO_CACHE_DIR": "/data/louise-cache/neo-cache"
+  },
+  "options": [
+    "use_jinja:true",
+    "parallel:1",
+    "cache_ram:0"
+  ],
+  "parameters": {
+    "batch": 512,
+    "model": "llama-cpp/models/louise-ocr/deepseek-ocr/DeepSeek-OCR-Q8_0.gguf",
+    "temperature": 0,
+    "seed": 0,
+    "repeat_penalty": 1
+  },
+  "template": {
+    "use_tokenizer_template": true
+  },
+  "known_usecases": [
+    "chat"
+  ]
+}

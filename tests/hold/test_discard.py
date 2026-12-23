@@ -9,7 +9,7 @@ import json
 import pytest
 
 from app.store import db
-from app.hold import collection as col, discard as discard_mod, records as rec, snapshot as sn
+from app.hold import collection as col, discard as discard_mod, part_store, records as rec, snapshot as sn
 from app.hold.codex import CodexError
 from app.pack import build as pack_build
 from app.share import seeder
@@ -258,7 +258,9 @@ def test_a_part_the_build_since_shares_stays_in_place_and_is_read_where_it_lies(
     assert kept and said["kept_for_the_build_since"] == len(kept)
     for rel, e in kept.items():
         here = shard / rel
-        assert here.is_file() and not here.is_symlink() and here.stat().st_nlink == 1
+        # one name: a plain file, or (B1) its link into the node's part store
+        assert here.is_file() and here.stat().st_nlink == 1 and \
+            (not here.is_symlink() or part_store.stored_target(here) is not None)
         assert (away / rel).is_symlink() and (away / rel).resolve() == here.resolve()
         assert e["bytes"] == here.stat().st_size and e["shared_with"].startswith("the records build since")
     assert not [p for p in away.rglob("*") if p.is_file() and not p.is_symlink() and p.stat().st_nlink > 1]
@@ -282,7 +284,7 @@ def test_a_discard_made_the_old_way_is_repaired(isolated_config, tmp_path, corpu
     for rel, _root, size in discard_mod._entries(first):            # the old discard, by path
         if (shard / rel).is_file():
             (away / rel).parent.mkdir(parents=True, exist_ok=True)
-            os.replace(shard / rel, away / rel)
+            discard_mod._move(shard / rel, away / rel)     # a rename; a stored part's link re-made (B1)
     (away / "snapshots").mkdir(parents=True, exist_ok=True)
     os.replace(shard / "snapshots" / "2026-08.json", away / "snapshots" / "2026-08.json")
     sig = shard / "snapshots" / "2026-08.sig.json"
@@ -296,10 +298,10 @@ def test_a_discard_made_the_old_way_is_repaired(isolated_config, tmp_path, corpu
     # them in place, then they go where the old discard had put them)
     moved = [rel for rel, _r, _s in discard_mod._entries(first) if (away / rel).is_file()]
     for rel in moved:
-        os.replace(away / rel, shard / rel)
+        discard_mod._move(away / rel, shard / rel)
     again = sn.create(root, "gutenberg", snapshot_id="2026-08", log=lambda *_: None)
     for rel in moved:
-        os.replace(shard / rel, away / rel)
+        discard_mod._move(shard / rel, away / rel)
     lost = [e.path for e in again.shards if not (shard / e.path).is_file()]
     assert lost, "the reconcile's refusal: the latest snapshot's parts are not at their paths"
     plan = discard_mod.repair(root, "gutenberg", "2026-08")

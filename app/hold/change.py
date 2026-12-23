@@ -442,6 +442,10 @@ def broken(root: Path, name: str, *, every_group: bool = False) -> dict[str, str
                     is not among those held (`_marked_not_held`)
       vectors       documents marked embedded, and no row in its vector
                     table (`spaces.known_lance_rows`)
+      chunk-text    chunk texts read at a sister's (B2, 09 §9.6): her
+                    record names a writer whose vector table is not there,
+                    or her table says it holds texts read elsewhere and no
+                    record names whose (app/hold/chunk_text.py `lost`)
 
     Bounded: a directory listing, index seeks, the table's row count. A KIND
     is what a verb compares before and after (`held_to`): the words name the
@@ -487,6 +491,10 @@ def broken(root: Path, name: str, *, every_group: bool = False) -> dict[str, str
         if rows == 0:
             out["vectors"] = (f"{name}'s manifest marks documents embedded and its vector table holds no row "
                               f"({lance}{' → ' + str(lance.readlink()) if lance.is_symlink() else ''})")
+    from app.hold import chunk_text
+    lost = chunk_text.lost(root, name)
+    if lost:
+        out["chunk-text"] = lost
     return out
 
 

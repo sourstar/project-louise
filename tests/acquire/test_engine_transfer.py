@@ -296,6 +296,25 @@ def test_sidecar_and_data_are_both_fetched_and_verified(tmp_path, mock_server):
     assert (collection.corpus_dir / "e.dat").read_bytes() == payload
 
 
+def test_a_staged_copy_that_mismatched_its_sidecar_does_not_stay_in_staging(tmp_path, mock_server, monkeypatch):
+    """2026-12-23: pubmed26n1775.xml.gz's wrong bytes (95,875,960 against
+    71,342,320) stayed in /data/staging after its md5 mismatch; only the
+    corpus path, where nothing had landed, was cleared."""
+    from app.store import config as config_mod
+    staging = tmp_path / "ssd-staging"
+    monkeypatch.setattr(config_mod, "ACQUIRE_STAGING_DIR", staging)
+    _write(mock_server, "m.dat", b"payload-bytes")
+    _write(mock_server, "m.dat.md5", b"MD5(m.dat)= 00000000000000000000000000000000")
+    _manager(workers=2)
+    collection = _collection(tmp_path)
+    spec = _spec(mock_server, checksums=ChecksumSource(kind="sidecar", sidecar_suffix=".md5"))
+    con = db.connect(collection)
+    result = engine.run_acquisition(con, collection, spec, "demo")
+    assert result["failed"] == 1
+    assert not (staging / collection.name / "m.dat").exists(), "the copy that failed is gone"
+    assert not (collection.corpus_dir / "m.dat").exists()
+
+
 # ---------------- budget enforcement ----------------
 
 def test_throttled_acquisition_is_actually_slower_than_unthrottled(tmp_path, mock_server):
