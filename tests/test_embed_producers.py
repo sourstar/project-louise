@@ -490,3 +490,77 @@ def test_a_stream_reads_the_nodes_mode_at_most_once_a_second(monkeypatch):
     finally:
         worker_shared._paused.clear()
 
+
+
+def _stretch(con, spec):
+    """Rows after the fixture's: `spec` a list of (count, empty?)."""
+    n = con.execute("SELECT max(rowid) FROM documents").fetchone()[0]
+    con.execute("BEGIN")
+    for count, empty in spec:
+        for _ in range(count):
+            n += 1
+            con.execute("INSERT INTO documents(uid, native_id, source, path, in_scope, rdf_done, fts_done, "
+                        "embed_done, chunks, tokens, fts_version) VALUES (?,?,?,?,1,1,1,0,?,?,?)",
+                        (f"s:{n}", str(10_000 + n), "s", f"/s/{n}", 0 if empty else 1, 0 if empty else 5,
+                         config.FTS_VERSION))
+    con.execute("COMMIT")
+
+
+def _counted_stream(con, c, monkeypatch):
+    from app.engines import parallel
+    from app.hold import chunk_text
+    reads, held_reads, loaded = [], [], []
+
+    def candidates(_con, _scope, limit, _collection):
+        reads.append(limit)
+        return con.execute("SELECT rowid AS rid, * FROM documents WHERE embed_done=0 "
+                           "ORDER BY rowid LIMIT ?", (limit,)).fetchall()
+    monkeypatch.setattr(worker_embed, "_embed_candidates", candidates)
+    monkeypatch.setattr(embeddings, "held_chunks",
+                        lambda c, ids: held_reads.append(len(ids)) or embeddings.HeldRead({}, 0, None))
+    monkeypatch.setattr(chunk_text, "take", lambda *a, **k: {})
+    monkeypatch.setattr(parallel, "chunks_for_rows", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no pool")))
+    monkeypatch.setattr(worker_embed, "_load_chunks", lambda row, collection: loaded.append(row["uid"]) or [])
+    monkeypatch.setattr(embeddings, "upsert_book", lambda book_id, *a, **k: 0)
+    assert worker_embed._embed_parallel(con, c, RECIPE, slots=2)
+    return reads, held_reads, loaded
+
+
+def test_a_stretch_of_empty_documents_is_settled_in_wide_reads(tmp_path, monkeypatch):
+    """wikipedia-nemo, 2026-12-24 (München): 14,530 redirects waiting in a
+    window of 20,000 rowids, settled 130 a group: a candidate read, a held
+    read and a transaction each, on the stream's own thread
+    (docs/notes/settle-empty-ahead.md). A read three quarters empty doubles
+    the next, up to EMBED_SETTLE_READ_MAX."""
+    c, con = _collection(tmp_path)
+    _stretch(con, [(6000, True)])
+    reads, held_reads, loaded = _counted_stream(con, c, monkeypatch)
+    assert con.execute("SELECT count(*) FROM documents WHERE embed_done=0").fetchone()[0] == 0
+    group = reads[0]
+    assert max(reads) <= config.EMBED_SETTLE_READ_MAX + group
+    assert len(reads) <= 9, (len(reads), reads)            # 6,003 / 128 = 47 before
+    assert len(held_reads) <= 8, held_reads
+    assert not any(u.startswith("s:") for u in loaded), "an empty one is never cut"
+
+
+def test_a_wide_read_gives_back_the_real_documents_beyond_a_group(tmp_path, monkeypatch):
+    """Real documents after a stretch of empty ones: a wide read keeps a group
+    of them in its queue, and the rest go back to the selection. Each is
+    embedded once, and the read narrows to a group again."""
+    c, con = _collection(tmp_path)
+    _stretch(con, [(1500, True), (400, False), (300, True)])
+    reads, _, loaded = _counted_stream(con, c, monkeypatch)
+    assert con.execute("SELECT count(*) FROM documents WHERE embed_done=0").fetchone()[0] == 0
+    real = [u for u in loaded if u.startswith("s:")]
+    assert len(real) == 400 == len(set(real)), "each real document once"
+    widest = reads.index(max(reads))
+    assert max(reads) > 4 * reads[0], "it widened over the empty stretch"
+    assert any(r < 2 * reads[0] for r in reads[widest + 1:]), "a group again at the real ones"
+
+
+def test_a_collection_without_empty_documents_reads_a_group_at_a_time(tmp_path, monkeypatch):
+    c, con = _collection(tmp_path)
+    _stretch(con, [(600, False)])
+    reads, _, loaded = _counted_stream(con, c, monkeypatch)
+    assert max(reads) < 2 * reads[0], reads           # a group, plus what is in flight
+    assert len([u for u in loaded if u.startswith("s:")]) == 600

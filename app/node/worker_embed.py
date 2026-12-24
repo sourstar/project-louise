@@ -921,6 +921,9 @@ def _embed_candidates(con, scope, limit: int, collection=None):
 #: the embed stage cuts a candidate in the parse pool when the manifest says
 #: it has at most this many chunks (`_embed_parallel`'s `prepared`)
 EMBED_PREPARE_MAX_CHUNKS = 64
+#: a candidate read at least this share empty (settled by `settle_empty`)
+#: doubles the next read, up to EMBED_SETTLE_READ_MAX (settle-empty-ahead.md)
+SETTLE_WIDEN_SHARE = 0.75
 #: documents a producer keeps submitted at once when its requests are filled
 #: across documents (`embeddings.Coalescer`): enough for `slots` requests of
 #: the gated batch at one chunk a document (wikidata: 4 × 16), no more
@@ -1461,8 +1464,12 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         gone = set(uids)
         return [r for r in group_rows if r["uid"] not in gone]
 
+    # how many candidates the next read asks for: a group, wider while the
+    # reads come back mostly empty (docs/notes/settle-empty-ahead.md)
+    reading = group
+
     def refill(pool) -> None:
-        nonlocal queue
+        nonlocal queue, reading
         while len(in_flight) < window and not worker_shared._stop.is_set() \
                 and not ending and (keep_going is None or keep_going()):
             if not queue:
@@ -1474,14 +1481,25 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                 # many unmarked documents as the call holds, so it is handed
                 # the next group and not the same one again (2026-12-08)
                 unmarked = len(in_flight) + len(awaiting) + len(writing_uids)
-                fresh = [r for r in _embed_candidates(con, scope, group + unmarked, collection)
-                         if r["uid"] not in seen][:group]
+                fresh = [r for r in _embed_candidates(con, scope, reading + unmarked, collection)
+                         if r["uid"] not in seen][:reading]
                 if not fresh:
                     stats.recorder().set_backlog(collection.name, False)
                     return
                 seen.update(r["uid"] for r in fresh)
                 held = read_held(fresh)
+                read = len(fresh)
                 fresh = settle_empty(fresh, held)
+                # SLOW START over empty documents (RFC 5681 §3.1's doubling):
+                # a read three quarters settled doubles the next, any other
+                # is a group again
+                widen = read - len(fresh) >= SETTLE_WIDEN_SHARE * read
+                reading = min(max(group, config.EMBED_SETTLE_READ_MAX), reading * 2) if widen else group
+                if len(fresh) > group:
+                    # a wide read's real documents beyond a group go back to
+                    # the selection: read again at the next refill, never held
+                    seen.difference_update(r["uid"] for r in fresh[group:])
+                    fresh = fresh[:group]
                 if not fresh:
                     # every one was cut to nothing and is marked: the next group
                     # (wikipedia's redirects, ~85 % of a stream: the node,
