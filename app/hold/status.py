@@ -538,7 +538,7 @@ def bounded(con, *, cap: int = WAITING_CAP, exact_below: int = ERRORED_EXACT_BEL
 @dataclass(frozen=True)
 class Hold:
     kind: str       # HELD (the operator's choice) | BLOCKED (resuming would not clear it) | UNKNOWN
-    what: str       # mode | store | pause | profile | off | license | quarantine | disk
+    what: str       # mode | store | pause | profile | off | license | quarantine | disk | encoder
     says: str
 
     def to_json(self) -> dict[str, str]:
@@ -720,7 +720,36 @@ def holds(name: str, stage: str, *, collection=None, mode: str | None = None, pa
             said = disk_says(collection)
             if said:
                 out.append(Hold(BLOCKED, "disk", said))
+            said = encoder_says(collection, node_con)
+            if said:
+                out.append(Hold(HELD, "encoder", said))
     return out
+
+
+def encoder_says(collection, node_con=None) -> str:
+    """The collection's encoder has answered nobody past the alarm, as the
+    worker last published (app/engines/encoder_silence.py; R4 of
+    docs/notes/backend-recovery.md); "" otherwise. Held, not blocked: it
+    lifts by itself at the encoder's first answer."""
+    try:
+        from ..engines import collections as collections_mod, encoder_silence
+        recipe = collections_mod.recipe_for(collection)
+        endpoint = (str(getattr(recipe, "url", "") or ""), str(getattr(recipe, "model", "") or ""))
+
+        def read(c):
+            return encoder_silence.silent_for(endpoint, c)
+        if node_con is not None:
+            silent = read(node_con)
+        else:
+            from ..store import node_state
+            silent = node_state.peek(read, None, error=None)
+    except Exception:   # noqa: BLE001 — never raises: no reading says nothing
+        return ""
+    if not silent:
+        return ""
+    return (f"its encoder {endpoint[1] or '?'} has answered nothing for {int(silent // 60)} min: "
+            f"the documents wait untouched, none is blamed, and embedding resumes by itself at the "
+            f"encoder's first answer. If it stays silent, see the model server's log for {endpoint[1] or '?'}.")
 
 
 def reason(found: list[Hold]) -> tuple[str, str]:

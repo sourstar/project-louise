@@ -267,6 +267,12 @@ class ModelsConfig:
     #: succeed, and a refused one kills its backend. Raised only by a
     #: measurement
     page_over_gib: int = 3
+    #: how long an encoder may answer nobody while work waits before its
+    #: collections' cards say so (docs/notes/backend-recovery.md R4; the
+    #: operator's "4", 2026-12-23: Nemotron down 74 min with nothing said).
+    #: 600 s: four times the longest measured load bound (145 s), so a load
+    #: is never said as a silence
+    encoder_silent_alarm_s: int = 600
     #: THE MODELS THE OPERATOR PERMITS THOUGH THEY ARE NEITHER PAGEABLE NOR
     #: PARKABLE (operator, 2026-12-23: "must be either parkable or pageable, or
     #: to be used in this … Projekt you have to … ask my permission";
@@ -1014,6 +1020,8 @@ def _load_one(path: Path) -> PlatformConfig:
         make_room=make_room,
         page_floor_gib=_positive_int(models_raw, "page_floor_gib", ModelsConfig().page_floor_gib),
         page_over_gib=_positive_int(models_raw, "page_over_gib", ModelsConfig().page_over_gib),
+        encoder_silent_alarm_s=_positive_int(models_raw, "encoder_silent_alarm_s",
+                                             ModelsConfig().encoder_silent_alarm_s),
         chat_large=(models_raw.get("chat_large") or "").strip() or None,
         chat_small=(models_raw.get("chat_small") or "").strip() or None,
         image_to_text=(models_raw.get("image_to_text") or "").strip() or None,

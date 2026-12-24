@@ -5,10 +5,11 @@ answers checked against a validated run before any write (invariant 1),
 vectors and the manifest's marks committed together (invariant 2)."""
 from __future__ import annotations
 
+import contextlib
 import threading
 from collections import Counter
 import time
-from app.engines import collections as collections_mod, parallel, embeddings, encoder_timeouts, feed_record, model_pins
+from app.engines import collections as collections_mod, parallel, embeddings, encoder_gate, encoder_timeouts, feed_record, model_pins
 from app.store import config, db, stats
 from app.format import layers as layers_mod
 from app.node import origin_missing, sizing, stage_progress
@@ -1101,12 +1102,16 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         if worker_shared._stop.is_set():
             return (row, None, "stopped", False)
         counts = None
+        # a document a backend died under is asked ALONE: outside the
+        # coalescer, nothing else in flight to the encoder (R5)
+        lone = encoder_timeouts.lone_needed(place, row["uid"])
         try:
             # a pool thread starts with an empty context: its requests
             # declare themselves here, or they would reach the gate at the
             # process default
             with dispatch.working_as(Level.CORPUS, collection.name), \
-                    embeddings.coalescing(co):
+                    embeddings.coalescing(None if lone else co), \
+                    (encoder_gate.alone() if lone else contextlib.nullcontext()):
                 if cut is None and heavy(row):
                     ok, got = parallel.chunks_for_rows(collection, [row])[0]
                     if not ok:
@@ -1179,6 +1184,17 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             why_deferred("stopped between two slices of it")
             return (row, None, worker_deferrals.DEFERRED, False)
         except Exception as e:  # noqa: BLE001 — isolated per document
+            dead = worker_deferrals.endpoint_died(e)
+            if dead is not None:
+                # the backend died under its request: evidence, never yet an
+                # error; asked alone next, blamed only for deaths of its own
+                n = encoder_timeouts.died(endpoint, place, row["uid"], alone=lone)
+                if n >= encoder_timeouts.KILLS_TO_BLAME:
+                    return (row, None, worker_deferrals._died_blame(dead, n), False)
+                unanswered.append(dead)
+                why_deferred(f"the backend died under it: asked alone next "
+                             f"({n} of {encoder_timeouts.KILLS_TO_BLAME} lone deaths)")
+                return (row, None, worker_deferrals.DEFERRED, False)
             timeout = worker_deferrals.endpoint_timed_out(e)
             if timeout is not None:
                 if counts is not None and counts.embedded:
@@ -1205,6 +1221,8 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                     wrong_endpoint.append(e)    # the pause is made on this thread's caller
                 if worker_deferrals.resources_exhausted(e):
                     exhausted.append(e)         # said on this thread's caller, with the census
+                if worker_deferrals.endpoint_unavailable(e):
+                    unanswered.append(e)        # its silence kept on this thread's caller
                 why_deferred(f"{type(e).__name__}: {e}")
                 return (row, None, worker_deferrals.DEFERRED, False)
             return (row, None, f"{type(e).__name__}: {e}"[:400], False)
@@ -1278,6 +1296,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     timed_out: list[BaseException] = []        # read timeouts: the endpoint held as busy
     exhausted: list[BaseException] = []        # out of files or space: said with the census
     answered_here: list[bool] = []             # a document the encoder answered
+    unanswered: list[BaseException] = []       # the encoder away or refusing (`encoder_silence`)
     platform_waits: list[BaseException] = []   # documents waiting for a platform file (work)
     endpoint = encoder_timeouts.endpoint_of(recipe)
     place = str(collection.manifest_path)
@@ -1588,6 +1607,9 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         # timed out and answered nobody: a hung backend is sent nothing more
         # for a while (an answer to anyone else releases it)
         worker_deferrals._hold_busy(con, collection, endpoint, timed_out[-1])
+    if (timed_out or unanswered) and not answered_here:
+        # answered nobody: its silence, said on the card past the alarm
+        worker_deferrals._endpoint_silent(con, collection, endpoint, (unanswered or timed_out)[-1])
     if done:
         say_embedded()
     if platform_waits:

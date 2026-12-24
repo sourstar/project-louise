@@ -358,6 +358,22 @@ class EndpointTimedOut(EndpointBusy):
     (app/engines/encoder_timeouts.py). A search withholds its vector leg and says why."""
 
 
+class EndpointDied(EndpointBusy):
+    """The encoder's backend died under this request: LocalAI answered 5xx with
+    gRPC's "Stream removed (recvmsg:Connection reset by peer" (the node,
+    2026-12-23 18:19-18:22Z, eight deaths of Nemotron's backend, read by
+    München). A deferral like any busy answer, and evidence against every
+    document in the request: each is marked, its next request is sent alone,
+    and one that kills the backend alone is blamed (app/engines/encoder_gate.py,
+    docs/notes/backend-recovery.md R5). A request that reaches a backend
+    already dead ("Error while dialing ... connect:") is NOT this: it says
+    nothing of its documents."""
+
+
+#: what LocalAI's answer says when the backend died under the request
+DIED_UNDER_REQUEST = "Stream removed (recvmsg:Connection reset by peer"
+
+
 #: the encoder-use row is rewritten at most this often per (server, model)
 #: in this process: a search's query embed and a worker's batches are
 #: seconds apart, and the sweep reads it once a minute
@@ -421,8 +437,11 @@ def _post(recipe: "collections_mod.EmbedRecipe", url: str, *, timeout: float, **
     `EndpointTimedOut`, never a bare httpx error a caller could put on a
     document. (A connect timeout already reads as the endpoint's.) An
     answer, whatever its status, marks the model used (`_touch`)."""
+    from . import encoder_gate
     try:
-        response = httpc.post(url, timeout=timeout, **kw)
+        # alone, for a document whose request a backend died under (R5)
+        with encoder_gate.request((str(recipe.url or ""), str(recipe.model or ""))):
+            response = httpc.post(url, timeout=timeout, **kw)
     except (httpx.ReadTimeout, httpx.WriteTimeout) as e:
         raise EndpointTimedOut(
             f"the encoder at {recipe.url} did not answer within {timeout:.0f} s "
@@ -506,6 +525,11 @@ def _endpoint_error(recipe: "collections_mod.EmbedRecipe", response) -> Endpoint
         return EndpointNoRoom(
             f"embed server HTTP {status}: {detail} — the card behind {recipe.url} has no room "
             f"now; the batch is deferred, its documents untouched", status)
+    if status >= 500 and DIED_UNDER_REQUEST in body:
+        return EndpointDied(
+            f"embed server HTTP {status}: {detail} — the backend behind {recipe.url} died "
+            f"under this request; the batch is deferred, and its documents are asked alone "
+            f"next", status)
     if status in BUSY_STATUS or status >= 500:
         return EndpointBusy(
             f"embed server HTTP {status}: {detail} — the endpoint {recipe.url} is "

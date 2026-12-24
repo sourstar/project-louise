@@ -34,6 +34,9 @@ from dataclasses import dataclass
 #: Timeouts on one document, with the endpoint answering others in between,
 #: before the document is blamed with an error.
 BLAME_AFTER = 3
+#: Lone deaths of its backend under one document, each after the endpoint
+#: answered another document, before the document is blamed (R5)
+KILLS_TO_BLAME = 2
 #: How long a timed-out document is passed over when the endpoint answers
 #: nobody meanwhile — then asked again (a timeout then puts nothing on it).
 COOL_S = 600.0
@@ -53,6 +56,9 @@ class _Mark:
     count: int          # timeouts the endpoint's answers to others put on it
     answered: int       # the endpoint's answers when this timeout happened
     at: float           # monotonic
+    #: "timeout", or "died": the backend died under its request, so its next
+    #: request is sent alone (app/engines/encoder_gate.py, R5)
+    kind: str = "timeout"
 
 
 _lock = threading.Lock()
@@ -105,7 +111,9 @@ def timed_out(endpoint: Endpoint, place: str, uid: str, *, now: float | None = N
             count = before.count
         if count >= BLAME_AFTER:
             return count
-        _marks[key] = _Mark(endpoint, count, served, now)
+        # a document a backend died under is asked alone until it answers
+        held_kind = "died" if before is not None and before.kind == "died" else "timeout"
+        _marks[key] = _Mark(endpoint, count, served, now, held_kind)
         while len(_marks) > MAX_MARKS:
             del _marks[next(iter(_marks))]
         return count
@@ -119,6 +127,41 @@ def passed_over(place: str, uid: str, *, now: float | None = None) -> bool:
         return False
     now = time.monotonic() if now is None else now
     return _answered.get(mark.endpoint, 0) == mark.answered and now - mark.at < COOL_S
+
+
+def died(endpoint: Endpoint, place: str, uid: str, *, alone: bool,
+         now: float | None = None) -> int:
+    """The backend died under a request of this document (`embeddings.EndpointDied`,
+    docs/notes/backend-recovery.md R5); return the deaths that stand against it.
+
+    A death in a shared request (a batch, other requests in flight) says nothing
+    of which document killed it: it only MARKS the document, whose next request
+    is sent alone (`lone_needed`, app/engines/encoder_gate.py), once the endpoint
+    has answered someone else (`passed_over`). Only a LONE death counts, and only
+    one after the endpoint answered another document since the mark: a backend
+    dead for everyone blames no one. At KILLS_TO_BLAME the caller blames it."""
+    now = time.monotonic() if now is None else now
+    key = (place, uid)
+    with _lock:
+        served = _answered.get(endpoint, 0)
+        before = _marks.pop(key, None)
+        if before is None or before.endpoint != endpoint or before.kind != "died":
+            count = 1 if alone and before is not None and served > before.answered else 0
+        else:
+            count = before.count + (1 if alone and served > before.answered else 0)
+        if count >= KILLS_TO_BLAME:
+            return count
+        _marks[key] = _Mark(endpoint, count, served, now, "died")
+        while len(_marks) > MAX_MARKS:
+            del _marks[next(iter(_marks))]
+        return count
+
+
+def lone_needed(place: str, uid: str) -> bool:
+    """Is this document to be asked alone: a backend died under its request,
+    and it has not been answered since?"""
+    mark = _marks.get((place, uid))
+    return mark is not None and mark.kind == "died"
 
 
 def waiting(place: str) -> int:
