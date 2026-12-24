@@ -375,6 +375,16 @@ class LouvreSource:
     #: `main_only`): every picture is held and shown, the first that is no rendition embedded
     FIGURES_EMBEDDED = "main"
 
+    def held_unit(self, path: Path, line: dict):
+        """RAGE's held unit, unchanged (app/rage/unit_parts.py; operator,
+        2026-12-24): the line built from this unit is taken where its JSON
+        hashes to the line's `origin_hash`, each image it names is held at
+        the size the line records, and its degraded mark says the same —
+        no image read. `judged(...).plates` names each carried plate."""
+        from app.rage import unit_parts
+        return unit_parts.judged(line, path, origin_hash=origin_hash,
+                                 names=lambda data: {seq: p.name for seq, p in enumerate(acquire_louvre.picture_names(json.loads(data)))})
+
     def renditions(self, record: dict) -> set[int]:
         """The `seq` of each figure that is a SMALLER SIZE of another: the
         Louvre's `urlThumbnail` of each picture (role "thumbnail"). Shown as

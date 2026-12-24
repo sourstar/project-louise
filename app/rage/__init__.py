@@ -34,6 +34,8 @@ is built once, and a second copy is a defect", `scan`):
 - `degraded` — a unit its origin cannot give whole, and `ask_again`, the
   manual trigger that asks for what was held back;
 - `figures` — what every collection does with the images of its origin;
+- `unit_parts` — a unit that is one file and the parts beside it: a held line is
+  taken while its file is unchanged by content and each part at its recorded size;
 - `origin_only` — content a collection may fetch and hold, never hand to a peer;
 - `family` — a collection's sisters and daughters, for what applies to all;
 - `fetch_progress`, `read_progress` — the fetch bar of an origin whose
