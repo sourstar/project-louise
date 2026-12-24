@@ -584,12 +584,25 @@ are the ones that have drifted; prefer to add a test when you touch them.
   object whose row moved stayed left out), and an inode number is reused.
   Size and mtime may only decide WHEN to look again, or key a cache of
   something derived whose stale hit is verified or harmless — never whether
-  the content changed. *Enforced: review; the scan cursor by test
+  the content changed. Amended 2026-12-24 (operator, "A", through München,
+  confirmed in the architecture session): a part of a unit whose own file
+  is unchanged by content is judged by its size (the Met's held figures,
+  e1b4cc8e: "This problem has already been solved in the past without
+  reloading"). *Enforced: review; the scan cursor by test
   (`tests/test_scan_cursor_content.py`, `tests/test_scan_unit_bounded.py`;
   operator, 2026-12-09, A); the discovery gate by test
   (`tests/test_rage_scan.py`, `tests/test_rage_scan_rules.py`); the existing size-and-mtime keys
   (app/engines/collections.py, app/hold/origin_run.py, app/plugins/*/source.py and
   others) are audited against it as they are touched.*
+- **A PASS DOES NOT REPEAT WORK IT HAS ALREADY DONE** (operator,
+  2026-12-24: "Implement a cursor: avoid repetitive operations if the cost
+  is small (i.e. implementing a cursor), anyway a rescan can be manually
+  triggered"; "Make it an implementation rule"). Where a cursor or a
+  bookmark that avoids repeating work costs little, the pass keeps one and
+  resumes from it; what it skips is judged by content (the rule below), and
+  a full rescan stays available by hand. *Enforced: review; the figures
+  pass by test (`state/figure-cursor.json`, `hold figures embed --rescan`,
+  tests/hold/test_figure_embed.py).*
 - Telemetry is published by someone other than the thread doing the work.
 - **A COUNT TRAVELS WITH THE TIME IT WAS TRUE** (operator, 2026-12-08:
   "Fix it at the architecture level", after wikidata's card said
