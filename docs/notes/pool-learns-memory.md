@@ -82,6 +82,42 @@ written, nothing is reported and nothing is learned.
   it at least doubles. Each names the collection, the kind and the parts it
   was learned from.
 
+## 3a. Amended 2026-12-24: a part's own rise, not rows × the largest row
+
+**What went wrong.** On the node, 2026-12-24 04:25Z, wikipedia's fts learned "1383 MiB a row, learned from
+8 parts (the largest rise 1,450,119,168 bytes a row)". From then on every fts part of 22 rows reserved
+22 × 1383 MiB, about 30 GB. That never fits, so wikipedia's fts was deferred every 8 minutes and made no
+progress for over an hour (München, the second production reading). One row's rise was multiplied by
+rows that do not rise like it. §2's bound (rows × the largest rise) is true, but it is the whole pool
+whenever the rows are uneven: the very reason §3 already gave for leaving EUR-Lex out.
+
+**What is measured now.** The child reports two things per part:
+- the largest rise of a row (P), as before;
+- the PART's own rise: the largest VmHWM over its rows, less the RSS at the part's start. That is what the
+  part really needed in that child.
+
+**What is learned.** Per (manifest path, kind):
+- P_max, the largest row rise ever reported;
+- A_max, the largest part rise per row (the part's rise ÷ its rows);
+- the number of parts.
+
+Both only rise. A report without a part's rise (an older child) counts as rows × its largest row, which
+is the old bound, so nothing reserves less than it would have.
+
+**What is reserved for a part of n rows:** max(n × A_max, P_max), both rounded up to a MiB, plus the read
+cache. A declared per-row figure still reserves n × itself if that is larger.
+- One heavy row in a part is covered by P_max.
+- Rows that accumulate are covered by n × A_max.
+- The 1.45 GB row of 04:25Z would now reserve about 1.4 GB for a part of 22 rows, not 30 GB.
+
+**What still guards it.** The admission is unchanged: within the budget, and within the cgroup's measured
+working set under ADMIT_FRACTION. A part whose rows are heavier than every part seen before is held by
+that measured side, as §3 says. The OOM hold rule is unchanged.
+
+**The standard.** This is the Vertical Pod Autoscaler's recommendation taken per container, a part's own
+observed peak, rather than a per-row worst case multiplied out. A_max is that peak normalised by the
+part's rows, because parts here vary in rows and pods do not.
+
 ## 4. Not persisted, on purpose
 
 A restart learns again. Until 8 parts have reported, parts reserve today's

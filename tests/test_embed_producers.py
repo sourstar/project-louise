@@ -356,6 +356,7 @@ def test_a_producer_reads_the_nodes_mode_itself_not_only_the_main_loops_flag(tmp
         assert worker._embedding_stands_down()
         monkeypatch.setattr(node_state, "worker_state", lambda con=None: "running")
         monkeypatch.setattr(node_state, "runs", lambda state, activity: state == "running")
+        worker._stands_down_read = None         # the read's second has passed
         assert not worker._embedding_stands_down()
     finally:
         threads = [t for t, _ in worker._embed_producers.values()]
@@ -463,3 +464,29 @@ def test_a_producer_held_by_its_tables_first_index_build_says_so(tmp_path, monke
         vector_index._rewriting.discard(str(c.lance_dir))
     assert _idle_lines(con) == [("embedding idle: its vector table is being rewritten (a compaction, "
                                  "or its first index build): writers stand down until it ends")]
+
+
+def test_a_stream_reads_the_nodes_mode_at_most_once_a_second(monkeypatch):
+    """wikidata's stream opened node.sqlite and ran its schema before every
+    document it submitted: 4 of 10 py-spy samples (München, 2026-12-24). The
+    mode is read at most every STANDS_DOWN_READ_S; a pause is seen within it,
+    the main loop's own flags at once."""
+    from app.store import node_state
+    reads = []
+    state = ["running"]
+    monkeypatch.setattr(node_state, "worker_state", lambda con=None: reads.append(1) or state[0])
+    monkeypatch.setattr(config, "STANDS_DOWN_READ_S", 1.0)
+    for i in range(1000):
+        assert not worker._embedding_stands_down(now=100.0 + i * 0.0005)
+    assert len(reads) == 1, "one read for a thousand documents within the second"
+    state[0] = "paused"
+    assert not worker._embedding_stands_down(now=100.9), "within the second: the last read"
+    assert worker._embedding_stands_down(now=101.0), "the next second: read again, paused"
+    assert len(reads) == 2
+    worker_shared._paused.set()
+    try:
+        state[0] = "running"
+        assert worker._embedding_stands_down(now=101.1), "the main loop's flag, at once"
+    finally:
+        worker_shared._paused.clear()
+

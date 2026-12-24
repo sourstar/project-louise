@@ -258,6 +258,36 @@ def test_run_ticks_flushes_and_writes_what_is_left_on_stop(tmp_path, monkeypatch
     assert not t.is_alive() and _lines(tmp_path), "the final flush wrote the pending seconds"
 
 
+def test_a_slow_probe_never_stops_the_beat(tmp_path, monkeypatch):
+    """The node, 2026-12-24 04:20-04:30Z: 265 of 600 seconds kept, 41 gaps
+    over 5 s, about one a flush. The flush asked the GPU probe on the tick's
+    thread. Now the beat goes on while a flush waits on the probe."""
+    monkeypatch.setattr(cr, "TICK_S", 0.02)
+    monkeypatch.setattr(cr, "FLUSH_S", 0.05)
+    fake = Fake()
+    ticks: list[float] = []
+    release = threading.Event()
+
+    def slow_fetch(url, since):
+        release.wait(0.6)                       # a probe that takes its time
+        return fake.fetch(url, since)
+
+    rec = cr.CardRecorder("u", tmp_path, gates=fake.gates, feeders=fake.feeders,
+                          claim=lambda: False, fetch=slow_fetch)
+    real_tick = rec.tick
+    monkeypatch.setattr(rec, "tick", lambda: ticks.append(time.monotonic()) or real_tick())
+    stop = threading.Event()
+    t = threading.Thread(target=rec.run, args=(stop,))
+    t.start()
+    time.sleep(0.5)
+    stop.set()
+    release.set()
+    t.join(10)
+    assert not t.is_alive()
+    gaps = [b - a for a, b in zip(ticks, ticks[1:])]
+    assert len(ticks) >= 15 and max(gaps) < 0.2, (len(ticks), max(gaps))
+
+
 # ---------------------------------------------------------------- reading it
 
 def _row(t: int, busy: float | None, *, q: int = 0, backlog: int = 1, served: float = 0.0):

@@ -1302,7 +1302,12 @@ def _sync_pipeline_threads(all_collections) -> None:
 _embed_producers: dict[str, tuple[threading.Thread, threading.Event]] = {}
 
 
-def _embedding_stands_down() -> bool:
+#: the node's mode as an embed stream last read it: (monotonic when, stands down)
+_stands_down_read: tuple[float, bool] | None = None
+_stands_down_lock = threading.Lock()
+
+
+def _embedding_stands_down(now: float | None = None) -> bool:
     """THE NODE'S MODE, READ BY THE PRODUCER ITSELF (München, 2026-12-02:
     the node paused, wikidata's producer selected 130 documents and deferred
     65 every 6 s, 73+ times, "0 texts in 0 request(s)"). `_paused` and
@@ -1310,12 +1315,25 @@ def _embedding_stands_down() -> bool:
     holds back; the producer asks the one table every gate asks
     (node_state.runs: the run mode, the network choice, the profile).
     Unreadable: it stands down, as everywhere."""
+    global _stands_down_read
     if worker_shared._paused.is_set() or worker_shared._acquire_only.is_set():
         return True
-    try:
-        return not node_state.runs(node_state.worker_state(), node_state.EMBED)
-    except Exception:   # noqa: BLE001 — an unreadable state runs nothing
-        return True
+    # read at most every STANDS_DOWN_READ_S, by every stream of the process
+    # (a TTL cache): the stream asks before each document it submits
+    now = time.monotonic() if now is None else now
+    got = _stands_down_read
+    if got is not None and 0 <= now - got[0] < config.STANDS_DOWN_READ_S:
+        return got[1]
+    with _stands_down_lock:
+        got = _stands_down_read
+        if got is not None and 0 <= now - got[0] < config.STANDS_DOWN_READ_S:
+            return got[1]
+        try:
+            down = not node_state.runs(node_state.worker_state(), node_state.EMBED)
+        except Exception:   # noqa: BLE001 — an unreadable state runs nothing
+            down = True
+        _stands_down_read = (now, down)
+        return down
 
 
 def _producer_step(con, collection) -> bool:
