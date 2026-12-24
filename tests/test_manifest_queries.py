@@ -56,7 +56,7 @@ PAGE_CORPUS_TODAY = 1
 #: statements it held, and dividing a module adds none — six files of it
 #: have SQL where one had, and the debt is not six times the worker's.
 OUTSIDE_THE_STORE_TODAY = 61
-UNNAMED_TODAY = 211
+UNNAMED_TODAY = 210
 
 
 @pytest.fixture(scope="module")

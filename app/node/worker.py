@@ -465,6 +465,12 @@ def _execute_step(con, collection, stage, row) -> bool:
         return noted.did
 
 
+def _blame(con, uid: str, error: str) -> None:
+    """The error is the document's own: written on it, one more retry."""
+    con.execute("UPDATE documents SET retries=retries+1, error=?, updated_at=? WHERE uid=?",
+                (error[:500], int(time.time()), uid))
+
+
 def _lone_step(collection, stage, row):
     """A document a backend died under is embedded ALONE (app/engines/encoder_gate.py, R5)."""
     import contextlib
@@ -625,9 +631,7 @@ def _run_step(con, collection, stage, row) -> bool:
                              f"({n} of {encoder_timeouts.KILLS_TO_BLAME} lone deaths)", row["uid"])
                 return False
             blame = worker_deferrals._died_blame(dead, n)
-            con.execute(
-                "UPDATE documents SET retries=retries+1, error=?, updated_at=? WHERE uid=?",
-                (f"{stage}: {blame}"[:500], int(time.time()), row["uid"]))
+            _blame(con, row["uid"], f"{stage}: {blame}")
             db.log_event(con, "error", stage, blame, row["uid"])
             return True
         timeout = worker_deferrals.endpoint_timed_out(e) if stage == "embed" else None
@@ -646,9 +650,7 @@ def _run_step(con, collection, stage, row) -> bool:
                              f"{stage} deferred — {timeout}", row["uid"])
                 return False
             blame = worker_deferrals._timeout_blame(timeout, n)
-            con.execute(
-                "UPDATE documents SET retries=retries+1, error=?, updated_at=? WHERE uid=?",
-                (f"{stage}: {blame}"[:500], int(time.time()), row["uid"]))
+            _blame(con, row["uid"], f"{stage}: {blame}")
             db.log_event(con, "error", stage, blame, row["uid"])
             return True
         if worker_deferrals.endpoint_misconfigured(e):
@@ -729,10 +731,7 @@ def _run_step(con, collection, stage, row) -> bool:
                          f"not indexable: {e}", failed)
             return True
         missing = origin_missing.path_of(e)
-        con.execute(
-            "UPDATE documents SET retries=retries+1, error=?, updated_at=? WHERE uid=?",
-            (f"{stage}: {origin_missing.message(missing) if missing else e}"[:500],
-             int(time.time()), failed))
+        _blame(con, failed, f"{stage}: {origin_missing.message(missing) if missing else e}")
         if missing:
             worker_deferrals._say_origin_missing(con, collection, stage, missing)
         db.log_event(con, "error", stage, f"{type(e).__name__}: {e}", failed)

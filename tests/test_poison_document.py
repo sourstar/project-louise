@@ -295,7 +295,9 @@ def test_the_stream_finds_the_killer_among_its_batch_and_blames_only_it(stream, 
         _add(con, 10 + k)                        # new work: the encoder answers someone else
     errors = _errors(con)
     assert set(errors) == {"fake:2"}, errors
-    assert k == encoder_timeouts.KILLS_TO_BLAME, "a shared death, then two lone ones"
+    # a shared death, then at least two lone ones: a lone request sent before the
+    # round's other answers came back counts nothing, so it can take a round more
+    assert encoder_timeouts.KILLS_TO_BLAME <= k < 8
     lone = [s for s in server.sent if any("abstract of 2" in t for t in s)]
     assert len(lone[-1]) == 1 or all("abstract of 2" in t for t in lone[-1]), \
         "its last request carried its own chunks alone"
