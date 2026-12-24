@@ -999,3 +999,45 @@ def test_0022_returns_the_backend_s_count_as_usage_and_adds_no_tokenizer():
     assert touched and all(f.startswith("core/") and f.endswith(".go") for f in touched), touched
     assert "No tokenizer is added; the counts come from the backend." in text
 
+
+# A load's hold of the card gate is bounded (the operator's "4", 2026-12-23; docs/notes/backend-recovery.md R1): the
+# usage server plus 0023, a candidate. Nemotron's 9th load hung in LoadModel and held the card for 85 min.
+SERVER_RECOVERY = PATCHES / "v520" / "server-recovery.series"
+SERVER_0023 = "v520/server/0023-fix-model-a-load-s-hold-of-the-card-gate-is-bounded.patch"
+
+
+def test_the_recovery_server_is_the_usage_server_plus_0023():
+    usage, recovery = _lines(SERVER_USAGE), _lines(SERVER_RECOVERY)
+    assert recovery[0] == usage[0] == BASE
+    assert recovery[1] == usage[1] + [SERVER_0023]
+    header = " ".join(SERVER_RECOVERY.read_text(encoding="utf-8").replace("\n# ", " ").split())
+    assert "A CANDIDATE" in header and "The tree after 0023 is 5cbd0999." in header
+    assert "| P1 + 22 | `5cbd0999` (`8ed4caee` before 0023) |" in README
+    text = (PATCHES / SERVER_0023).read_text(encoding="utf-8")
+    assert text.startswith("From 0000000000000000000000000000000000000000 ")
+    message = text[:text.index("\n---\n")]
+    assert not re.search(r"^(Signed-off-by|Co-Authored-By):", message, re.MULTILINE | re.IGNORECASE)
+    assert "Assisted-by: Claude Code" in message
+    body = text[text.index("\n\n"):].replace("Assisted-by: Claude Code", "")
+    for word in PRIVATE:
+        assert word not in body, word
+
+
+def test_0023_ends_a_load_that_holds_the_gate_past_its_bound():
+    code = _added_code(PATCHES / SERVER_0023)
+    for said in ('const CardLoadHoldEnv = "LOCALAI_CARD_LOAD_HOLD"',
+                 "const defaultCardLoadHold = 5 * time.Minute",
+                 "func (ml *ModelLoader) loadHoldContext(ctx context.Context) (context.Context, context.CancelFunc, time.Duration) {",
+                 "loadCtx, endHold, bound := ml.loadHoldContext(detachedLoadContext(o.context))",
+                 "if bound > 0 && errors.Is(loadCtx.Err(), context.DeadlineExceeded) {",
+                 "ml.stopLoadProcess(client, modelID)"):
+        assert said in code, said
+    text = (PATCHES / SERVER_0023).read_text(encoding="utf-8")
+    # its spec runs the real spawn path, and the VRAM page says what changed (LocalAI's docs-with-code rule)
+    assert "pkg/model/card_gate_hold_internal_test.go" in text
+    assert "is ended at the hold bound, its backend stopped and the gate given back" in text
+    assert "+- **The card gate's hold (`LOCALAI_CARD_LOAD_HOLD`" in text
+    touched = set(re.findall(r"(?m)^diff --git a/(\S+) b/", text))
+    assert touched == {"pkg/model/card_gate.go", "pkg/model/initializers.go",
+                       "pkg/model/card_gate_hold_internal_test.go", "docs/content/models/vram-management.md"}
+

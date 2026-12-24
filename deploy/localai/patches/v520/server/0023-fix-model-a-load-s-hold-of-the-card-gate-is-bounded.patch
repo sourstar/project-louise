@@ -1,0 +1,279 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 00:01:08 +0000
+Subject: [PATCH] fix(model): a load's hold of the card gate is bounded
+
+The card gate (0019) bounds how long a load waits FOR the gate
+(LOCALAI_CARD_LOAD_WAIT), but nothing bounded how long it HOLDS it. A load
+holds the gate from before its backend starts until the backend's
+LoadModel answers, and LoadModel ran in a context with no deadline. A
+backend that hung in its load therefore held every other model's requests
+behind it for as long as it hung. On a node this was 74 minutes: an
+embedding backend that had crashed eight times hung in its ninth load,
+and the process had to be killed by hand.
+
+LoadModel now runs, under the card gate, in a context ended at
+LOCALAI_CARD_LOAD_HOLD: a duration, 5m unset, 0 unbounded. A LoadModel
+that has not answered by then is logged at error with the time held, its
+backend process is stopped, and the load fails like any failed load (the
+loader's cooldown applies). The deferred release then gives the gate back.
+A load that answers in time is unchanged, and so is everything with the
+gate off.
+
+Tests: three specs run the real spawn path, with a stand-in process and
+the backend served in the test.
+- A LoadModel that never answers is ended at the bound, nothing is
+  loaded, and a request takes the gate at once. Without this change the
+  spec hangs until the test's 40 s timeout.
+- With the hold left unbounded, the load waits for its answer.
+- The variable's parsing.
+pkg/model under -race: ok; go vet clean.
+
+Assisted-by: Claude Code
+---
+ docs/content/models/vram-management.md    |   6 ++
+ pkg/model/card_gate.go                    |  47 +++++++++-
+ pkg/model/card_gate_hold_internal_test.go | 106 ++++++++++++++++++++++
+ pkg/model/initializers.go                 |  15 ++-
+ 4 files changed, 171 insertions(+), 3 deletions(-)
+ create mode 100644 pkg/model/card_gate_hold_internal_test.go
+
+diff --git a/docs/content/models/vram-management.md b/docs/content/models/vram-management.md
+index a583c77d5..523d1fbd2 100644
+--- a/docs/content/models/vram-management.md
++++ b/docs/content/models/vram-management.md
+@@ -212,6 +212,12 @@ your hardware (`vram-heavy`, `gpu-1`, `large-context`, ...).
+   failed) refuses the load with `no_room_on_device` (503 with
+   `Retry-After`), nothing started. A busy member does not hold the load for
+   the retry window: the gate's own wait ends when it is idle.
++- **The card gate's hold (`LOCALAI_CARD_LOAD_HOLD`, 5m unset, `0` unbounded)**:
++  a load holds the gate until its backend's `LoadModel` answers, and every
++  other model's requests wait behind it meanwhile. A `LoadModel` that has not
++  answered within this bound is ended: its backend process is stopped, the
++  gate is released and the load fails as any failed load does (its cooldown
++  applies). A backend that hangs in its load no longer holds the card.
+ 
+ The groups a load is judged by are those the model configurations declare
+ at that load: a group added or changed by editing a model's file, reloading
+diff --git a/pkg/model/card_gate.go b/pkg/model/card_gate.go
+index 7daedacdd..ba331bb8d 100644
+--- a/pkg/model/card_gate.go
++++ b/pkg/model/card_gate.go
+@@ -49,6 +49,18 @@ const CardLoadWaitEnv = "LOCALAI_CARD_LOAD_WAIT"
+ 
+ const defaultCardLoadWait = 5 * time.Minute
+ 
++// CardLoadHoldEnv bounds how long a load may HOLD the card gate: a backend's
++// LoadModel that has not answered within it is ended, its process stopped and
++// the gate released, as a failed load (the loader's cooldown applies). The wait
++// above bounds a load waiting FOR the gate; nothing bounded the hold, so a
++// LoadModel that hung held every other model's requests behind it for as long
++// as it hung (a Nemotron load, 2026-12-23: 74 min, ended by hand). A duration,
++// 5m unset (twice the slowest load bound measured on a B70 host, 145 s);
++// 0 leaves the hold unbounded.
++const CardLoadHoldEnv = "LOCALAI_CARD_LOAD_HOLD"
++
++const defaultCardLoadHold = 5 * time.Minute
++
+ // cardGateUnits is the requests the gate admits at once: without a limit in
+ // practice. A load takes them all.
+ const cardGateUnits int64 = 1 << 40
+@@ -56,6 +68,8 @@ const cardGateUnits int64 = 1 << 40
+ type cardGate struct {
+ 	units *semaphore.Weighted
+ 	wait  time.Duration
++	// hold bounds a load's LoadModel while it holds the gate; 0, unbounded
++	hold time.Duration
+ }
+ 
+ // newCardGate is the gate loads wait at for no longer than wait; nil, no gate,
+@@ -64,7 +78,7 @@ func newCardGate(wait time.Duration) *cardGate {
+ 	if wait <= 0 {
+ 		return nil
+ 	}
+-	return &cardGate{units: semaphore.NewWeighted(cardGateUnits), wait: wait}
++	return &cardGate{units: semaphore.NewWeighted(cardGateUnits), wait: wait, hold: defaultCardLoadHold}
+ }
+ 
+ // cardLoadWaitFrom reads CardLoadWaitEnv's value: unset is the default, and a
+@@ -82,8 +96,37 @@ func cardLoadWaitFrom(value string) time.Duration {
+ 	return wait
+ }
+ 
++// cardLoadHoldFrom reads CardLoadHoldEnv's value as cardLoadWaitFrom reads its own.
++func cardLoadHoldFrom(value string) time.Duration {
++	if value == "" {
++		return defaultCardLoadHold
++	}
++	hold, err := time.ParseDuration(value)
++	if err != nil || hold < 0 {
++		xlog.Warn("Not a duration; a load's hold of the card gate is bounded as by default",
++			"variable", CardLoadHoldEnv, "value", value, "default", defaultCardLoadHold)
++		return defaultCardLoadHold
++	}
++	return hold
++}
++
+ func cardGateFromEnv() *cardGate {
+-	return newCardGate(cardLoadWaitFrom(os.Getenv(CardLoadWaitEnv)))
++	g := newCardGate(cardLoadWaitFrom(os.Getenv(CardLoadWaitEnv)))
++	if g != nil {
++		g.hold = cardLoadHoldFrom(os.Getenv(CardLoadHoldEnv))
++	}
++	return g
++}
++
++// loadHoldContext is the context a backend's LoadModel runs in while its load
++// holds the card gate: ctx ended at the gate's hold bound, and the bound, 0 for
++// none (no gate, or a hold left unbounded).
++func (ml *ModelLoader) loadHoldContext(ctx context.Context) (context.Context, context.CancelFunc, time.Duration) {
++	if ml.card == nil || ml.card.hold <= 0 {
++		return ctx, func() {}, 0
++	}
++	held, cancel := context.WithTimeout(ctx, ml.card.hold)
++	return held, cancel, ml.card.hold
+ }
+ 
+ // request waits while a load holds the gate or waits for it, then counts one
+diff --git a/pkg/model/card_gate_hold_internal_test.go b/pkg/model/card_gate_hold_internal_test.go
+new file mode 100644
+index 000000000..7a8d475f2
+--- /dev/null
++++ b/pkg/model/card_gate_hold_internal_test.go
+@@ -0,0 +1,106 @@
++//go:build !windows
++
++package model
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++	"time"
++
++	"github.com/mudler/LocalAI/pkg/system"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++// A load holds the card gate until its LoadModel answers. One that never
++// answers held every other model's requests behind it for as long as it hung
++// (a Nemotron load, 2026-12-23: 74 min, ended by hand), because the gate's
++// bound was on the wait FOR it, not on the hold.
++var _ = Describe("A load that holds the card gate", func() {
++	const model = "encoder-hung"
++	ctx := context.Background()
++
++	var (
++		ml       *ModelLoader
++		launcher *servingLauncher
++		backend  *heldBackend
++	)
++
++	BeforeEach(func() {
++		dir := GinkgoT().TempDir()
++		script := filepath.Join(dir, "run.sh")
++		Expect(os.WriteFile(script, []byte("#!/bin/sh\nexec sleep 300\n"), 0o700)).To(Succeed())
++
++		backend = newHeldBackend()
++		close(backend.ready) // it starts and answers its health check; its LoadModel never answers
++		launcher = &servingLauncher{inner: backendProcessLauncher, backends: map[string]*heldBackend{model: backend}}
++		previous := backendProcessLauncher
++		backendProcessLauncher = launcher
++
++		state, err := system.GetSystemState(system.WithModelPath(dir))
++		Expect(err).ToNot(HaveOccurred())
++		ml = NewModelLoader(state)
++		ml.card = newCardGate(time.Minute)
++		ml.SetExternalBackend("held", script)
++
++		DeferCleanup(func() {
++			select {
++			case <-backend.loaded:
++			default:
++				close(backend.loaded)
++			}
++			_ = ml.StopAllGRPC()
++			launcher.stop()
++			backendProcessLauncher = previous
++		})
++	})
++
++	load := func() error {
++		_, err := ml.Load(
++			WithContext(ctx),
++			WithModelID(model),
++			WithModel(model+".gguf"),
++			WithBackendString("held"),
++			WithGRPCAttempts(1),
++			WithGRPCAttemptsDelay(0),
++		)
++		return err
++	}
++
++	It("is ended at the hold bound, its backend stopped and the gate given back", func() {
++		ml.card.hold = 300 * time.Millisecond
++		began := time.Now()
++		err := load()
++		Expect(err).To(HaveOccurred())
++		Expect(err.Error()).To(ContainSubstring(CardLoadHoldEnv))
++		Expect(time.Since(began)).To(BeNumerically("<", 10*time.Second))
++
++		Expect(ml.CheckIsLoaded(model)).To(BeNil(), "a load ended at the bound is no loaded model")
++		// the gate is free: a request takes it at once
++		short, cancel := context.WithTimeout(ctx, time.Second)
++		defer cancel()
++		release, err := ml.card.request(short)
++		Expect(err).ToNot(HaveOccurred(), "nothing holds the gate after the bound")
++		release()
++	})
++
++	It("waits for its LoadModel as long as it takes when the hold is left unbounded", func() {
++		ml.card.hold = 0
++		done := make(chan error, 1)
++		go func() { done <- load() }()
++		Eventually(backend.loadAt, 5*time.Second).Should(BeClosed())
++		Consistently(done, 500*time.Millisecond).ShouldNot(Receive())
++		close(backend.loaded)
++		Eventually(done, 5*time.Second).Should(Receive(BeNil()))
++	})
++
++	It("reads its bound from LOCALAI_CARD_LOAD_HOLD", func() {
++		Expect(cardLoadHoldFrom("")).To(Equal(defaultCardLoadHold))
++		Expect(cardLoadHoldFrom("90s")).To(Equal(90 * time.Second))
++		Expect(cardLoadHoldFrom("0")).To(Equal(time.Duration(0)))
++		Expect(cardLoadHoldFrom("soon")).To(Equal(defaultCardLoadHold))
++		Expect(newCardGate(time.Minute).hold).To(Equal(defaultCardLoadHold))
++	})
++})
+diff --git a/pkg/model/initializers.go b/pkg/model/initializers.go
+index a9224bdf6..3497b14ab 100644
+--- a/pkg/model/initializers.go
++++ b/pkg/model/initializers.go
+@@ -284,8 +284,21 @@ func (ml *ModelLoader) spawnGRPCModel(backend, uri string, o *Options, modelID,
+ 
+ 	xlog.Debug("GRPC: Loading model", "modelID", modelID, "backend", backend)
+ 
+-	res, err := client.GRPC(o.parallelRequests, ml.wd).LoadModel(detachedLoadContext(o.context), options)
++	// A load holds the card gate until LoadModel answers, so it answers within
++	// the gate's hold bound or is ended (CardLoadHoldEnv): its process stopped,
++	// the gate released by the deferred release above, a failed load.
++	loadCtx, endHold, bound := ml.loadHoldContext(detachedLoadContext(o.context))
++	defer endHold()
++	began := time.Now()
++	res, err := client.GRPC(o.parallelRequests, ml.wd).LoadModel(loadCtx, options)
+ 	if err != nil {
++		if bound > 0 && errors.Is(loadCtx.Err(), context.DeadlineExceeded) {
++			xlog.Error("A load held the card gate past its bound: its backend is stopped and the gate released",
++				"model", modelID, "held", time.Since(began).Round(time.Millisecond), "bound", bound, "variable", CardLoadHoldEnv)
++			ml.stopLoadProcess(client, modelID)
++			return nil, fmt.Errorf("could not load model: its LoadModel did not answer within %s while it held the card gate (%s), so its backend was stopped: %w",
++				bound, CardLoadHoldEnv, err)
++		}
+ 		ml.stopLoadProcess(client, modelID)
+ 		return nil, outdatedBackend(backend, fmt.Errorf("could not load model: %w", err))
+ 	}
+-- 
+2.43.0
+

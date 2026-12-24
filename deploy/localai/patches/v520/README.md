@@ -782,3 +782,36 @@ q8-dnn `sycl_f16-d98d0d17069f` (built as `276c6daa661e`), overflow `sycl_f16-4cd
 `sycl_f16-7c0cf18bfc22` (`17443616ab5e`), fa-bucket `sycl_f16-b00ee13ac49d` (`ff7e15f1e2d0`), nemo35-rerank
 `sycl_f16-c8c02a914ce6` (`9af7dde4f77e`). The staged Nemotron 3.5 reranker entry runs on the one engine.
 A new patch is appended to `../series`; a candidate is a copy of it plus the patch, never a series of its own.
+
+## A load's hold of the card gate is bounded: server 0023 (a candidate, 2026-12-23)
+
+The operator's "4" (docs/notes/backend-recovery.md, R1). The card gate (0019) bounds how long a load waits FOR the
+gate, and nothing bounded how long it HOLDS it: LoadModel ran with no deadline. Nemotron's ninth load hung in its
+LoadModel (2026-12-23 18:22Z) and held every other model's requests behind it until it was killed by hand at 19:47Z.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| server (`server-recovery.series`) | the same | P1 + 22 | `5cbd0999` (`8ed4caee` before 0023) |
+
+| commit | what it does |
+|---|---|
+| server `0023` | Under the card gate, a backend's LoadModel runs in a context ended at `LOCALAI_CARD_LOAD_HOLD` (5m unset, `0` unbounded). Past it the load is logged at error with the time held, its backend process is stopped, and the load fails as any failed load does (the loader's cooldown applies); the deferred release gives the gate back. A load that answers in time, and everything with the gate off, are unchanged. No backend, proto or model file is touched: no run and no space changes. |
+
+Not needed, because upstream already has them (the note's R2 and R3):
+- one load per model: the loader's loading-coalesce map and its failure cooldown (`pkg/model/loader.go`
+  `loadModel`) already make concurrent loads of one model a single one, and a failed load a cooldown;
+- a live process dropped from tracking: 0021 tracks a spawned backend again once its LoadModel answers, and with
+  0023 a LoadModel that never answers is ended and its process stopped, so none runs on untracked.
+
+Checked here (Go 1.24, the protobuf files generated as `make protogen-go` does):
+- the 22 patches of `server-usage.series` applied with `git am` onto `238b1cbd` give `8ed4caee`, and 0023 after
+  them `5cbd0999`;
+- `pkg/model/card_gate_hold_internal_test.go`, three specs on the real spawn path (a stand-in process, the backend
+  served in the test): a LoadModel that never answers is ended at the bound, nothing is loaded and a request takes
+  the gate at once (without 0023 the spec hangs until the test's 40 s timeout); with the hold left unbounded the load
+  waits for its answer; the variable's parsing;
+- `pkg/model` under `-race`: ok; `go vet ./pkg/model/`: clean.
+
+Owed on the node, after the build and the swap (München, on the operator's word): the worker's next embed of each
+collection, and `/system` listing every model once.
+

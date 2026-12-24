@@ -53,6 +53,16 @@ wikidata document. Their lone retries answer.
 - Not the room rule ("1", 2026-12-23): room that counts each model's in-call memory is its own note.
 - Not a restart policy change: containers keep `restart: unless-stopped`, and an OOM kill keeps its own rule.
 
+## 3a. What the code already had (read 2026-12-24, before writing R2 and R3)
+
+- R3 is upstream's: the loader's loading-coalesce map makes concurrent loads of one model a single load, and its
+  failure cooldown stops a model that keeps failing from being started again at once (`pkg/model/loader.go`
+  `loadModel`). Nothing is built for it.
+- R2 is covered by 0021 and R1 together: 0021 tracks a spawned backend again once its LoadModel answers; with R1, a
+  LoadModel that never answers is ended at the bound and its process stopped, so no process runs on untracked.
+  Nothing more is built for it.
+- R1 is server 0023 (`server-recovery.series`, a candidate), and R4 is Louise's `encoder-silent` branch.
+
 ## 4. Order of work
 
 1. R5 and R4, in Louise, with tests. No engine build is needed.
