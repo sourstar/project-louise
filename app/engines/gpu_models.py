@@ -55,6 +55,14 @@ class ModelRow:
         return self.name or self.model
 
 
+def _declares_figures(c) -> bool:
+    """Does the collection's space embed figures (09 §9.3 `space.figures`)?"""
+    try:
+        return c.codex.space.figures is not None
+    except Exception:   # noqa: BLE001 — no Codex, no space (annotations): no figures
+        return False
+
+
 def louise_uses(collections, *, chat_model: str = "", translate_model: str = "",
                 reading: dict[str, str] | None = None,
                 speech: dict[str, str] | None = None) -> dict[str, list[str]]:
@@ -76,6 +84,13 @@ def louise_uses(collections, *, chat_model: str = "", translate_model: str = "",
             add(e.model, c.name)
             if e.query_model not in (None, e.model):
                 add(e.query_model, c.name)
+            # ITS FIGURE LOAD (2026-12-24: vega-nemotron-3-embed-1b-figures
+            # listed as no collection's): a space that declares `figures`
+            # embeds them with `embeddings.figures_model_of`, the one
+            # resolution the figure stage uses
+            if _declares_figures(c) and e.model:
+                from app.engines import embeddings
+                add(embeddings.figures_model_of(e), c.name)
         r = getattr(c, "reranker", None)
         if r is not None and getattr(r, "model", None):
             add(r.model, c.name)
