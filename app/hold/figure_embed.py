@@ -70,6 +70,8 @@ def _container_fault(fault: dict) -> bool:
 
 #: figures a commit carries (the unit an interruption can lose to a kill)
 COMMIT = 256
+#: a wait before a write this long is said, with its time (the gate on a busy card)
+GATE_SAY_S = 5.0
 #: containers whose index is kept (a part's figures are read in a row)
 INDEX_KEEP = 4
 FAULTS_FILE = "figure-faults.json"
@@ -632,6 +634,16 @@ def build(codex, *, parts: Sequence[Any],
     pending_replace: list[str] = []
     pending_new = 0                                  # rows of the buffer that were embedded
     pending_done: dict[str, dict] = {}               # parts finished, their rows not yet committed
+    # THE PASS'S MILESTONES, each with its time (München, 2026-12-24: "have the pass print a
+    # line at the gate's verdict and at its first request"): the walk to the first request,
+    # and every wait on the gate before a write that took longer than GATE_SAY_S
+    import time as _time
+    started = _time.monotonic()
+    marks = {"asked": False}
+
+    def stamp(what: str) -> None:
+        say(f"{_time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime())} {what} "
+            f"({_time.monotonic() - started:.1f} s into the pass)")
 
     def checkpoint(force: bool = False) -> None:
         """The finished parts into the cursor, where nothing is pending."""
@@ -680,7 +692,10 @@ def build(codex, *, parts: Sequence[Any],
         nonlocal pending_new
         vectors = answer.result()
         if before_write is not None:
+            t = _time.monotonic()
             before_write()
+            if _time.monotonic() - t >= GATE_SAY_S:
+                stamp(f"the run validated for this write (the gate took {_time.monotonic() - t:.1f} s)")
         for f, v in zip(figs_ok, vectors):
             if f.id in held:
                 pending_replace.append(f.id)
@@ -795,6 +810,10 @@ def build(codex, *, parts: Sequence[Any],
                     figs_ok.append(f)
                 if not images:
                     continue
+                if not marks["asked"]:
+                    marks["asked"] = True
+                    stamp(f"first figure request, after {out.parts} part(s) walked "
+                          f"({out.from_cursor} from the cursor)")
                 inflight.append((figs_ok, asker.submit(embed, images)))
                 while len(inflight) >= max(1, int(lanes)):
                     take(*inflight.popleft())

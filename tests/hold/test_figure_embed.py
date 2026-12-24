@@ -672,3 +672,15 @@ def test_the_command_reads_and_rescans_the_cursor():
     p = louise.build_parser() if hasattr(louise, "build_parser") else None
     if p is not None:
         assert p.parse_args(["hold", "figures", "embed", "met", "--rescan"]).rescan is True
+
+
+def test_the_pass_says_its_first_request_and_a_long_gate_with_their_times(part, monkeypatch):
+    store, lines = _Store(), []
+    monkeypatch.setattr(fe, "GATE_SAY_S", 0.0)
+    fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+             embed=_embed([]), write=store.write, drop=store.drop, faults={},
+             before_write=lambda: None, log=lines.append)
+    first = [x for x in lines if "first figure request" in x]
+    gate = [x for x in lines if "the gate took" in x]
+    assert len(first) == 1 and "1 part(s) walked" in first[0] and "s into the pass" in first[0]
+    assert gate and gate[0][:4].isdigit() and gate[0][10] == "T"
