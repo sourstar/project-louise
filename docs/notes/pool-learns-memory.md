@@ -118,6 +118,30 @@ that measured side, as §3 says. The OOM hold rule is unchanged.
 observed peak, rather than a per-row worst case multiplied out. A_max is that peak normalised by the
 part's rows, because parts here vary in rows and pods do not.
 
+## 3b. Amended again 2026-12-24: what a FURTHER row adds, not the part's rise per row
+
+**What went wrong (my error in §3a).** At 14:55 CET, on f951865, wikipedia's fts stood in ONE step for
+30 min: "no room in the parse pool's memory for a part estimated at 49.9 GB", deferred every 120 s.
+§3a's A_max divided a part's rise by ALL its rows. A part of ten rows with one 1.38 GB row taught
+139 MiB a row, and a part of 360 rows reserved 360 × 139 MiB. The same defect as 04:25Z, moved one step:
+the heavy row was still charged to every row, only at a tenth of the rate.
+
+**The model.** A part's rise is its largest row plus what its other rows keep: R = P + (n − 1) × a.
+- Learned per (manifest path, kind): P_max, and A = max over parts of (R − P) / (n − 1), the largest a
+  further row was seen to add. Both only rise.
+- A part of one row says nothing of a further row. Until a part of two rows or more has reported, a
+  further row is reserved as P_max (the old bound, the safe side).
+- A report without the part's rise is the old bound too: a = P.
+
+**Reserved for a part of n rows:** P_max + (n − 1) × A, rounded up to a MiB once, plus the read cache.
+A declared per-row figure still reserves n × itself if that is larger.
+- Every part reported fits its own estimate: its P ≤ P_max and its a ≤ A (a property test).
+- The 14:55 part: 1.38 GB + 359 × (what its rows keep), about 2 GB, not 49.9 GB.
+
+**The standard.** Still the VPA's observed peak per container, now split the way a part is made: one
+peak, and a per-item increment (a linear model's intercept and slope, each taken at its maximum, not
+fitted, so it stays an upper bound of what was seen).
+
 ## 4. Not persisted, on purpose
 
 A restart learns again. Until 8 parts have reported, parts reserve today's
