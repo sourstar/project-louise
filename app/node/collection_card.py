@@ -1513,7 +1513,7 @@ def _images_behind(collection) -> dict:
     cached snapshot (`seeder.cached_snapshot`) and the cached counts, each
     with when it was true; never a part read. Empty where either is unknown."""
     from ..share import seeder
-    from ..hold import collection as col, update as update_mod
+    from ..hold import collection as col
     try:
         snap = seeder.cached_snapshot(col.shard_dir_of(collections_mod.louise_root() / "collections",
                                                        collection.name))
@@ -1525,26 +1525,10 @@ def _images_behind(collection) -> dict:
     docs, records = int(counts["in_scope"]), int(snap.records)
     out = {"snapshot": snap.snapshot_id, "snapshot_records": records, "corpus_docs": docs,
            "corpus_counted_s_ago": round(age), "behind": max(0, docs - records)}
-    # a build made beside this very count saw this corpus: what it left out
-    # (a document with no record) is not behind (update.behind, F1)
-    try:
-        from ..hold import update_state
-        last = update_mod._last_of(update_state.read(collections_mod.louise_root() / "collections",
-                                                     collection.name)) or {}
-        if (last.get("counts") or {}).get("corpus_docs") == docs:
-            out["behind"] = 0
-    except Exception:  # noqa: BLE001
-        pass
     if out["behind"]:
-        codex = getattr(collection, "codex", None)
-        try:
-            live = codex is not None and update_mod.not_updated(codex) is None and update_mod.live(codex)
-        except Exception:  # noqa: BLE001
-            live = False
-        when = ("the next night's snapshot" if live else "the next snapshot, made with its origin's next run")
         out["behind_line"] = (f"{out['behind']:,} documents are not in a snapshot yet (the corpus holds "
                               f"{docs:,}, snapshot {snap.snapshot_id} {records:,}): their images are "
-                              f"embedded after {when}")
+                              f"embedded after the next snapshot")
     return out
 
 

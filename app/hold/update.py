@@ -54,11 +54,7 @@ only FREEZES it, in three steps (LIVE_STEPS):
   due       the snapshot to make (`live_target`): the period that closed,
             once its cutoff passed (its fetch is held meanwhile,
             cutoff_hold.py); or, the period held, a snapshot within the next
-            one (`2026-11.01`, 09 §9.4) every WITHIN_EVERY — or within a
-            night (UPDATE_FOLLOW_EVERY_S) while the corpus holds documents
-            its newest snapshot was not built beside (`behind`;
-            docs/notes/images-follow-text.md F1: an image is embedded only
-            from a snapshot, so it never trails its text by a week)
+            one (`2026-11.01`, 09 §9.4) every WITHIN_EVERY
   records   `records build --snapshot <id>` carrying every unchanged line,
             cut at the period's cutoff — a record past it refuses the build
             (`PastCutoff`), and the period is recorded MISSED, never retried
@@ -199,69 +195,8 @@ def live(codex) -> bool:
     return getattr(codex, "update", None) is not None and cutoff_hold.subject(codex)
 
 
-def corpus_docs(root, name: str, codex) -> int | None:
-    """The documents in scope the manifest's stored full count holds (one
-    indexed row, `status.read_stored`, never a scan), or None where none is
-    stored. It decides only WHEN to look again (docs/notes/images-follow-text.md
-    F1): the records build judges each line by content."""
-    try:
-        from app.store import db
-
-        from . import records as rec, status as status_mod
-        con = db.read_only_connect(rec._local_collection(root, name, codex))
-        if con is None:
-            return None
-        try:
-            got = status_mod.read_stored(con)
-        finally:
-            con.close()
-    except Exception:   # noqa: BLE001 — no count: the 7-day rule alone, as before
-        return None
-    if not got:
-        return None
-    v = (got[0] or {}).get("in_scope")
-    return int(v) if v is not None else None
-
-
-def _records_of(shard: Path, sid: str) -> int | None:
-    try:
-        return int(json.loads((shard / "snapshots" / f"{sid}.json").read_text(encoding="utf-8"))["records"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
-def behind(root, name: str, codex, mk: dict | None, *, corpus: int | None = None) -> str | None:
-    """THE CORPUS AHEAD OF ITS NEWEST SNAPSHOT (docs/notes/images-follow-text.md
-    F1; operator, 2026-12-24: "I want that a scanning finds all the images left
-    behind"): why, or None. The count of documents in scope against the one
-    the newest snapshot's build recorded (`corpus_docs` in the finished
-    update's `last`), else against the snapshot's own records — a count
-    that never matches the records makes one build, which records it."""
-    from . import snapshot as sn
-    shard = Path(root) / name / "shard"
-    held = sn.held_ids(shard)
-    if not held:
-        return None
-    docs = corpus_docs(root, name, codex) if corpus is None else corpus
-    if docs is None:
-        return None
-    last = _last_of(mk) or {}
-    seen = (last.get("counts") or {}).get("corpus_docs")
-    if seen is None:
-        seen = _records_of(shard, held[-1])
-        if seen is None:
-            return None
-        if docs > seen:
-            return f"the corpus holds {docs:,} documents, snapshot {held[-1]} {seen:,}"
-        return None
-    if int(seen) != docs:
-        return (f"the corpus holds {docs:,} documents, {int(seen):,} when snapshot "
-                f"{held[-1]} was built")
-    return None
-
-
 def live_target(root, name: str, codex, *, now: datetime | None = None,
-                mk: dict | None = None, corpus: int | None = None) -> tuple[str | None, str]:
+                mk: dict | None = None) -> tuple[str | None, str]:
     """(the snapshot the live chain makes now, why) — (None, why) where none
     is due. Local reads only: the held ids, the clock, the marker.
 
@@ -295,29 +230,15 @@ def live_target(root, name: str, codex, *, now: datetime | None = None,
                         f"{codex.origin.clock}")
     if sn.period_of(last) > closed:
         return None, f"{last} is held, after {closed}, the period the clock says closed last"
-    made = _made_at(shard, last, mk)
-    due = made + WITHIN_EVERY
-    why = f"{WITHIN_EVERY.days} days since {last}"
+    due = _made_at(shard, last, mk) + WITHIN_EVERY
     if now < due:
-        # THE CORPUS AHEAD (images-follow-text.md F1): within a night, not a week
-        ahead = behind(root, name, codex, mk, corpus=corpus)
-        follow = made + timedelta(seconds=_follow_every_s())
-        if ahead is None or now < follow:
-            later = due if ahead is None else follow
-            return None, (f"the next snapshot within {sn.next_snapshot_id(closed)} after "
-                          f"{later.astimezone(clock):%Y-%m-%d %H:%M} {codex.origin.clock}"
-                          + (f" ({ahead})" if ahead else ""))
-        why = ahead
+        return None, (f"the next snapshot within {sn.next_snapshot_id(closed)} after "
+                      f"{due.astimezone(clock):%Y-%m-%d %H:%M} {codex.origin.clock}")
     try:
         sid = sn.next_within_id(last)
     except CodexError as e:
         return None, str(e)
-    return sid, why
-
-
-def _follow_every_s() -> float:
-    from app.store import config
-    return float(config.UPDATE_FOLLOW_EVERY_S)
+    return sid, f"{WITHIN_EVERY.days} days since {last}"
 
 
 def _made_at(shard: Path, last: str, mk: dict | None) -> datetime:
@@ -1174,8 +1095,6 @@ def _records(ctx: _Ctx, mk: dict, started: str) -> dict:
     except equivalence.NotEquivalent as e:
         raise _Refused(str(e)) from None
     from app.pack import build as pack_build
-    # the count the build is made beside (images-follow-text.md F2), read before it
-    seen_docs = corpus_docs(ctx.root, ctx.name, ctx.codex) if mk.get("chain") == LIVE else None
     try:
         got = rec.build(ctx.root, ctx.name, corpus_dir=ctx.collection.corpus_dir, snapshot_id=mk["period"],
                         records_from=records_from, stop=ctx.stop, log=ctx.log)
@@ -1186,19 +1105,10 @@ def _records(ctx: _Ctx, mk: dict, started: str) -> dict:
     if got.interrupted:
         raise _Stopped("the records build, staged and resumable")
     counts = {"records": got.records, "parts": got.shards, "skipped": got.skipped}
-    if seen_docs is not None:
-        counts["corpus_docs"] = seen_docs
     if records_from != ctx.name:
         counts["taken_from"] = records_from
     mk = {k: v for k, v in mk.items() if k != "sister_wait"}
     return _done(ctx, mk, "records", started, counts)
-
-
-def _seen_docs(mk: dict) -> dict:
-    """The records step's `corpus_docs`, carried to the snapshot's counts,
-    which the finished update's `last` keeps (`_last_of`)."""
-    n = (((mk.get("steps") or {}).get("records") or {}).get("counts") or {}).get("corpus_docs")
-    return {} if n is None else {"corpus_docs": n}
 
 
 def _snapshot(ctx: _Ctx, mk: dict, started: str) -> dict:
@@ -1216,7 +1126,7 @@ def _snapshot(ctx: _Ctx, mk: dict, started: str) -> dict:
             pack_build.clean_build_state(ctx.root / ctx.name / rec.STATE / rec.BUILD)
             ctx.release_lock()
             ctx.log(f"snapshot {mk['period']} not made: every part is {same}'s, nothing changed")
-            return _done(ctx, mk, "snapshot", started, {"unchanged": same, **_seen_docs(mk)})
+            return _done(ctx, mk, "snapshot", started, {"unchanged": same})
     try:
         snap = sn.create(ctx.root, ctx.name, snapshot_id=mk["period"], log=ctx.log,
                          stated=lambda b: state_peak(ctx.root, ctx.name, "snapshot", b),
@@ -1238,7 +1148,7 @@ def _snapshot(ctx: _Ctx, mk: dict, started: str) -> dict:
     out = _done(ctx, mk, "snapshot", started, {
         "records": snap.records, "added": len(d.added), "changed": len(d.changed),
         "tombstoned": len(d.tombstoned), "parts": len(snap.shards),
-        "reissued": len(sn.reissued(prev, snap)), "signed": signed, "hash": snap.hash, **_seen_docs(mk)})
+        "reissued": len(sn.reissued(prev, snap)), "signed": signed, "hash": snap.hash})
     ctx.release_lock()                    # the embedding is the node's, which needs it back
     return out
 

@@ -33,66 +33,24 @@ is live. This note is the rest: what makes it automatic.
 - Even working, the live chain makes a snapshot within the period only every 7 days
   (`update.WITHIN_EVERY`). So an image can trail its text by a week.
 
-## 3. The design
+## 3. The operator's answer: one alignment by hand, no nightly rule
 
-**F1. The live chain follows its corpus at night.** A snapshot within the period is due when the
-corpus holds documents the newest snapshot was not built beside:
-- the manifest's stored count of documents in scope (`status.read_stored`, one indexed row, never a
-  scan) differs from the count recorded at the newest snapshot's build;
-- before the first build that records it, the count is compared with the snapshot's own `records`;
-- and at most once every `UPDATE_FOLLOW_EVERY_S` (default 1 day, configurable), against
-  WITHIN_EVERY's 7 days.
+The operator, 2026-12-24, typed in the architecture session: "The Louvre and the Met nightly
+snapshot: do it once manually to align the images; this is a one time alignment. The images are
+behind only because their embedding has been added subsequently."
 
-The count decides only WHEN to look again (CLAUDE.md, "a file's change is judged by its content").
-The records build then judges each line by content. It carries every unchanged line without
-reading an image (`rage.unit_parts`) and parses only what is new or changed. A build that finds
-nothing changed makes no snapshot ("nothing changed", as today). It records the count it was built
-beside, so a count that never matches the records cannot make a build every night.
+**One alignment, by hand.** Once held-figures-kept c890353b is live, München runs the live update
+of the Louvre and of the Met once (`hold collection update <name>`). Its snapshot within the period
+lists every document the corpus holds, and the figures keeper then embeds the new images, reading
+only the parts its cursor has not finished.
 
-**F2. The count is recorded with the build.** The live chain's records step stores `corpus_docs`, the
-stored count read before it built. That count stays with the finished update's `last` line
-(`_last_of`), the one F1 compares.
+**After that, the weekly cycle.** The live chain keeps its snapshot within the period every
+WITHIN_EVERY (7 days), unchanged. A nightly snapshot that follows the corpus (F1/F2 of the first
+draft, 75a0938c) was taken out: the lag was a one-time effect of adding the image embedding after
+the text, not a recurring one.
 
-**F3. The card says what is left behind.** The figures row gains:
-- `snapshot` (its id), `snapshot_records`, `corpus_docs` (with the time it was counted);
-- `behind`: corpus_docs − snapshot_records, where positive.
-
-It reads, for example: "485,449 documents are not yet in a snapshot: their images are embedded
-after the next one". The live chain then adds "tonight", and a dated chain "with its origin's next
-run". All of it comes from the cached snapshot (`seeder.cached_snapshot`) and the stored counts, so
-the card reads no part.
-
-**F4. A failed update is a defect on the card.** It is already one: `update.describe` names the step
-and the error, and the badge is `err`. Nothing to build.
-
-**The scan the operator asked for** is F1, run by the update keeper every night, plus the figures
-keeper's `due` and its part cursor:
-1. Every document the corpus holds that no snapshot lists is brought into the next one (F1).
-2. Every image a snapshot lists and the table lacks is embedded by the next figures pass, which
-   reads only the parts it has not finished (the cursor).
-
-There is no hand step at either end.
-
-## 4. Pros and cons
-
-| | pros | cons |
-|---|---|---|
-| F1: nightly, when the count moved | images trail text by at most a night; no build when nothing moved | a records build each night the corpus grows: cost = its new records plus a check of each held line (to measure, §6) |
-| keep WITHIN_EVERY's 7 days alone (today) | one build a week | an image trails its text by up to a week, and longer after any failure |
-| embed images from the corpus, outside snapshots | no lag at all | a second home for figure bytes and ids beside D2/D3, figures unverifiable against a record; rejected |
-
-## 5. Standard
-
-The incremental build is the existing one: records build's carry by content, the delta snapshot.
-Triggering on a cheap watermark and verifying by content is a change-data-capture high-water mark.
-Not taken: a CDC log of the manifest (SQLite's session extension), which would name the changed
-documents exactly. It is worth adopting if the nightly build's check of held lines proves costly.
-
-## 6. scheduling.md §6
-
-Numbers owed by München from the first live updates after c890353b (BEFORE):
-- the records build's time and CPU on the Louvre's ~485k new records;
-- the same on a night with few new records (the steady cost F1 adds).
-
-AFTER: the nightly builds' lines. The update keeper runs at night, one collection at a time, as
-before. Nothing new runs by day.
+**What stays.** The card's image line names the documents no snapshot lists yet
+(`collection_card._images_behind`: the cached snapshot and the cached counts, never a part read),
+for example "485,449 documents are not in a snapshot yet (…): their images are embedded after the
+next snapshot". A failed update already shows on the card, with its step and error
+(`update.describe`, the `err` badge).
