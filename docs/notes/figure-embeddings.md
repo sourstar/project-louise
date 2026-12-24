@@ -24,7 +24,7 @@ meanwhile, and stay unused if it fails.
 | gutenberg (with plates, record line 2) | yes, `figures` from the EPUBs | 739,771 plates, 47.8 GB | `alt`, 53 %, as `[Illustration: …]` in the text |
 | EUR-Lex5 (parser 6, line 3) | yes, Formex TIFF/JPEG/PNG/GIF and page scans | 335,166 (+ 4,711 scans) | none from Formex |
 | met (line 3) | yes, every image of an object | ~517k originals + ~262k small | none |
-| louvre (line 3) | yes, admitted pictures, origin-only | ~520k (demo 1,329) | none |
+| louvre (line 3) | yes, admitted pictures, origin-only | ~520k objects, about 1.9 pictures each (demo: 1,329 pictures in 710 notices; corrected 2026-12-24, figures-embed-stage.md §7) | none |
 | wikipedia | **no**: wikitext names Commons files (`extra.images`) | — | — |
 | neuris | parser ≤ 5: inside the manifestation zips, listed in `extra.members` only; parser 6 (step 8): `figures` where the text places an `<img>` | owed from the node | `alt`, where written |
 | legi, normattiva | no (dropped by JORF's open data; annexes not read) | — | — |
