@@ -465,6 +465,15 @@ def _execute_step(con, collection, stage, row) -> bool:
         return noted.did
 
 
+def _lone_step(collection, stage, row):
+    """A document a backend died under is embedded ALONE (app/engines/encoder_gate.py, R5)."""
+    import contextlib
+    if stage == "embed" and encoder_timeouts.lone_needed(str(collection.manifest_path), row["uid"]):
+        from ..engines import encoder_gate
+        return encoder_gate.alone()
+    return contextlib.nullcontext()
+
+
 def _run_step(con, collection, stage, row) -> bool:
     """One document's stage, transactional, errors recorded on the row —
     shared verbatim by the main loop and the per-collection pipeline
@@ -511,7 +520,8 @@ def _run_step(con, collection, stage, row) -> bool:
         # stop and its mode at the next part boundary (`parallel.controlled`);
         # a direct caller of a stage (a deposit indexing its document) is not
         # one of the rounds, and its parse runs to its end as before
-        with parallel.controlled(stop=_parse_stop() if stage in ("rdf", "fts") else None):
+        with parallel.controlled(stop=_parse_stop() if stage in ("rdf", "fts") else None), \
+                _lone_step(collection, stage, row):
             STAGES[stage](con, row, collection)
         if stage == "embed":
             con.execute("DELETE FROM embed_queue WHERE uid=?", (row["uid"],))
@@ -599,6 +609,27 @@ def _run_step(con, collection, stage, row) -> bool:
                          f"{stage} deferred — {e}; the document is untouched "
                          f"and will be retried")
             return False
+        dead = worker_deferrals.endpoint_died(e) if stage == "embed" else None
+        if dead is not None:
+            # the backend died under its request (R5): marked, asked alone
+            # next (`_lone_step`), blamed only for deaths of its own
+            endpoint = encoder_timeouts.endpoint_of(worker_shared._recipe_or_none(collection))
+            place = str(collection.manifest_path)
+            # its mark was there before this attempt: it was sent alone (`_lone_step`)
+            alone = encoder_timeouts.lone_needed(place, row["uid"])
+            n = encoder_timeouts.died(endpoint, place, row["uid"], alone=alone)
+            if n < encoder_timeouts.KILLS_TO_BLAME:
+                worker_deferrals._endpoint_silent(con, collection, endpoint, dead)
+                db.log_event(con, "warn", stage,
+                             f"{stage} deferred — {dead}; asked alone next "
+                             f"({n} of {encoder_timeouts.KILLS_TO_BLAME} lone deaths)", row["uid"])
+                return False
+            blame = worker_deferrals._died_blame(dead, n)
+            con.execute(
+                "UPDATE documents SET retries=retries+1, error=?, updated_at=? WHERE uid=?",
+                (f"{stage}: {blame}"[:500], int(time.time()), row["uid"]))
+            db.log_event(con, "error", stage, blame, row["uid"])
+            return True
         timeout = worker_deferrals.endpoint_timed_out(e) if stage == "embed" else None
         if timeout is not None:
             # The encoder did not answer in time: the endpoint's, by default

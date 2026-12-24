@@ -101,7 +101,7 @@ def fresh_worker_state():
     completed walk must not decide the next test's selection (that leak
     is exactly the bug the re-index cursor's key had in production)."""
     from app.store import cpu_limit
-    from app.engines import encoder_timeouts, parallel, sched, translate
+    from app.engines import encoder_gate, encoder_timeouts, parallel, sched, translate
     from app.ask import language_plan
     from app.node import sizing, worker
     from app.node import worker_publish
@@ -114,6 +114,7 @@ def fresh_worker_state():
     from app.rage import dispatch
     dispatch.reset()
     encoder_timeouts.reset()
+    encoder_gate.reset()
     language_plan.reset()
     translate.reset()
     sched.scheduler().reset()

@@ -266,6 +266,26 @@ def endpoint_timed_out(exc: BaseException | None) -> embeddings.EndpointTimedOut
     return None
 
 
+def endpoint_died(exc: BaseException | None) -> embeddings.EndpointDied | None:
+    """The embed client's "the backend died under this request" however deep
+    it is wrapped; None otherwise. A deferral (an EndpointBusy) whose documents
+    are marked and asked alone next (`encoder_timeouts.died`, R5)."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, embeddings.EndpointDied):
+            return exc
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
+def _died_blame(exc: BaseException, n: int) -> str:
+    """The error put on a document that killed its backend alone."""
+    return (f"EndpointDied: the encoder's backend died {n} times under this document's request "
+            f"sent alone, with the encoder answering other documents in between: the document's "
+            f"own: {exc}")[:400]
+
+
 def _timeout_blame(exc: BaseException, n: int) -> str:
     """The error put on a document that kept timing out alone."""
     return (f"EndpointTimedOut: timed out {n} times while the endpoint answered "
