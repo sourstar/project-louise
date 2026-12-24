@@ -51,7 +51,10 @@ Where it plugs in (read 2026-12-24):
 - THE SIGNAL. A backend that dies under a request is not a dropped connection to Louise: LocalAI stays up and
   answers the request 5xx, with its gRPC error in the body. Today that is `EndpointBusy` (`_endpoint_error`), the
   same as a busy card, so it cannot be told apart yet. The exact body of 18:19-18:22Z is asked of München (the
-  worker's "deferred" lines); the signal is written from that text, never guessed. Until then nothing is built.
+  worker's "deferred" lines); the signal is written from that text, never guessed. München's reading
+  (2026-12-24): died under the request = 500 "Stream removed (recvmsg:Connection reset by peer"; a request that
+  reached the dead backend = "Error while dialing ... connect:", which says nothing of its documents. LocalAI
+  logs no per-request line. BUILT on `encoder-silent` e652ad5b (`EndpointDied`, `encoder_gate`).
 - THE MARK. `encoder_timeouts` already keeps per-document evidence with the endpoint's answers between, passes a
   marked document over until the endpoint answers someone else, and blames at `BLAME_AFTER`. A death is a second
   kind of mark there (`kind="died"`), not a second module.
@@ -76,7 +79,8 @@ Where it plugs in (read 2026-12-24):
 - R2 is covered by 0021 and R1 together: 0021 tracks a spawned backend again once its LoadModel answers; with R1, a
   LoadModel that never answers is ended at the bound and its process stopped, so no process runs on untracked.
   Nothing more is built for it.
-- R1 is server 0023 (`server-recovery.series`, a candidate), and R4 is Louise's `encoder-silent` branch.
+- R1 is server 0023 (`server-recovery.series`, a candidate); R4 and R5 are Louise's `encoder-silent` branch
+  (a10d190b, e652ad5b).
 
 ## 4. Order of work
 
