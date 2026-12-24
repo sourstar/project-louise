@@ -1061,9 +1061,9 @@ def _one(kind: str, collection, row: dict):
 # docs/notes/pool-learns-memory.md). Before each row a pool child resets its
 # VmHWM to its RSS (`5` to /proc/self/clear_refs, proc(5)) and reads the RSS;
 # after it, the VmHWM. The difference is the row's rise: its parse's peak and
-# the result kept. A part's real need is at most its rows times their largest
-# rise, the estimate `row_part_peak` makes, so the largest rise per row is
-# what the parent learns (`learn`). Only in a pool child: the main process's
+# the result kept. A part's real need is its largest row plus what its other
+# rows keep (§3a, amended 2026-12-24), so the largest row and the largest a
+# further row adds are what the parent learns (`learn`). Only in a pool child: the main process's
 # VmHWM is what the OOM diagnostics read. A child folds each VmHWM into its
 # own lifetime peak before the reset and reports it, since the reset hides it
 # from /proc (`_room_for_a_child` folds the report into a child's weight).
@@ -1798,9 +1798,11 @@ def peak_per_row(collection, kind: str) -> int:
 #: peaks; keeping it in state/node.sqlite as the VPA keeps its histogram is
 #: the written-down alternative.
 LEARN_AFTER_PARTS = 8
-#: (manifest path, kind) -> (the largest row rise P, the largest part rise
-#: per row A, parts reported): pool-learns-memory.md §3a
-_learned: dict[tuple[str, str], tuple[int, int, int]] = {}
+#: (manifest path, kind) -> (the largest row rise P, the largest rise a
+#: FURTHER row adds to a part, A — (a part's rise − its largest row) /
+#: (its rows − 1) — parts reported, and whether a part of two rows or more
+#: has reported its own rise): pool-learns-memory.md §3a, amended 2026-12-24
+_learned: dict[tuple[str, str], tuple[int, int, int, bool]] = {}
 _learned_said: dict[tuple[str, str], int] = {}
 _learned_lock = threading.Lock()
 
@@ -1827,15 +1829,27 @@ def learn(collection, kind: str, got) -> None:
     if got.rise_per_row < 0:
         return
     rows = max(1, len(got))
-    # a report without the part's own rise counts as its rows times its
-    # largest row: the old bound, never less (§3a)
-    part = int(got.part_rise) if got.part_rise >= 0 else int(got.rise_per_row) * rows
+    row = int(got.rise_per_row)
+    # WHAT A FURTHER ROW ADDS (§3a, amended 2026-12-24): a part's rise is
+    # its largest row plus what its other rows keep, R = P + (n − 1) × a.
+    # Divided by ALL its rows (R / n), one heavy row in a part of ten was
+    # charged to every row of the next part: 139 MiB a row, and a part of
+    # 360 rows estimated at 49.9 GB that never fitted (wikipedia's fts,
+    # 2026-12-24 14:55 CET). A part of one row says nothing of the others;
+    # a report without the part's own rise is the old bound, every row as
+    # large as its largest (a = P)
+    if got.part_rise < 0:
+        further, multi = row, rows > 1
+    elif rows > 1:
+        further, multi = -(-max(0, int(got.part_rise) - row) // (rows - 1)), True
+    else:
+        further, multi = 0, False
     key = _learn_key(collection, kind)
     with _learned_lock:
-        rise, per_row, parts = _learned.get(key, (0, 0, 0))
-        rise, per_row, parts = max(rise, int(got.rise_per_row)), max(per_row, -(-part // rows)), parts + 1
-        _learned[key] = (rise, per_row, parts)
-        figure = _mib_up(per_row) if parts >= LEARN_AFTER_PARTS else 0
+        rise, per_row, parts, seen = _learned.get(key, (0, 0, 0, False))
+        rise, per_row, parts, seen = max(rise, row), max(per_row, further), parts + 1, seen or multi
+        _learned[key] = (rise, per_row, parts, seen)
+        figure = _mib_up(_further(rise, per_row, seen)) if parts >= LEARN_AFTER_PARTS else 0
         said = _learned_said.get(key, 0)
         say = bool(figure) and figure >= 2 * said
         if say:
@@ -1843,36 +1857,48 @@ def learn(collection, kind: str, got) -> None:
     if say:
         print(f"{_hms()} [parse pool] {getattr(collection, 'name', '?')}: a {kind} part now reserves "
               f"{figure / 2 ** 20:.0f} MiB a row, learned from {parts} parts, and at least "
-              f"{_mib_up(rise) / 2 ** 20:.0f} MiB a part (the largest part rise {per_row:,} bytes a "
-              f"row, the largest row {rise:,} bytes; docs/notes/pool-learns-memory.md §3a)",
+              f"{_mib_up(rise) / 2 ** 20:.0f} MiB a part: its largest row, then that a further row "
+              f"(the largest row {rise:,} bytes, a further row {_further(rise, per_row, seen):,}; "
+              f"docs/notes/pool-learns-memory.md §3a)",
               file=sys.stderr, flush=True)
 
 
+def _further(rise: int, per_row: int, seen: bool) -> int:
+    """What a further row is reserved: what was learned of one, where a part
+    of two rows or more has said it; until then every row as large as the
+    largest (the safe side, §3a)."""
+    return per_row if seen else max(per_row, rise)
+
+
 def learned_per_row(collection, kind: str) -> int:
-    """The largest part rise per row learned for `kind` of this collection,
-    rounded up to a MiB; 0 before LEARN_AFTER_PARTS parts have reported."""
+    """What a further row of a part of `kind` of this collection is learned
+    to add (`_further`), rounded up to a MiB; 0 before LEARN_AFTER_PARTS
+    parts have reported."""
     with _learned_lock:
-        _, per_row, parts = _learned.get(_learn_key(collection, kind), (0, 0, 0))
-    return _mib_up(per_row) if parts >= LEARN_AFTER_PARTS else 0
+        rise, per_row, parts, seen = _learned.get(_learn_key(collection, kind), (0, 0, 0, False))
+    return _mib_up(_further(rise, per_row, seen)) if parts >= LEARN_AFTER_PARTS else 0
 
 
 def learned_row_peak(collection, kind: str) -> int:
     """The largest single row's rise learned for `kind`, rounded up to a
     MiB: what one heavy row in any part needs; 0 before LEARN_AFTER_PARTS."""
     with _learned_lock:
-        rise, _, parts = _learned.get(_learn_key(collection, kind), (0, 0, 0))
+        rise, _, parts, _ = _learned.get(_learn_key(collection, kind), (0, 0, 0, False))
     return _mib_up(rise) if parts >= LEARN_AFTER_PARTS else 0
 
 
 def learned_part_peak(collection, kind: str, part: list[dict]) -> int:
-    """A part's estimate from what was learned: max(rows × the largest part
-    rise per row, the largest row), plus the read cache; 0 before it is
-    learned (pool-learns-memory.md §3a)."""
-    per_row = learned_per_row(collection, kind)
-    if not per_row:
+    """A part's estimate from what was learned: its largest row, then what a
+    further row adds for each of the others, plus the read cache; 0 before
+    it is learned (pool-learns-memory.md §3a, amended 2026-12-24). Every
+    part reported fits its own estimate: R = P + (n − 1) a, P and a each
+    at most the largest learned."""
+    with _learned_lock:
+        rise, per_row, parts, seen = _learned.get(_learn_key(collection, kind), (0, 0, 0, False))
+    if parts < LEARN_AFTER_PARTS:
         return 0
     from ..store import config
-    return max(per_row * len(part), learned_row_peak(collection, kind)) + config.READ_CACHE_BYTES
+    return _mib_up(rise + _further(rise, per_row, seen) * max(0, len(part) - 1)) + config.READ_CACHE_BYTES
 
 
 def forget_learned() -> None:

@@ -242,15 +242,57 @@ def test_one_heavy_row_is_not_multiplied_by_the_part_s_rows(fake_compute, monkey
     # the pool cuts the rows into parts: each reserves its own estimate, and
     # one part's is the heavy row's room (the set holds the running totals)
     reserved = _reserved(monkeypatch, c, "fts", _rows([10] * 22))
-    assert min(reserved) == parallel.learned_row_peak(c, "fts") + config.READ_CACHE_BYTES < 2 * GB
+    assert parallel.learned_row_peak(c, "fts") + config.READ_CACHE_BYTES <= min(reserved) < 2 * GB
 
 
-def test_rows_that_accumulate_are_reserved_per_row(fake_compute):
+def test_rows_that_accumulate_are_reserved_per_further_row(fake_compute):
     c = _coll()
     for _ in range(N):
-        parallel.learn(c, "fts", _part_report(3 * MIB, 40 * MIB, 10))   # 4 MiB a row kept
+        parallel.learn(c, "fts", _part_report(4 * MIB, 40 * MIB, 10))   # 4 MiB each further row keeps
     assert parallel.learned_per_row(c, "fts") == 4 * MIB
     assert parallel.learned_part_peak(c, "fts", _rows([10] * 20)) == 80 * MIB + config.READ_CACHE_BYTES
+
+
+def test_one_heavy_row_in_a_small_part_is_not_charged_to_every_row_of_a_large_one(fake_compute):
+    """The node, 2026-12-24 14:55 CET, on f951865: wikipedia's fts learned
+    139 MiB a row (a part's rise over its rows, one 1.38 GB row in a part
+    of ten), and a part of 360 rows was estimated at 49.9 GB: it never
+    fitted, fts stood in ONE step for 30 min, deferred every 120 s."""
+    c = _coll()
+    heavy, small = 1_384 * MIB, 2 * MIB
+    for _ in range(N):
+        parallel.learn(c, "fts", _part_report(heavy, heavy + 9 * small, 10))
+    need = parallel.learned_part_peak(c, "fts", _rows([10] * 360))
+    assert need == heavy + 359 * small + config.READ_CACHE_BYTES, need
+    assert need < 3 * GB
+
+
+def test_every_part_reported_fits_its_own_estimate():
+    """R = P + (n − 1) a for each report, P and a at most the largest
+    learned: the estimate is never below a part already seen."""
+    import random
+    rnd = random.Random(2412)
+    c = _coll()
+    seen = []
+    for _ in range(200):
+        n = rnd.randint(1, 400)
+        row = rnd.randint(0, 2 * 1024) * MIB
+        part = row + rnd.randint(0, 64 * MIB) * max(0, n - 1) // max(1, n)
+        parallel.learn(c, "fts", _part_report(row, part, n))
+        seen.append((n, part))
+    for n, part in seen:
+        assert parallel.learned_part_peak(c, "fts", _rows([10] * n)) >= part
+
+
+def test_parts_of_one_row_say_nothing_of_a_further_row():
+    """Until a part of two rows or more has reported, every further row is
+    reserved as the largest (the safe side)."""
+    c = _coll()
+    for _ in range(N):
+        parallel.learn(c, "fts", _part_report(10 * MIB, 10 * MIB, 1))
+    assert parallel.learned_per_row(c, "fts") == 10 * MIB
+    parallel.learn(c, "fts", _part_report(10 * MIB, 13 * MIB, 4))
+    assert parallel.learned_per_row(c, "fts") == MIB
 
 
 def test_a_report_without_the_part_s_rise_keeps_the_old_bound():
