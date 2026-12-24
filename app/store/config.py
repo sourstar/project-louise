@@ -446,6 +446,9 @@ UPDATE_STOP_GRACE_S = float(os.getenv("UPDATE_STOP_GRACE_S", "300"))
 # how long the update keeper waits for room for its child in the worker's
 # budget (parallel.reserve) before it asks again after UPDATE_RECHECK_S
 UPDATE_ROOM_WAIT_S = float(os.getenv("UPDATE_ROOM_WAIT_S", "600"))
+#: parts whose figures containers a records build writes at once (app/pack/build.py
+#: `figure_writers`; München, 2026-12-24, the Louvre's update: one at a time, latency-bound)
+FIGURE_WRITERS = int(os.getenv("FIGURE_WRITERS", "2"))
 
 # ---- model work by priority (app/rage/dispatch.py; docs/notes/scheduling.md §12)
 # How long a reading of the node's interactive claim is reused in-process.
