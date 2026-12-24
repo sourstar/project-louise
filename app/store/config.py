@@ -354,6 +354,10 @@ EMBED_STREAM_S = float(os.getenv("EMBED_STREAM_S", "120"))
 # 32 ms; a commit of 64 or 256 documents cost 9-34 ms in all, and each
 # one-document commit left a fragment that every later read scans.
 EMBED_BATCH_DOCS = int(os.getenv("EMBED_BATCH_DOCS", "128"))
+#: the widest candidate read of an embed stream crossing documents cut to
+#: nothing (docs/notes/settle-empty-ahead.md): a read three quarters empty
+#: doubles the next, up to this; any other read is a group again
+EMBED_SETTLE_READ_MAX = int(os.getenv("EMBED_SETTLE_READ_MAX", "4096"))
 EMBED_COMMIT_S = float(os.getenv("EMBED_COMMIT_S", "10"))
 # Ask each origin what it has new (a fetch started): at worker startup, then
 # every N minutes while running (0 = only at startup / manual rescan).

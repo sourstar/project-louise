@@ -4735,3 +4735,25 @@ time.
 - the parse children busy against idle, and wikipedia's pages/h before and
   after;
 - the cgroup's peak working set over the first hours, against the 24 GiB cap.
+
+## 2026-12-24 — an embed stream settles a stretch of empty documents in wide reads (settle-empty-ahead)
+
+**Scenario (BEFORE, München, 2026-12-24, live 962b571).** Embed mode, Nemotron the only encoder. The node was
+65.7 % busy at 17,986 tok/s over the hour (`--throughput`). wikipedia-nemo is crossing the dump layer's redirect
+stretch that wikipedia crossed on 10-30 and 11-01: in rowids 27,545,000–27,565,000, 14,530 empty rows were still
+waiting, against 0 for wikipedia, with 310 real articles pending. Its stream: slots 4, window 65, group 130.
+Its rounds take 6,000–23,000 documents and embed ~1,000–1,500 chunks.
+
+**Phases (measured).** The selection takes 0.000–0.002 s at LIMIT 130 and 0.012–0.013 s at 4,096. `held_chunks`
+takes 0.010–0.011 s for 130 ids and 0.125–0.129 s for 4,096. The mark (here, 300k rows) takes ~1.4 ms for 130
+and ~35 ms for 4,096. About 0.2 ms an empty row today, 0.04 ms in wide reads.
+
+**Change.** A read at least three quarters settled doubles the next one, up to `EMBED_SETTLE_READ_MAX` (4,096).
+Any other read is a group again. A wide read's real documents beyond a group go back to the selection.
+docs/notes/settle-empty-ahead.md.
+
+**Expected.** About 3 s → 0.6 s of the stream's thread for each 14.5k-row stretch: under 5 % of a 120 s round.
+Not the card's 34 % idle.
+
+**AFTER.** To be completed on the node: wikipedia-nemo's rounds (documents, chunks) in the redirect stretch, and
+its producer's py-spy.
