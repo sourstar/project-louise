@@ -406,7 +406,8 @@ def rule_identity(codex, *, main: bool = False) -> str:
 
 
 def cursor_path(root: Path, name: str) -> Path:
-    return Path(root) / name / "state" / CURSOR_FILE
+    from app.store import collection_files as cf
+    return cf.at(Path(root) / name, f"state/{CURSOR_FILE}")
 
 
 def read_cursor(root: Path, name: str, *, rule: str, held: str) -> tuple[dict[str, dict], str | None]:
@@ -522,7 +523,8 @@ def release_memory_hold(root: Path, name: str, *, cause: str | None = None,
         return None
     entry = {**held, "pass": "figures", "released": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
              **({"cause": cause} if cause else {}), **({"diagnostic": diagnostic} if diagnostic else {})}
-    log = Path(root) / name / "state" / "oom-holds.log"
+    from app.store import collection_files as cf
+    log = cf.at(Path(root) / name, "state/oom-holds.log")
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, sort_keys=True) + "\n")

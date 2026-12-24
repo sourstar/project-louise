@@ -40,7 +40,8 @@ def write(path, c):
         reranker=c.reranker, source=c.source,
         share_slices=c.share_slices, share_kinds=c.share_kinds,
         embed_slices=c.embed_slices, embed_select=c.embed_select, locked=c.locked,
-        hidden=c.hidden, state=c.state, fetch=c.fetch)
+        hidden=c.hidden, state=c.state, fetch=c.fetch,
+        embed_text=c.embed_text, embed_figures=c.embed_figures)
 
 
 # ---- the Codex half -------------------------------------------------------
@@ -98,6 +99,9 @@ def codex_loaded(tmp_path, isolated_config, monkeypatch):
         'hidden = true\n'
         # 07 §7.8 state (2026-11-29): away from its default too
         'state = "shelved"\n'
+        # 07 §7.8 embed_text (2026-12-24): the grow profile's Text box, away
+        # from its default (absent = true) too
+        'embed_text = false\n'
         '\n[encoder]\n'
         # the space's own values (tests/hold/test_template.py's recipe):
         # still accepted where they agree with the Codex, never written back
@@ -261,6 +265,8 @@ _UNPOPULATED: dict[str, str] = {
                    "never a file key",
     "method": "an annotations collection's key alone (07 §7.8, 2026-11-12), refused in a records "
               "collection's file; its round trip is tests/hold/test_annotation_methods.py's",
+    "embed_figures": "refused at load for a space with no figures side (this fixture's); its "
+                     "round trip through the file, the rewrite and the carry is tests/test_embed_kinds.py's",
     "acquire_by": "derived at load by the one-acquirer rule over what else is held "
                   "(collections._one_acquirer, 2026-11-27): a sister's ancestor acquiring her folder; "
                   "never a file key, and one collection alone has no ancestor to name; its tests are "

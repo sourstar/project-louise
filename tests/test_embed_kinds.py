@@ -124,3 +124,18 @@ def test_the_text_producer_stands_down_on_an_unchecked_text_box(isolated_config,
     finally:
         con.close()
     assert said and "Text box" in said[-1]
+
+
+def test_the_images_box_is_written_and_carried_by_every_rewrite(isolated_config):
+    """The round trip tests/test_toml_roundtrip.py cannot take (its fixture's
+    space has no figures side, where the loader refuses the key): the box
+    stated is what `_fields` carries and the file's writer writes."""
+    import dataclasses
+    path = _file()
+    c = dataclasses.replace(collections_mod.by_name("gutenberg"), embed_figures=False)
+    fields = collection_file._fields(c, collection_file._raw(path))
+    assert fields["embed_figures"] is False
+    text = collection_file._codex_toml_text(path, **fields)
+    assert tomllib.loads(text)["embed_figures"] is False
+    unstated = collection_file._fields(dataclasses.replace(c, embed_figures=None), collection_file._raw(path))
+    assert "embed_figures" not in tomllib.loads(collection_file._codex_toml_text(path, **unstated))
