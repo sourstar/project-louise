@@ -223,14 +223,12 @@ def test_a_bundles_vectors_are_read_once(tmp_path, monkeypatch):
     lists; every thread of a part asks the same bundle."""
     reads: list[int] = []
 
-    class T:
-        def column(self, c):
-            return SimpleNamespace(to_pylist=lambda: [f"x{i}" if c == "chunk_id" else [0.0] for i in range(10)])
+    import pyarrow as pa
 
     def read_table(path, columns=None):
         reads.append(1)
         time.sleep(0.2)
-        return T()
+        return pa.table({"chunk_id": [f"x{i}" for i in range(10)], "vector": [[0.0]] * 10})
     import pyarrow.parquet as pq
     monkeypatch.setattr(pq, "read_table", read_table)
     d = tmp_path / "b"
