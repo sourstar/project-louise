@@ -40,6 +40,24 @@ def the_process_default_viewer_is_restored():
     viewing._default = saved
 
 
+#: what a test waits for a run check's look it started (`run_check.GATE_WAIT_S`,
+#: 20 s on the node): a look over a test's fake encoder takes 4-7 s here, and
+#: a node staging run beside its own work took longer than 20 s for seven of
+#: them (München, 2026-12-24, ae3ba3d: the query side's gate still running at
+#: the assert). The wait ends when the look does, so a quick look costs no more
+GATE_WAIT_IN_TESTS_S = 180.0
+
+
+@pytest.fixture(autouse=True)
+def a_test_waits_for_the_look_it_started(monkeypatch):
+    """A test that asks `embed_allowed` for a verdict gets the look's verdict,
+    not the answer given beside a look still running because the machine was
+    busy. A test of that answer sets GATE_WAIT_S itself (tests/test_gate_pass.py)."""
+    from app.engines import run_check
+    monkeypatch.setattr(run_check, "GATE_WAIT_S", GATE_WAIT_IN_TESTS_S)
+    yield
+
+
 @pytest.fixture(autouse=True)
 def the_room_reads_no_measured_costs(monkeypatch, tmp_path_factory):
     """`app/model_costs.json` is the node's measurement (München, 2026-12-23),

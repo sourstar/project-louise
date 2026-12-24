@@ -471,7 +471,17 @@ def held_or_parsed(collection, plugin, row: dict) -> tuple[dict, int, bytes, dic
         # (app/hold/update.py `origin_names_run`)
         if (src is None or not src["txt_hash"] or src["txt_hash"] == line.get("origin_hash")) \
                 and not moved and _moved_origin(collection, plugin, src, line) is None:
-            return _record_from_line(collection, line)
+            if not _judges_parts(collection, plugin):
+                return _record_from_line(collection, line)
+            # A UNIT WITH PARTS BESIDE IT (the Met's, the Louvre's images):
+            # RAGE's held unit, unchanged (app/rage/unit_parts.py; operator,
+            # 2026-12-24) — its own file by content, each part by its size,
+            # its degraded mark — and then its plates go with the line, for
+            # the part's container; otherwise parsed, as by the book
+            if src is not None and src["path"]:
+                got = plugin.held_unit(Path(src["path"]), line)
+                if got.moved is None:
+                    return _record_from_line(collection, line, plates=got.plates)
     if src is None:
         src = row[HELD_SRC] if HELD_SRC in row else _ro(str(collection.manifest_path)).execute(
             "SELECT uid, native_id, path, lang FROM documents WHERE uid=?", (row["uid"],)).fetchone()
@@ -538,10 +548,20 @@ def _moved_origin(collection, plugin, src, line: dict) -> str | None:
     return here if here != line["origin"] else None
 
 
-def _record_from_line(collection, line: dict) -> tuple[dict, int, bytes, dict[str, str]]:
+def _judges_parts(collection, plugin) -> bool:
+    """Its records carry figures (09 §9.3 `record_line` >= 2) and its plugin
+    judges a held unit's parts (`held_unit`, app/rage/unit_parts.py)."""
+    return (int(getattr(getattr(collection, "codex", None), "record_line", 1) or 1) >= 2
+            and callable(getattr(plugin, "held_unit", None)))
+
+
+def _record_from_line(collection, line: dict, *, plates: dict[str, str] | None = None
+                      ) -> tuple[dict, int, bytes, dict[str, str]]:
     """`_record_of`'s answer for a record line already built: the line as
     it is, its layer, and its chunks cut again for the part's
-    `chunks_root` (a pure function of the line's sections, invariant 3)."""
+    `chunks_root` (a pure function of the line's sections, invariant 3).
+    `plates`: a held unit's plates ({sha256: href}, `held_unit`), named for
+    the part's figures container as a parse names them."""
     native_id = int(line["native_id"])
     resolved = _layers_of(collection)
     layer = resolved.index(native_id)
@@ -552,7 +572,7 @@ def _record_from_line(collection, line: dict) -> tuple[dict, int, bytes, dict[st
             title=line.get("title")):
         chunks += 1
         chunk_blob += hold_records.chunk_contribution(c["id"], c["text"])
-    return {**line, "layer": layer, "chunks": chunks}, layer, bytes(chunk_blob), {}
+    return {**line, "layer": layer, "chunks": chunks}, layer, bytes(chunk_blob), dict(plates or {})
 
 
 #: PROCESSES writing the parts. In the build's own thread, compression
@@ -1136,6 +1156,20 @@ def _held_container(held: Path | None, slice_name: str, shard_n: int) -> Path | 
     return p if p.is_file() else None
 
 
+def _held_own_figures(collection, held: HeldRecords, held_figures: Path | None) -> bool:
+    """Held lines with figures are taken (RULE 1; RAGE's held unit,
+    app/rage/unit_parts.py, operator 2026-12-24): they are this collection's
+    own — the SHARD the build promotes into, whose containers each part is
+    carried or spooled from — and its plugin judges a held unit's parts."""
+    if held_figures is None:
+        return False
+    try:
+        own = Path(held.shard_dir).resolve() == Path(held_figures).resolve()
+    except OSError:
+        return False
+    return own and _judges_parts(collection, collection.plugin_instance())
+
+
 def _carries_containers(held: Path | None, slice_name: str) -> bool:
     """The SHARD holds containers of `slice_name`: its parts' are carried or
     built from them, so the parse keeps no plates (NO_PLATE_CACHE)."""
@@ -1304,6 +1338,26 @@ def _write_figures(plugin, pack_dir: Path, slice_name: str, shard_n: int,
     log(f"[pack build] {slice_name}: shard {shard_n} carries {info.figures} "
         f"plate(s), {info.bytes / 1e6:.1f} MB"
         + (f" ({reused} taken from the SHARD's container, {info.figures - reused} read)" if reused else ""))
+
+
+def _with_manifest_rows(con_src, srcs: list[dict]) -> None:
+    """Each row's manifest fields (uid, native_id, path, lang), in place,
+    by `IN` queries of 900."""
+    by_uid = {s["uid"]: s for s in srcs}
+    for uid, row in _manifest_rows(con_src, list(by_uid)).items():
+        by_uid[uid].update(row)
+
+
+def _manifest_rows(con_src, uids: list[str]) -> dict[str, dict]:
+    """uid -> its manifest fields (uid, native_id, path, lang), by `IN`
+    queries of 900: the one statement the build reads them by."""
+    found: dict[str, dict] = {}
+    for i in range(0, len(uids), 900):
+        part = uids[i:i + 900]
+        for r in con_src.execute("SELECT uid, native_id, path, lang FROM documents WHERE uid IN "
+                                 f"({','.join('?' * len(part))})", part):
+            found[r["uid"]] = dict(r)
+    return found
 
 
 def pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_shard: int,
@@ -1599,16 +1653,11 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
         def pages_of():
             for page_start in range(0, len(rows), page_size):
                 page = rows[page_start:page_start + page_size]
-                found: dict[str, dict] = {}
                 uids = [prow["uid"] for prow in page]
-                for i in range(0, len(uids), 900):
-                    part = uids[i:i + 900]
-                    for src in con_src.execute(
-                            "SELECT uid, native_id, path, lang FROM documents WHERE uid IN "
-                            f"({','.join('?' * len(part))})", part):
-                        found[src["uid"]] = dict(src)
-                        if no_plate_cache:
-                            found[src["uid"]][NO_PLATE_CACHE] = True
+                found = _manifest_rows(con_src, uids)
+                if no_plate_cache:
+                    for src in found.values():
+                        src[NO_PLATE_CACHE] = True
                 srcs = [found.get(u) for u in uids]
                 pending.append((page, srcs))
                 yield [s for s in srcs if s is not None]
@@ -1631,6 +1680,11 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
                 srcs = [{"uid": prow["uid"], HELD_INDEX: index_dir, HELD_DIR: held_dir,
                          **({HELD_FROM: held.parser_from} if held.parser_from is not None else {})}
                         for prow in page]
+                if int(record_line) >= 2:
+                    # a held unit's plates are paired with its manifest row,
+                    # which a plate new to its part's container is read from
+                    # (`_write_figures`), as a parsed record's are
+                    _with_manifest_rows(con_src, srcs)
                 pending.append((page, srcs))
                 yield srcs
 
@@ -1945,9 +1999,12 @@ def build(collection, pack_dir: Path, *, snapshot: str | None = None, name: str 
             log(f"[pack build] plan: {total} documents in "
                 f"{con_build.execute('SELECT COUNT(DISTINCT slice) FROM plan').fetchone()[0]} slice(s)")
         if held is not None:
-            if int(getattr(getattr(collection, "codex", None), "record_line", 1) or 1) != 1:
-                raise BuildError(f"{collection.name}: records with figures are not reused from held "
-                                 f"parts (their figure containers would have to travel too)")
+            if int(getattr(getattr(collection, "codex", None), "record_line", 1) or 1) != 1 \
+                    and not _held_own_figures(collection, held, held_figures):
+                raise BuildError(f"{collection.name}: records with figures are reused only from its own "
+                                 f"SHARD, and only where its plugin judges a held unit's parts "
+                                 f"(app/rage/unit_parts.py): another's figure containers would have "
+                                 f"to travel too")
             if not _held_index(con_build, pack_dir, held, log, stop=stop):
                 log("[pack build] stop requested while indexing the held records; resumes")
                 return BuildResult(pack_dir, 0, 0, 0, 0, 0, True, None)
