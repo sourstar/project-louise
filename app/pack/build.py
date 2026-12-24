@@ -1344,12 +1344,20 @@ def _with_manifest_rows(con_src, srcs: list[dict]) -> None:
     """Each row's manifest fields (uid, native_id, path, lang), in place,
     by `IN` queries of 900."""
     by_uid = {s["uid"]: s for s in srcs}
-    uids = list(by_uid)
+    for uid, row in _manifest_rows(con_src, list(by_uid)).items():
+        by_uid[uid].update(row)
+
+
+def _manifest_rows(con_src, uids: list[str]) -> dict[str, dict]:
+    """uid -> its manifest fields (uid, native_id, path, lang), by `IN`
+    queries of 900: the one statement the build reads them by."""
+    found: dict[str, dict] = {}
     for i in range(0, len(uids), 900):
         part = uids[i:i + 900]
         for r in con_src.execute("SELECT uid, native_id, path, lang FROM documents WHERE uid IN "
                                  f"({','.join('?' * len(part))})", part):
-            by_uid[r["uid"]].update(dict(r))
+            found[r["uid"]] = dict(r)
+    return found
 
 
 def pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_shard: int,
@@ -1645,16 +1653,11 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
         def pages_of():
             for page_start in range(0, len(rows), page_size):
                 page = rows[page_start:page_start + page_size]
-                found: dict[str, dict] = {}
                 uids = [prow["uid"] for prow in page]
-                for i in range(0, len(uids), 900):
-                    part = uids[i:i + 900]
-                    for src in con_src.execute(
-                            "SELECT uid, native_id, path, lang FROM documents WHERE uid IN "
-                            f"({','.join('?' * len(part))})", part):
-                        found[src["uid"]] = dict(src)
-                        if no_plate_cache:
-                            found[src["uid"]][NO_PLATE_CACHE] = True
+                found = _manifest_rows(con_src, uids)
+                if no_plate_cache:
+                    for src in found.values():
+                        src[NO_PLATE_CACHE] = True
                 srcs = [found.get(u) for u in uids]
                 pending.append((page, srcs))
                 yield [s for s in srcs if s is not None]
