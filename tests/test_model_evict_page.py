@@ -1186,6 +1186,10 @@ def test_a_models_room_class_is_read_from_its_own_file():
     assert c({"backend": OURS, "env": {"GGML_SYCL_PARKABLE": "0"}}) == P
     assert c({"backend": OURS, "env": {"GGML_SYCL_BMG_VRAM_CHECK": "1"}}) == N, "refuses what the card cannot hold"
     assert c({"backend": OURS, "env": {"GGML_SYCL_BMG_VRAM_CHECK": "0"}}) == P, "engine 0019's default"
+    for cpu in ("vega-louise-llama-cpp-cpu", "louise-cpu-llama-cpp-b0e3c81ba3cd"):
+        assert c({"backend": cpu}) == P, "a CPU build's weights are host memory, which the kernel pages"
+    assert model_load.PAGEABLE_BACKENDS.index("vega-louise-llama-cpp-cpu") < \
+        model_load.PAGEABLE_BACKENDS.index("vega-louise-llama-cpp"), "named for itself, not caught by the card's prefix"
     for other in ("llama-cpp", "vega-louise-openvino", "vega-louise-python-20261220", "speaker-recognition"):
         assert c({"backend": other}) == N, other
     assert c({}) is None and c({"backend": " "}) is None, "no backend named: not known, today's rule"

@@ -638,7 +638,89 @@ def adopt_query_log(node_con: sqlite3.Connection, legacy_cons: list) -> int | No
 PAUSED_KEY = "paused_collections"
 
 
-def paused_collections(con: sqlite3.Connection | None = None) -> set[str]:
+#: A PAUSE A TOOL HOLDS IS A LEASE (2026-12-23: the node hard-reset at 22:56Z,
+#: München's chain of gates died with the boot, and the four collections it had
+#: paused would have stayed paused until an agent noticed — "Louise survives a
+#: crash without an agent"). `node pause <collection> --lease S --holder H`: the
+#: collection is paused while H renews within S seconds (the same command again),
+#: and runs again by itself once H stops renewing, a dead chain included. The
+#: standard is the lease (Gray & Cheriton, 1989), as `encoder_leases` above. An
+#: OPERATOR'S pause (no --lease) stays what invariant 10 makes it: it survives a
+#: restart and is lifted only by a resume; a lease never lifts it.
+#: control key: {collection: {holder: until}}
+PAUSE_LEASES_KEY = "paused_collections_leases"
+
+
+def _leases(c) -> dict[str, dict[str, float]]:
+    import json
+    try:
+        raw = json.loads(db.get_control(c, PAUSE_LEASES_KEY, "{}") or "{}")
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {n: {h: float(u) for h, u in hs.items() if isinstance(h, str) and isinstance(u, (int, float))}
+            for n, hs in raw.items() if isinstance(n, str) and isinstance(hs, dict)}
+
+
+def pause_leases(con: sqlite3.Connection | None = None, now: float | None = None) -> dict[str, dict[str, float]]:
+    """The live leases: {collection: {holder: until}}, the expired ones left out
+    (they lapse by being read past, nothing has to run for them)."""
+    import time
+    t = time.time() if now is None else now
+
+    def read(c):
+        return {n: live for n, hs in _leases(c).items() if (live := {h: u for h, u in hs.items() if u > t})}
+    if con is not None:
+        return read(con)
+    with closing(connect()) as c:
+        return read(c)
+
+
+def lease_pause(name: str, holder: str, ttl_s: float, *, by: str = "") -> set[str]:
+    """Pause `name` for `holder` until `ttl_s` from now, or renew its lease; the
+    paused set as it is after."""
+    import json
+    import time
+    if not holder or ttl_s <= 0:
+        raise ValueError("a pause lease names its holder and lasts more than 0 s")
+    now = time.time()
+    with closing(connect()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            leases = {n: {h: u for h, u in hs.items() if u > now} for n, hs in _leases(c).items()}
+            renew = holder in leases.get(name, {})
+            leases.setdefault(name, {})[holder] = now + ttl_s
+            db.set_control(c, PAUSE_LEASES_KEY, json.dumps({n: hs for n, hs in sorted(leases.items()) if hs}))
+            if not renew:
+                _history(c, name, True, f"{by or 'unnamed'} [lease of {holder}, {ttl_s:g} s, renewed by its holder]")
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        return paused_collections(c)
+
+
+def release_pause_lease(name: str, holder: str, *, by: str = "") -> set[str]:
+    """`holder`'s lease on `name` ends now; an operator's pause and other holders'
+    leases stay. The paused set as it is after."""
+    import json
+    with closing(connect()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            leases = _leases(c)
+            if leases.get(name, {}).pop(holder, None) is not None:
+                db.set_control(c, PAUSE_LEASES_KEY, json.dumps({n: hs for n, hs in sorted(leases.items()) if hs}))
+                _history(c, name, False, f"{by or 'unnamed'} [lease of {holder} released]")
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        return paused_collections(c)
+
+
+def operator_paused(con: sqlite3.Connection | None = None) -> set[str]:
+    """The collections paused without a lease: an operator's pause, or a verb's."""
     import json
 
     def read(c) -> set[str]:
@@ -648,6 +730,17 @@ def paused_collections(con: sqlite3.Connection | None = None) -> set[str]:
         except (TypeError, ValueError):
             return set()
         return {n for n in names if isinstance(n, str)} if isinstance(names, list) else set()
+    if con is not None:
+        return read(con)
+    with closing(connect()) as c:
+        return read(c)
+
+
+def paused_collections(con: sqlite3.Connection | None = None) -> set[str]:
+    """Every collection the worker runs nothing for: paused without a lease, or
+    held by a live lease."""
+    def read(c) -> set[str]:
+        return operator_paused(c) | set(pause_leases(c))
     if con is not None:
         return read(con)
     with closing(connect()) as c:
@@ -690,17 +783,28 @@ def set_paused(name: str, paused: bool, *, by: str = "") -> set[str]:
     import json
     import time
     with closing(connect()) as c:
-        names = paused_collections(c)
+        names = operator_paused(c)
         (names.add if paused else names.discard)(name)
         db.set_control(c, PAUSED_KEY, json.dumps(sorted(names)))
-        try:
-            hist = json.loads(db.get_control(c, PAUSED_HISTORY_KEY) or "[]")
-        except ValueError:
-            hist = []
-        hist = (hist + [{"at": time.time(), "collection": name, "paused": bool(paused),
-                         "by": by or "unnamed"}])[-PAUSED_HISTORY_KEEP:]
-        db.set_control(c, PAUSED_HISTORY_KEY, json.dumps(hist))
-        return names
+        if not paused:
+            # a resume resumes: every holder's lease on it ends with the pause
+            leases = _leases(c)
+            if leases.pop(name, None):
+                db.set_control(c, PAUSE_LEASES_KEY, json.dumps(leases))
+        _history(c, name, paused, by)
+        return paused_collections(c)
+
+
+def _history(c, name: str, paused: bool, by: str) -> None:
+    import json
+    import time
+    try:
+        hist = json.loads(db.get_control(c, PAUSED_HISTORY_KEY) or "[]")
+    except ValueError:
+        hist = []
+    hist = (hist + [{"at": time.time(), "collection": name, "paused": bool(paused),
+                     "by": by or "unnamed"}])[-PAUSED_HISTORY_KEEP:]
+    db.set_control(c, PAUSED_HISTORY_KEY, json.dumps(hist))
 
 
 #: THE COLLECTIONS THE LAST QUESTION SEARCHED (operator, 2026-12-23, "B": the
@@ -912,10 +1016,12 @@ def _pause_entry(c: sqlite3.Connection, name: str) -> dict | None:
         hist = []
     latest = next((h for h in reversed(hist if isinstance(hist, list) else [])
                    if isinstance(h, dict) and h.get("collection") == name), None)
+    leases = pause_leases(c).get(name, {})
+    lease = {"leased_by": sorted(leases), "until": max(leases.values())} if leases else {}
     if latest is None or not latest.get("paused"):
         # paused before the history was kept, or the history cut short
-        return {"by": None, "at": None, "when": None}
-    return {"by": latest.get("by") or None, "at": latest.get("at"), "when": _when(latest.get("at"))}
+        return {"by": None, "at": None, "when": None, **lease}
+    return {"by": latest.get("by") or None, "at": latest.get("at"), "when": _when(latest.get("at")), **lease}
 
 
 def pause_of(name: str, con: sqlite3.Connection | None = None) -> dict | None:
