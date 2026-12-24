@@ -2786,7 +2786,7 @@ signal does not shorten that. The unit per stage:
 | `snapshot create` | atomic: the file is written last and is there entire or not at all |
 | `snapshot discard` | the member: the parts move first and the snapshot file last, so an interrupted discard still names its snapshot and a re-run moves the rest |
 | `vectors build` | the batch: the chunks in flight to the encoder, each written only from an answer naming a validated run (03 §3.3) |
-| `figures embed` | the request in flight: its answers written, the rest asked again on resume; answers are written every 256 figures and at the stop (added 2026-12-13) |
+| `figures embed` | the request in flight: its answers written, the rest asked again on resume; answers are written every 256 figures and at the stop (added 2026-12-13). A resume starts at the first part its cursor does not show finished (`state/figure-cursor.json`, judged by the part's content, the rule and the table; `--rescan` reads every part; amended 2026-12-24) |
 | `vectors import`, `share contribute` | the bundle, marked applied in the same transaction as its last row |
 | `index build` | the part |
 | `check`, `share attest` | the sampled part; an attestation is written only for a completed check |

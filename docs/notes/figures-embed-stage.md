@@ -61,10 +61,25 @@ only where `figure_embed.due` says the latest snapshot is not the one the last w
 - After a deploy the first pass over each collection skips every held figure. The only cost is its
   walk of the parts.
 
-**Not built: a part cursor.** A pass stopped midway walks its parts from the start again, skipping
-what is held. Whether that walk is worth a cursor is München's §5 measurement 2 (the time from start
-to the first request). It is built if that time is material, per CLAUDE.md's "performance second
-only to consistency".
+**The part cursor** (operator, 2026-12-24, relayed: "Implement a cursor: avoid repetitive
+operations if the cost is small (i.e. implementing a cursor), anyway a rescan can be manually
+triggered"). `state/figure-cursor.json` names each part a pass finished. A later pass does not read
+a part again while three things are unchanged, each judged by content:
+- the part: its snapshot entry's `records_root` and `root`;
+- the rule: the space's figure input rule and its figures side's calibration;
+- the table: an AdHash of every `(id, figure, source)` it holds (Bellare & Micciancio 1997, kept
+  incrementally as the pass writes).
+
+Anything else that touched the table (a carry, a re-creation, a hand) discards the whole cursor.
+A part is entered only after its rows are committed, and only when none of its figures is to be
+asked again (a kept missing-container fault is asked again). `hold figures embed <name> --rescan`
+reads every part and writes the cursor anew; it is a command for operators (RULE 2), not in the
+Library. A pass stopped midway resumes at its first unfinished part, and a new snapshot reads only
+its changed parts.
+
+Found while building it: a part's stale rows were sought by a walk of the WHOLE held table, once
+per part (a per-part cost of the corpus' size). They are now sought among the part's own books'
+ids (`HeldDigest.of_books`).
 
 **What stops it.** Asked before a pass and at every poll of the child (1 s):
 - the worker's stop;

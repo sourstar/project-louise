@@ -48,6 +48,7 @@ request in flight, writes what was answered, exits 130 (invariant 2, 07 §7.7).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections import OrderedDict, deque
@@ -132,6 +133,7 @@ class Built:
     faulted: int = 0         # could not be prepared (new this pass)
     skipped_faults: int = 0  # faulted before, bytes unchanged
     would_embed: int = 0     # a dry run's count of what a real pass would ask the encoder
+    from_cursor: int = 0     # parts the cursor showed done, not read (`Cursor`)
     interrupted: bool = False
     faults: list[str] = field(default_factory=list)
 
@@ -258,6 +260,146 @@ def write_faults(root: Path, name: str, faults: dict[str, dict[str, str]]) -> No
 
 
 PROGRESS_FILE = "figure-progress.json"
+CURSOR_FILE = "figure-cursor.json"
+CURSOR_VERSION = 1
+#: parts a cursor gathers before it is written, where nothing is pending
+CURSOR_EVERY = 64
+_MOD = 1 << 256
+
+
+# ---- THE PART CURSOR (operator, 2026-12-24: "Implement a cursor: avoid
+# repetitive operations if the cost is small (i.e. implementing a cursor),
+# anyway a rescan can be manually triggered") ----------------------------------
+#
+# A part whose content is the one a pass already finished, and whose figures
+# the table holds as that pass left them, has nothing to embed, move or drop:
+# it is not read again. What "the same" means, by content only (CLAUDE.md, a
+# file's change is judged by its content):
+#   - the part: its snapshot entry's `records_root` (09 §9.4: over its
+#     records' content hashes, which name every figure's sha256 and the record's
+#     source hash) and `root` (the stored file's BitTorrent v2 pieces root);
+#   - the rule: the space's figure input rule and its figures side's calibration;
+#   - the table: a digest of everything it holds (`HeldDigest`), compared with
+#     the one the cursor was written beside. Anything else that changed the
+#     table — a carry, a re-creation, a hand — discards the whole cursor, and
+#     the pass walks every part, as before the cursor.
+# A part is entered in the cursor only once what it wrote is committed (after
+# the flush; invariant 2), and only when nothing of it is to be asked again:
+# a fault kept for a missing container is asked again, so its part is not done.
+# `hold figures embed <name> --rescan` walks every part whatever the cursor says
+# (and writes it anew).
+#
+# STANDARD: the table's digest is an incremental multiset hash, AdHash
+# (Bellare & Micciancio, "A New Paradigm for Collision-free Hashing", 1997):
+# the sum mod 2^256 of each entry's SHA-256, so a write changes it by its
+# entries alone and the pass never hashes the table twice. Not taken: Lance's
+# own table version, which a compaction bumps and a re-created table restarts.
+
+
+def _entry(i: str, value) -> int:
+    fig, src = value[0], value[1]
+    return int.from_bytes(hashlib.sha256(f"{i}\0{fig}\0{src or ''}".encode()).digest(), "big")
+
+
+class HeldDigest(dict):
+    """`held` ({id: (figure sha256, source hex)}) that keeps the AdHash of
+    what it holds as it changes, and its ids by book: a part's stale rows are
+    found among its own books' ids, never by a walk of the whole table (a
+    per-part cost of the corpus' size, CLAUDE.md)."""
+
+    def __init__(self, items=()) -> None:
+        super().__init__(items)
+        self.sum = sum(_entry(i, v) for i, v in self.items()) % _MOD
+        self.books: dict[int, set[str]] = {}
+        for i in self:
+            self._book(i).add(i)
+
+    def _book(self, key: str) -> set[str]:
+        try:
+            b = book_of(key)
+        except (ValueError, IndexError):
+            b = -1
+        return self.books.setdefault(b, set())
+
+    def of_books(self, books) -> list[str]:
+        return [i for b in books for i in self.books.get(b, ())]
+
+    def __setitem__(self, key, value) -> None:
+        if key in self:
+            self.sum = (self.sum - _entry(key, dict.__getitem__(self, key))) % _MOD
+        else:
+            self._book(key).add(key)
+        super().__setitem__(key, value)
+        self.sum = (self.sum + _entry(key, value)) % _MOD
+
+    def __delitem__(self, key) -> None:
+        self.sum = (self.sum - _entry(key, dict.__getitem__(self, key))) % _MOD
+        self._book(key).discard(key)
+        super().__delitem__(key)
+
+    _absent = object()
+
+    def pop(self, key, default=_absent):
+        if key in self:
+            v = dict.__getitem__(self, key)
+            del self[key]
+            return v
+        if default is HeldDigest._absent:
+            raise KeyError(key)
+        return default
+
+    def digest(self) -> str:
+        return f"{self.sum:064x}"
+
+
+def part_key(part) -> str:
+    return f"{getattr(part, 'slice', '')}/{int(getattr(part, 'n', 0)):05d}"
+
+
+def part_identity(part) -> str | None:
+    """What a part's content is (its snapshot entry's two roots); None where
+    the entry states neither, so a cursor never stands for it."""
+    a, b = getattr(part, "records_root", None), getattr(part, "root", None)
+    return f"{a}:{b}" if a and b else None
+
+
+def rule_identity(codex) -> str:
+    fi = codex.space.figures
+    body = {"input": rule_of(codex), "calibration": getattr(fi, "calibration", None)}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def cursor_path(root: Path, name: str) -> Path:
+    return Path(root) / name / "state" / CURSOR_FILE
+
+
+def read_cursor(root: Path, name: str, *, rule: str, held: str) -> tuple[dict[str, dict], str | None]:
+    """The parts done ({key: {id, figures, faults}}) and None, or {} and why the
+    cursor stands for nothing (none yet, another rule, the table changed)."""
+    p = cursor_path(root, name)
+    try:
+        got = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}, "no cursor yet"
+    except (OSError, ValueError) as e:
+        return {}, f"its cursor is unreadable ({type(e).__name__}): every part is read"
+    if not isinstance(got, dict) or got.get("version") != CURSOR_VERSION:
+        return {}, "its cursor is of another version: every part is read"
+    if got.get("rule") != rule:
+        return {}, "the figure rule changed since its cursor: every part is read"
+    if got.get("held") != held:
+        return {}, "the figures table changed since its cursor was written: every part is read"
+    parts = got.get("parts")
+    return (dict(parts), None) if isinstance(parts, dict) else ({}, "its cursor names no parts")
+
+
+def write_cursor(root: Path, name: str, *, rule: str, held: str, parts: dict[str, dict]) -> None:
+    p = cursor_path(root, name)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"version": CURSOR_VERSION, "rule": rule, "held": held,
+                               "parts": parts}, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, p)
 
 
 def progress_path(root: Path, name: str) -> Path:
@@ -459,7 +601,9 @@ def build(codex, *, parts: Sequence[Any],
           faults: dict[str, dict[str, str]] | None = None,
           before_write: Callable[[], None] | None = None,
           commit: int = COMMIT, threads: int = 1, lanes: int = 1, stop=None,
-          log: Callable[[str], None] | None = None, dry_run: bool = False) -> Built:
+          log: Callable[[str], None] | None = None, dry_run: bool = False,
+          done: dict[str, dict] | None = None,
+          on_checkpoint: Callable[[], None] | None = None) -> Built:
     """Embed what is missing, part by part (see the module's docstring).
 
     Everything about this node arrives as a callable, as in
@@ -471,7 +615,12 @@ def build(codex, *, parts: Sequence[Any],
     names; `kept(ids)` the vectors the table holds for them (a moved row);
     `faults` {id: {figure, why}}, updated in place. `lanes` groups are asked
     at once (the figure side's `concurrency`); their answers are written in
-    the order the groups were made, each after `before_write`."""
+    the order the groups were made, each after `before_write`.
+
+    `done` the cursor's parts ({key: {id, figures, faults}}, `read_cursor`):
+    a part it shows done is not read; a part that finishes is added to it once
+    what it wrote is committed, and `on_checkpoint()` then writes it (never in
+    a dry run, which reads the cursor and writes nothing)."""
     from app.engines import embeddings
     from app.vega import tag as vtag
     say = log or (lambda *_a: None)
@@ -482,6 +631,30 @@ def build(codex, *, parts: Sequence[Any],
     pending_rows: list[dict] = []
     pending_replace: list[str] = []
     pending_new = 0                                  # rows of the buffer that were embedded
+    pending_done: dict[str, dict] = {}               # parts finished, their rows not yet committed
+
+    def checkpoint(force: bool = False) -> None:
+        """The finished parts into the cursor, where nothing is pending."""
+        if done is None or dry_run or not pending_done or pending_rows or pending_replace:
+            return
+        if not force and len(pending_done) < CURSOR_EVERY:
+            return
+        done.update(pending_done)
+        pending_done.clear()
+        if on_checkpoint is not None:
+            on_checkpoint()
+
+    def finished(part, figs: list[Figure]) -> None:
+        if done is None or dry_run:
+            return
+        ident = part_identity(part)
+        if ident is None:
+            return
+        kept_faults = [faults[f.id] for f in figs if f.id in faults]
+        if any(_container_fault(x) for x in kept_faults):
+            return                                   # asked again next pass: not done
+        pending_done[part_key(part)] = {"id": ident, "figures": len(figs), "faults": len(kept_faults)}
+        checkpoint()
 
     def prepared(fig: Figure):
         try:
@@ -497,6 +670,7 @@ def build(codex, *, parts: Sequence[Any],
         write(pending_rows, pending_replace)
         out.written += pending_new
         pending_rows, pending_replace, pending_new = [], [], 0
+        checkpoint(force=True)
 
     pool = ThreadPoolExecutor(max_workers=max(1, int(threads)), thread_name_prefix="figure-prepare")
     asker = ThreadPoolExecutor(max_workers=max(1, int(lanes)), thread_name_prefix="figure-ask")
@@ -523,10 +697,19 @@ def build(codex, *, parts: Sequence[Any],
                 out.interrupted = True
                 break
             out.parts += 1
+            if done is not None:
+                was = done.get(part_key(part))
+                ident = part_identity(part)
+                if ident is not None and isinstance(was, dict) and was.get("id") == ident:
+                    out.seen += int(was.get("figures", 0))
+                    out.skipped_faults += int(was.get("faults", 0))
+                    out.from_cursor += 1
+                    continue
             figs, books = figures_for(part, held)
             out.seen += len(figs)
             named = {f.id for f in figs}
-            stale = [i for i in held if book_of(i) in books and i not in named]
+            among = held.of_books(books) if isinstance(held, HeldDigest) else held
+            stale = [i for i in among if i not in named and book_of(i) in books]
             todo: list[Figure] = []
             moves: list[Figure] = []
             for f in figs:
@@ -580,6 +763,7 @@ def build(codex, *, parts: Sequence[Any],
                 if len(pending_rows) >= commit:
                     flush()
             if not todo:
+                finished(part, figs)
                 continue
             say(f"{getattr(part, 'slice', '')}/{getattr(part, 'n', 0):05d}: "
                 f"{len(todo)} figure(s) to embed")
@@ -618,7 +802,9 @@ def build(codex, *, parts: Sequence[Any],
                 take(*inflight.popleft())
             if out.interrupted:
                 break
+            finished(part, figs)
         flush()
+        checkpoint(force=True)
     finally:
         asker.shutdown(wait=True, cancel_futures=True)
         pool.shutdown(wait=True)

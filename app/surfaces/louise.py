@@ -7075,15 +7075,29 @@ def cmd_figures_embed(a) -> int:
     cores = cpu_limit.current().cores           # None: no limit; 0: paused (one thread)
     # the cores this process may use, not the host's (config.available_cpus)
     threads = config.available_cpus() if cores is None else max(1, int(cores))
+    # THE PART CURSOR (fe.read_cursor; operator, 2026-12-24: "Implement a
+    # cursor ... anyway a rescan can be manually triggered": `--rescan`)
+    held_now = fe.HeldDigest(fv.held(local))
+    rule_id = fe.rule_identity(codex)
+    if getattr(a, "rescan", False):
+        done, why = {}, "--rescan: every part is read"
+    else:
+        done, why = fe.read_cursor(a.root, name, rule=rule_id, held=held_now.digest())
+    if why:
+        print(f"  cursor      {why}", file=sys.stderr)
+
+    def checkpoint() -> None:
+        fe.write_cursor(a.root, name, rule=rule_id, held=held_now.digest(), parts=done)
     try:
         out = fe.build(
-            codex, parts=parts, figures_for=figures_for, held=fv.held(local), embed=embed,
+            codex, parts=parts, figures_for=figures_for, held=held_now, embed=embed,
             write=lambda rows, replace: fv.write(local, rows, dim=codex.space.dim,
                                                  dtype=codex.space.dtype, replace=replace),
             drop=lambda ids: fv.drop(local, ids), kept=lambda ids: fv.vectors_of(local, ids),
             faults=faults, before_write=before_write,
             threads=threads, lanes=recipe.concurrency if recipe is not None else 1, stop=stop,
-            log=lambda m: print(m, file=sys.stderr), dry_run=a.dry_run)
+            log=lambda m: print(m, file=sys.stderr), dry_run=a.dry_run,
+            done=done, on_checkpoint=checkpoint)
     except emb.GateDeferred as e:
         print(f"louise: deferred: {e}", file=sys.stderr)
         return 3
@@ -7108,6 +7122,9 @@ def cmd_figures_embed(a) -> int:
     print(f"{out.would_embed if a.dry_run else out.written} figure(s) {what} over {out.parts} part(s)"
           + (f", {out.replaced} replaced" if out.replaced else ""))
     print(f"  carried     {out.seen} figure(s) the parts name; the table holds {fv.count(local)}")
+    if out.from_cursor:
+        print(f"  cursor      {out.from_cursor} part(s) done by an earlier pass, unchanged: not read "
+              f"(--rescan reads every part)")
     if out.moved:
         print(f"  moved       {out.moved} row(s) whose record changed and figure did not: "
               f"placed again, the vector kept")
@@ -10427,6 +10444,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="lift the hold a memory kill put on its figures passes, saying its cause or "
                         "the diagnostic added (--text); deploy/release-oom.sh asks this")
     p.add_argument("--text", help="with --release-oom: the cause, or the diagnostic, in words")
+    p.add_argument("--rescan", action="store_true",
+                   help="read every part, whatever the part cursor shows done "
+                        "(state/figure-cursor.json), and write the cursor anew")
     p.set_defaults(fn=cmd_figures_embed)
 
     p = vverbs.add_parser("export",

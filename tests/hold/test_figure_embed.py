@@ -551,3 +551,124 @@ def test_three_groups_are_asked_at_once_and_written_in_their_order(tmp_path):
              embed=_embed([]), write=one.write, drop=one.drop, threads=1, lanes=1)
     assert [i for w in store.writes for i in w[0]] == [i for w in one.writes for i in w[0]]
     assert {i: r["vector"] for i, r in store.rows.items()} == {i: r["vector"] for i, r in one.rows.items()}
+
+
+# ---- the part cursor (operator, 2026-12-24: "Implement a cursor: avoid repetitive operations
+# if the cost is small (i.e. implementing a cursor), anyway a rescan can be manually triggered") --
+
+def _part_of(p, n, records_root="r1", root="p1"):
+    return SimpleNamespace(records=p.records, container=p.container, slice="all", n=n,
+                           records_root=records_root, root=root)
+
+
+def _cursored(part, store, done, *, figures_for=None, asked=None, faults=None, parts=None):
+    held = fe.HeldDigest(store.held())
+    saved = []
+    out = fe.build(_Codex(), parts=parts or [part], figures_for=figures_for or _figures_for(part),
+                   held=held, embed=_embed([] if asked is None else asked), write=store.write,
+                   drop=store.drop, faults={} if faults is None else faults, done=done,
+                   on_checkpoint=lambda: saved.append((dict(done), held.digest())))
+    return out, held, saved
+
+
+def test_a_finished_part_is_not_read_again_while_its_content_and_the_table_are_the_same(part):
+    p = _part_of(part, 1)
+    store, done, faults = _Store(), {}, {}
+    out, held, saved = _cursored(p, store, done, faults=faults)
+    assert out.written == 2 and done["all/00001"] == {"id": "r1:p1", "figures": 3, "faults": 1}
+    assert saved and saved[-1][1] == fe.HeldDigest(store.held()).digest(), \
+        "the cursor is written beside the digest of the table as committed"
+    placed = []
+    out, _, _ = _cursored(p, store, done, figures_for=_figures_for(part, placed), faults=faults)
+    assert placed == [] and out.from_cursor == 1, "not read: not even its records"
+    assert out.seen == 3 and out.skipped_faults == 1, "its counts come from the cursor"
+    # its content changed: read again
+    p2 = _part_of(part, 1, records_root="r2")
+    out, _, _ = _cursored(p2, store, done, figures_for=_figures_for(part, placed), faults=faults)
+    assert out.from_cursor == 0 and placed
+
+
+def test_the_cursor_stands_for_nothing_when_the_table_or_the_rule_changed(tmp_path, part):
+    store, done = _Store(), {}
+    _, held, _ = _cursored(_part_of(part, 1), store, done)
+    rule = fe.rule_identity(_Codex())
+    fe.write_cursor(tmp_path, "t", rule=rule, held=held.digest(), parts=done)
+    assert fe.read_cursor(tmp_path, "t", rule=rule, held=held.digest()) == (done, None)
+    store.rows.pop("g:1:f0")                                  # a row gone by another hand
+    other = fe.HeldDigest(store.held()).digest()
+    got, why = fe.read_cursor(tmp_path, "t", rule=rule, held=other)
+    assert got == {} and "table changed" in why
+    got, why = fe.read_cursor(tmp_path, "t", rule=fe.rule_identity(_Codex(max_side=32)), held=held.digest())
+    assert got == {} and "rule changed" in why
+    assert fe.read_cursor(tmp_path, "nobody", rule=rule, held=held.digest()) == ({}, "no cursor yet")
+
+
+def test_the_digest_follows_every_change_by_its_entries_alone():
+    a = fe.HeldDigest({"s:1:f0": ("aa", None), "s:2:f0": ("bb", "cc")})
+    b = fe.HeldDigest({"s:2:f0": ("bb", "cc")})
+    b["s:1:f0"] = ("zz", None)
+    assert a.digest() != b.digest()
+    b["s:1:f0"] = ("aa", None)
+    assert a.digest() == b.digest(), "order and history do not count, content does"
+    b.pop("s:2:f0"); a.pop("s:2:f0")
+    assert a.digest() == b.digest() and a.of_books({2}) == [] and a.of_books({1}) == ["s:1:f0"]
+    assert b.pop("none", None) is None
+    with pytest.raises(KeyError):
+        b.pop("none")
+
+
+def test_an_interrupted_part_is_not_entered_and_a_dry_run_writes_no_cursor(part):
+    store, done = _Store(), {}
+
+    class _Stop:
+        def __init__(self):
+            self.n = 0
+
+        def is_set(self):
+            self.n += 1
+            return self.n > 1                                  # the part is entered, then stopped
+    held = fe.HeldDigest(store.held())
+    out = fe.build(_Codex(), parts=[_part_of(part, 1)], figures_for=_figures_for(part), held=held,
+                   embed=_embed([]), write=store.write, drop=store.drop, faults={}, done=done,
+                   stop=_Stop(), threads=1)
+    assert out.interrupted and done == {}
+    saved = []
+    fe.build(_Codex(), parts=[_part_of(part, 1)], figures_for=_figures_for(part),
+             held=fe.HeldDigest(store.held()), embed=_embed([]), write=store.write, drop=store.drop,
+             faults={}, done=done, on_checkpoint=lambda: saved.append(1), dry_run=True)
+    assert done == {} and saved == []
+
+
+def test_a_part_whose_container_fault_is_asked_again_is_not_done(part):
+    store, done = _Store(), {}
+    faults = {"g:2:f1": {"figure": _sha(part.bad), "why": "FileNotFoundError: gone"}}
+    _cursored(_part_of(part, 1), store, done, faults=faults)
+    # asked again (a kept container fault is never skipped); it faults as bytes now
+    assert faults["g:2:f1"]["why"].startswith("FileNotFoundError") is False
+    assert "all/00001" in done
+    faults2 = {"g:2:f1": {"figure": _sha(part.bad), "why": "FileNotFoundError: gone"}}
+    done2 = {}
+    # where the figure is asked again and still names a missing container, the part is not done
+    real = fe.figs_mod.read_figure
+    try:
+        fe.figs_mod.read_figure = lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("gone"))
+        _cursored(_part_of(part, 1), _Store(), done2, faults=faults2)
+    finally:
+        fe.figs_mod.read_figure = real
+    assert "all/00001" not in done2
+
+
+def test_a_part_with_no_identity_is_never_entered(part):
+    store, done = _Store(), {}
+    _cursored(part, store, done)                                # the fixture's part names no roots
+    assert done == {}
+
+
+def test_the_command_reads_and_rescans_the_cursor():
+    import inspect
+    from app.surfaces import louise
+    src = inspect.getsource(louise.cmd_figures_embed)
+    assert "fe.read_cursor(" in src and '"rescan"' in src and "on_checkpoint=" in src
+    p = louise.build_parser() if hasattr(louise, "build_parser") else None
+    if p is not None:
+        assert p.parse_args(["hold", "figures", "embed", "met", "--rescan"]).rescan is True
