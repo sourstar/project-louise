@@ -47,6 +47,21 @@ one. The only document that may be blamed is one the evidence isolates:
 On 18:19Z, this would have stopped after the second lone death of wikipedia:30000728771's request and blamed no
 wikidata document. Their lone retries answer.
 
+Where it plugs in (read 2026-12-24):
+- THE SIGNAL. A backend that dies under a request is not a dropped connection to Louise: LocalAI stays up and
+  answers the request 5xx, with its gRPC error in the body. Today that is `EndpointBusy` (`_endpoint_error`), the
+  same as a busy card, so it cannot be told apart yet. The exact body of 18:19-18:22Z is asked of München (the
+  worker's "deferred" lines); the signal is written from that text, never guessed. Until then nothing is built.
+- THE MARK. `encoder_timeouts` already keeps per-document evidence with the endpoint's answers between, passes a
+  marked document over until the endpoint answers someone else, and blames at `BLAME_AFTER`. A death is a second
+  kind of mark there (`kind="died"`), not a second module.
+- ALONE. Every request to an encoder goes through `embeddings._post`. There, a readers-writer gate per endpoint
+  (writer preference, as the server's card gate: Courtois, Heymans and Parnas 1971): an ordinary request is a
+  reader, and a marked document's request is the writer. Both waits are bounded, and past the bound the request
+  is a deferral. The stream sends a marked document outside its coalescer (`embeddings.coalescing(None)`), so its
+  requests carry its chunks only.
+- COST. Without a mark: one uncontended lock per request. With one: the stream waits for one lone request.
+
 ## 3. What this is not
 
 - Not the engine fix: 0068 removed this crash's cause. These fixes are for the next unknown one.
