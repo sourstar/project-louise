@@ -410,6 +410,13 @@ REINDEX_PROBE_TARGET_S = float(os.getenv("REINDEX_PROBE_TARGET_S", "0.1"))
 # finished — the next call carries on from the cursor. Measured live
 # before it existed: 105-153 s per call on pubmed, for nothing found.
 BACKFILL_WALK_BUDGET_S = float(os.getenv("BACKFILL_WALK_BUDGET_S", "1.0"))
+# How long an embed stream trusts its last read of the node's mode before it
+# reads node.sqlite again (worker._embedding_stands_down). The stream asks
+# before every document it submits; each read opened node.sqlite and ran its
+# schema (6 statements): wikidata's stream spent 4 of 10 py-spy samples there
+# (München, 2026-12-24 04:41Z). A pause or acquire-only set meanwhile is seen
+# within this long, and the main loop's own flags at once.
+STANDS_DOWN_READ_S = float(os.getenv("STANDS_DOWN_READ_S", "1.0"))
 #: the worker's PUBLISHER (app/node/worker.py `_publisher`; 07 §7.8 "all p2p"):
 #: how often it looks for finished led parts to bundle and announce, and
 #: how long one pass may run before it yields (resumable: the next pass

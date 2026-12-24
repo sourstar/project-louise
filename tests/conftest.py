@@ -165,6 +165,8 @@ def fresh_worker_state():
     # the node profile's cached limit and each collection's watch of it
     cpu_limit.reset()
     worker._cpu_watches.clear()
+    # nor the node's mode as a stream last read it (`_embedding_stands_down`)
+    worker._stands_down_read = None
     # the beat reaches `_log_shares` now; its 600 s throttle must not carry
     # one test's log into the next
     worker_publish._last_shares_log = 0.0
