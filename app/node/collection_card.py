@@ -1495,7 +1495,8 @@ def _figures_view(collection) -> dict | None:
             done = None
     got = fe.read_progress(ask_results._root(), collection.name) or {}
     held = got.get("held") or {}
-    return {"done": done,
+    ahead = _images_behind(collection)
+    return {**ahead, "done": done,
             "target": got.get("target"),
             "faulted": int(got.get("faulted") or 0),
             "counted_at": got.get("counted_at"),
@@ -1503,6 +1504,48 @@ def _figures_view(collection) -> dict | None:
             "held": held.get("plates"),
             "held_at": held.get("counted_at"),
             "why": None if side else _figures_missing(space)}
+
+
+def _images_behind(collection) -> dict:
+    """THE DOCUMENTS NO SNAPSHOT LISTS YET (docs/notes/images-follow-text.md
+    F3): an image is embedded only from a snapshot, so the corpus's documents
+    beyond the newest snapshot's records are the images left behind. The
+    cached snapshot (`seeder.cached_snapshot`) and the cached counts, each
+    with when it was true; never a part read. Empty where either is unknown."""
+    from ..share import seeder
+    from ..hold import collection as col, update as update_mod
+    try:
+        snap = seeder.cached_snapshot(col.shard_dir_of(collections_mod.louise_root() / "collections",
+                                                       collection.name))
+        counts, age, _live = _document_counts_dated(collection)
+    except Exception:  # noqa: BLE001 — a card never fails
+        return {}
+    if snap is None or not counts or counts.get("in_scope") is None:
+        return {}
+    docs, records = int(counts["in_scope"]), int(snap.records)
+    out = {"snapshot": snap.snapshot_id, "snapshot_records": records, "corpus_docs": docs,
+           "corpus_counted_s_ago": round(age), "behind": max(0, docs - records)}
+    # a build made beside this very count saw this corpus: what it left out
+    # (a document with no record) is not behind (update.behind, F1)
+    try:
+        from ..hold import update_state
+        last = update_mod._last_of(update_state.read(collections_mod.louise_root() / "collections",
+                                                     collection.name)) or {}
+        if (last.get("counts") or {}).get("corpus_docs") == docs:
+            out["behind"] = 0
+    except Exception:  # noqa: BLE001
+        pass
+    if out["behind"]:
+        codex = getattr(collection, "codex", None)
+        try:
+            live = codex is not None and update_mod.not_updated(codex) is None and update_mod.live(codex)
+        except Exception:  # noqa: BLE001
+            live = False
+        when = ("the next night's snapshot" if live else "the next snapshot, made with its origin's next run")
+        out["behind_line"] = (f"{out['behind']:,} documents are not in a snapshot yet (the corpus holds "
+                              f"{docs:,}, snapshot {snap.snapshot_id} {records:,}): their images are "
+                              f"embedded after {when}")
+    return out
 
 
 def _figures_missing(space) -> str:

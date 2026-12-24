@@ -222,3 +222,58 @@ def test_no_other_collection_takes_the_live_chain(plugin):
     other = SimpleNamespace(plugin=plugin, update=MET.update,
                             origin=SimpleNamespace(cutoff_rule="record-date", clock="UTC"))
     assert not update.live(other)
+
+
+# ---- THE CORPUS AHEAD (docs/notes/images-follow-text.md F1, F2; operator, 2026-12-24: "I want that a
+# scanning finds all the images left behind") ---------------------------------------------------------
+
+def _hold_records(root: Path, sid: str, records: int, made: datetime) -> None:
+    import json
+    snaps = root / "met" / "shard" / "snapshots"
+    snaps.mkdir(parents=True, exist_ok=True)
+    p = snaps / f"{sid}.json"
+    p.write_text(json.dumps({"records": records}))
+    os.utime(p, (made.timestamp(), made.timestamp()))
+
+
+def test_a_corpus_ahead_of_its_snapshot_makes_one_within_a_night_not_a_week(tmp_path):
+    made = CUT_11 + timedelta(hours=20)
+    _hold_records(tmp_path, "2026-11", 15_244, made)
+    # within the day: not yet (UPDATE_FOLLOW_EVERY_S), and it says why it will
+    sid, why = update.live_target(tmp_path, "met", MET, now=made + timedelta(hours=12), corpus=500_693)
+    assert sid is None and "the corpus holds 500,693 documents, snapshot 2026-11 15,244" in why
+    sid, why = update.live_target(tmp_path, "met", MET, now=made + timedelta(days=1, minutes=1), corpus=500_693)
+    assert sid == "2026-11.01" and "the corpus holds 500,693 documents" in why
+    # the corpus no larger than the snapshot: the week, as before
+    assert update.live_target(tmp_path, "met", MET, now=made + timedelta(days=2), corpus=15_244)[0] is None
+
+
+def test_a_count_the_last_build_was_made_beside_is_not_ahead_so_no_build_every_night(tmp_path):
+    made = CUT_11 + timedelta(hours=20)
+    _hold_records(tmp_path, "2026-11", 15_244, made)
+    mk = {"chain": "live", "step": "done", "finished": made.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          "steps": {"snapshot": {"counts": {"unchanged": "2026-11", "corpus_docs": 15_300}}}}
+    # 56 documents that have no record (an error, say): the build saw them, nothing is ahead
+    assert update.live_target(tmp_path, "met", MET, now=made + timedelta(days=2), mk=mk, corpus=15_300)[0] is None
+    # the corpus moved since that build: ahead again
+    sid, why = update.live_target(tmp_path, "met", MET, now=made + timedelta(days=2), mk=mk, corpus=15_400)
+    assert sid == "2026-11.01" and "15,300 when snapshot 2026-11 was built" in why
+
+
+def test_the_build_records_the_count_it_was_made_beside(tmp_path, monkeypatch):
+    _hold(tmp_path, "2026-11", made=CUT_11 + timedelta(hours=20))
+    chain = _Chain(tmp_path, monkeypatch, CUT_11 + timedelta(days=8))
+    monkeypatch.setattr(update, "_live_unchanged", lambda ctx: "2026-11")
+    monkeypatch.setattr(update, "corpus_docs", lambda root, name, codex: 1234)
+    assert chain.run().exit == update.EXIT_DONE
+    mk = update_state.read(tmp_path, "met")
+    assert mk["steps"]["records"]["counts"]["corpus_docs"] == 1234
+    assert mk["steps"]["snapshot"]["counts"] == {"unchanged": "2026-11", "corpus_docs": 1234}
+    assert update._last_of(mk)["counts"]["corpus_docs"] == 1234
+
+
+def test_no_stored_count_is_the_week_alone(tmp_path):
+    made = CUT_11 + timedelta(hours=20)
+    _hold_records(tmp_path, "2026-11", 15_244, made)
+    assert update.corpus_docs(tmp_path, "met", MET) is None
+    assert update.live_target(tmp_path, "met", MET, now=made + timedelta(days=2))[0] is None

@@ -446,6 +446,11 @@ UPDATE_STOP_GRACE_S = float(os.getenv("UPDATE_STOP_GRACE_S", "300"))
 # how long the update keeper waits for room for its child in the worker's
 # budget (parallel.reserve) before it asks again after UPDATE_RECHECK_S
 UPDATE_ROOM_WAIT_S = float(os.getenv("UPDATE_ROOM_WAIT_S", "600"))
+# THE LIVE CHAIN FOLLOWS ITS CORPUS (docs/notes/images-follow-text.md F1): a
+# snapshot within the period at most this often while the corpus holds
+# documents its newest snapshot was not built beside (WITHIN_EVERY's 7 days
+# otherwise)
+UPDATE_FOLLOW_EVERY_S = float(os.getenv("UPDATE_FOLLOW_EVERY_S", "86400"))
 
 # ---- the figures keeper (app/node/worker_figures.py; docs/notes/figures-embed-stage.md)
 # THE WORKER EMBEDS A COLLECTION'S IMAGES as it embeds its text (operator,
