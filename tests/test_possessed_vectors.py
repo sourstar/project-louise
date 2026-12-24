@@ -258,3 +258,44 @@ def test_a_document_its_table_already_holds_asks_no_bundle(collection, monkeypat
     assert not worker_embed._holds_all(None, nid, chunks)
     changed = embeddings.HeldRead({nid: {c["id"]: {"text": "older", "vector": [0.0]} for c in chunks}}, 1)
     assert not worker_embed._holds_all(changed, nid, chunks), "a changed text is embedded, and may be given"
+
+
+# ── a bundle's vectors stay Arrow until asked (München's py-spy, 2026-12-24) ──
+@pytest.mark.parametrize("vtype", [pa.list_(pa.float32()), pa.list_(pa.float32(), 4),
+                                   pa.list_(pa.float16(), 4)])
+def test_a_bundles_vectors_are_given_as_the_lists_they_always_were(tmp_path, monkeypatch, vtype):
+    """The values a document is given are `to_pylist`'s, element for element:
+    the challenge rows left out, a repeated chunk_id's last row kept, a null
+    vector None, a chunk the bundle lacks absent."""
+    import numpy as np
+    d = tmp_path / "bundle"
+    d.mkdir()
+    (d / "header.json").write_text(json.dumps({"challenge": {"set": "x", "n": 2}}))
+    rng = np.random.default_rng(7)
+    ids = ["calibration:0", "calibration:1", "u1:0", "u1:1", "u1:0", "u1:2"]
+    raw = [rng.standard_normal(4).tolist() for _ in ids]
+    if not pa.types.is_fixed_size_list(vtype):
+        raw[5] = None                          # parquet keeps a null fixed-size list badly
+    table = pa.table({"chunk_id": ids, "vector": pa.array(raw, type=vtype)})
+    pq.write_table(table, d / "vectors.parquet")
+    monkeypatch.setattr(contribute, "bundle_dir", lambda *a, **k: d)
+    possession._vectors_cache.clear()
+    got = possession._bundle_vectors(tmp_path, "books", object(), "s", "b-1")
+    back = pq.read_table(d / "vectors.parquet").column("vector").to_pylist()
+    want = dict(zip(ids[2:], back[2:]))                     # what the old read gave
+    assert len(got) == len(want) == 3
+    for cid in ("u1:0", "u1:1", "u1:2", "calibration:0", "u9:0"):
+        assert got.get(cid) == want.get(cid), cid
+        assert type(got.get(cid)) is type(want.get(cid))
+    assert got.get("u1:0") == back[4], "the last row of a repeated id"
+
+
+def test_a_bundle_is_never_made_python_floats_whole(tmp_path, monkeypatch):
+    """What is cached is the Arrow column: nothing of the bundle's vectors is a
+    Python object until a chunk is asked for."""
+    d = _bundle(tmp_path, [f"u1:{i}" for i in range(500)], [[0.5] * 4] * 500)
+    monkeypatch.setattr(contribute, "bundle_dir", lambda *a, **k: d)
+    possession._vectors_cache.clear()
+    got = possession._bundle_vectors(tmp_path, "books", object(), "s", "b-1")
+    assert isinstance(got._vectors, pa.Array), "kept as Arrow"
+    assert got.get("u1:7") == [0.5] * 4
