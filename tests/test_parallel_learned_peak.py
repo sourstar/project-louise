@@ -203,3 +203,59 @@ def test_eight_parts_fit_where_two_guessed_ones_did(fake_compute, monkeypatch):
     assert parallel.compute("chunks", c, rows) == [(True, r["uid"]) for r in rows]
     part = 2 * MIB + config.READ_CACHE_BYTES
     assert max(pool.reserved_at_submit) == 8 * part
+
+
+# ── §3a: a part's own rise, not rows × the largest row (2026-12-24) ────────
+def _part_report(rise, part_rise, n):
+    got = _report(rise, n=n)
+    got.part_rise = part_rise
+    return got
+
+
+def test_a_pool_child_reports_the_part_s_own_rise(monkeypatch):
+    """Two rows that each allocate and free 64 MiB: each row rises 64 MiB,
+    the part rises 64 MiB too, not 128."""
+    def one(kind, collection, row):
+        block = bytearray(64 * MIB)
+        for i in range(0, len(block), 4096):
+            block[i] = 1
+        del block
+        return row["uid"]
+    monkeypatch.setattr(parallel, "_one", one)
+    monkeypatch.setattr(parallel, "_measures", True)
+    got = parallel._compute("fts", _coll(), _rows([1, 1, 1, 1]))
+    assert 60 * MIB <= got.rise_per_row < 80 * MIB
+    assert 60 * MIB <= got.part_rise < 80 * MIB, "the part's peak, not the rows' sum"
+
+
+def test_one_heavy_row_is_not_multiplied_by_the_part_s_rows(fake_compute, monkeypatch):
+    """The node, 2026-12-24 04:25Z: wikipedia's fts learned 1,450,119,168 bytes
+    for one row, and every part of 22 rows reserved 22 x 1383 MiB, ~30 GB,
+    that never fitted: fts deferred for an hour."""
+    c = _coll()
+    heavy = 1_450_119_168
+    for _ in range(N):
+        parallel.learn(c, "fts", _part_report(heavy, heavy + 22 * MIB, 22))
+    need = parallel.learned_part_peak(c, "fts", _rows([10] * 22))
+    assert need < 2 * GB, need
+    assert need >= heavy, "the heavy row still has its room"
+    # the pool cuts the rows into parts: each reserves its own estimate, and
+    # one part's is the heavy row's room (the set holds the running totals)
+    reserved = _reserved(monkeypatch, c, "fts", _rows([10] * 22))
+    assert min(reserved) == parallel.learned_row_peak(c, "fts") + config.READ_CACHE_BYTES < 2 * GB
+
+
+def test_rows_that_accumulate_are_reserved_per_row(fake_compute):
+    c = _coll()
+    for _ in range(N):
+        parallel.learn(c, "fts", _part_report(3 * MIB, 40 * MIB, 10))   # 4 MiB a row kept
+    assert parallel.learned_per_row(c, "fts") == 4 * MIB
+    assert parallel.learned_part_peak(c, "fts", _rows([10] * 20)) == 80 * MIB + config.READ_CACHE_BYTES
+
+
+def test_a_report_without_the_part_s_rise_keeps_the_old_bound():
+    c = _coll()
+    _taught(c, "fts", 5 * MIB)                   # rows x the largest row, as before §3a
+    assert parallel.learned_per_row(c, "fts") == 5 * MIB
+    assert parallel.learned_row_peak(c, "fts") == 5 * MIB
+

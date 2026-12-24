@@ -1076,10 +1076,13 @@ _life_peak = 0
 
 class Measured(list):
     """A part's answers, in order, and what its rows were seen to need:
-    `rise_per_row` (bytes, the largest over its rows), `life_peak` (the
-    child's lifetime VmHWM) and `mature` (the child past CHILD_MATURE_CPU_S).
-    A list, so that every caller reads the answers as before."""
+    `rise_per_row` (bytes, the largest over its rows), `part_rise` (the
+    part's own: the largest VmHWM over its rows less the RSS at its start;
+    -1 where not measured), `life_peak` (the child's lifetime VmHWM) and
+    `mature` (the child past CHILD_MATURE_CPU_S). A list, so that every
+    caller reads the answers as before (pool-learns-memory.md §3a)."""
     rise_per_row: int = -1
+    part_rise: int = -1
     life_peak: int = 0
     mature: bool = False
 
@@ -1157,8 +1160,10 @@ def _compute(kind: str, collection, rows: list[dict]) -> list[tuple[bool, object
     from . import parse_journal
     where = parse_journal.where_of(collection)
     rise = -1
+    part_top = -1
     # one read and one write a row: a row's closing read opens the next
     before = _peak_reset() if _measures else None
+    start = before
     for row in rows:
         try:
             with parse_journal.parsing(where, row.get("uid"), kind):
@@ -1172,12 +1177,15 @@ def _compute(kind: str, collection, rows: list[dict]) -> list[tuple[bool, object
             before = None
             continue
         rise = max(rise, after[1] - before)
+        part_top = max(part_top, after[1])
         _life_peak = max(_life_peak, after[1])
         before = _clear_peak(after[0])
     if rise < 0:
         return out
     got = Measured(out)
     got.rise_per_row, got.life_peak = rise, _life_peak
+    if start is not None and part_top >= 0:
+        got.part_rise = max(0, part_top - start)
     t = os.times()
     got.mature = t.user + t.system >= CHILD_MATURE_CPU_S
     return got
@@ -1790,7 +1798,9 @@ def peak_per_row(collection, kind: str) -> int:
 #: peaks; keeping it in state/node.sqlite as the VPA keeps its histogram is
 #: the written-down alternative.
 LEARN_AFTER_PARTS = 8
-_learned: dict[tuple[str, str], tuple[int, int]] = {}
+#: (manifest path, kind) -> (the largest row rise P, the largest part rise
+#: per row A, parts reported): pool-learns-memory.md §3a
+_learned: dict[tuple[str, str], tuple[int, int, int]] = {}
 _learned_said: dict[tuple[str, str], int] = {}
 _learned_lock = threading.Lock()
 
@@ -1816,28 +1826,53 @@ def learn(collection, kind: str, got) -> None:
         _child_weight = max(_child_weight, int(got.life_peak))
     if got.rise_per_row < 0:
         return
+    rows = max(1, len(got))
+    # a report without the part's own rise counts as its rows times its
+    # largest row: the old bound, never less (§3a)
+    part = int(got.part_rise) if got.part_rise >= 0 else int(got.rise_per_row) * rows
     key = _learn_key(collection, kind)
     with _learned_lock:
-        rise, parts = _learned.get(key, (0, 0))
-        rise, parts = max(rise, int(got.rise_per_row)), parts + 1
-        _learned[key] = (rise, parts)
-        figure = _mib_up(rise) if parts >= LEARN_AFTER_PARTS else 0
+        rise, per_row, parts = _learned.get(key, (0, 0, 0))
+        rise, per_row, parts = max(rise, int(got.rise_per_row)), max(per_row, -(-part // rows)), parts + 1
+        _learned[key] = (rise, per_row, parts)
+        figure = _mib_up(per_row) if parts >= LEARN_AFTER_PARTS else 0
         said = _learned_said.get(key, 0)
         say = bool(figure) and figure >= 2 * said
         if say:
             _learned_said[key] = figure
     if say:
         print(f"{_hms()} [parse pool] {getattr(collection, 'name', '?')}: a {kind} part now reserves "
-              f"{figure / 2 ** 20:.0f} MiB a row, learned from {parts} parts (the largest rise "
-              f"{rise:,} bytes a row; docs/notes/pool-learns-memory.md)", file=sys.stderr, flush=True)
+              f"{figure / 2 ** 20:.0f} MiB a row, learned from {parts} parts, and at least "
+              f"{_mib_up(rise) / 2 ** 20:.0f} MiB a part (the largest part rise {per_row:,} bytes a "
+              f"row, the largest row {rise:,} bytes; docs/notes/pool-learns-memory.md §3a)",
+              file=sys.stderr, flush=True)
 
 
 def learned_per_row(collection, kind: str) -> int:
-    """The figure learned for `kind` of this collection, rounded up to a MiB;
-    0 before LEARN_AFTER_PARTS parts have reported."""
+    """The largest part rise per row learned for `kind` of this collection,
+    rounded up to a MiB; 0 before LEARN_AFTER_PARTS parts have reported."""
     with _learned_lock:
-        rise, parts = _learned.get(_learn_key(collection, kind), (0, 0))
+        _, per_row, parts = _learned.get(_learn_key(collection, kind), (0, 0, 0))
+    return _mib_up(per_row) if parts >= LEARN_AFTER_PARTS else 0
+
+
+def learned_row_peak(collection, kind: str) -> int:
+    """The largest single row's rise learned for `kind`, rounded up to a
+    MiB: what one heavy row in any part needs; 0 before LEARN_AFTER_PARTS."""
+    with _learned_lock:
+        rise, _, parts = _learned.get(_learn_key(collection, kind), (0, 0, 0))
     return _mib_up(rise) if parts >= LEARN_AFTER_PARTS else 0
+
+
+def learned_part_peak(collection, kind: str, part: list[dict]) -> int:
+    """A part's estimate from what was learned: max(rows × the largest part
+    rise per row, the largest row), plus the read cache; 0 before it is
+    learned (pool-learns-memory.md §3a)."""
+    per_row = learned_per_row(collection, kind)
+    if not per_row:
+        return 0
+    from ..store import config
+    return max(per_row * len(part), learned_row_peak(collection, kind)) + config.READ_CACHE_BYTES
 
 
 def forget_learned() -> None:
@@ -3193,8 +3228,8 @@ def compute(kind: str, collection, rows, *, wait_for_room: bool = True) -> list[
                 # learned one (`learned_per_row`); a per-byte figure, and the
                 # lane's peak, are their own
                 need = (max(part_peak(k, part), peak)
-                        or row_part_peak(max(peak_per_row(collection, kind),
-                                             learned_per_row(collection, kind)), part)
+                        or max(row_part_peak(peak_per_row(collection, kind), part),
+                               learned_part_peak(collection, kind, part))
                         or UNDECLARED_PART_PEAK_BYTES)
                 if need:
                     # THE POOL'S MEMORY: the estimates of every part in flight
