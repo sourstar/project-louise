@@ -55,8 +55,10 @@ only FREEZES it, in three steps (LIVE_STEPS):
             once its cutoff passed (its fetch is held meanwhile,
             cutoff_hold.py); or, the period held, a snapshot within the next
             one (`2026-11.01`, 09 §9.4) every WITHIN_EVERY
-  records   `records build --snapshot <id>` carrying every unchanged line,
-            cut at the period's cutoff — a record past it refuses the build
+  records   `records build --snapshot <id>` carrying every unchanged line
+            (a unit with figures by RAGE's held unit: its JSON by content,
+            each image by its size, its degraded mark; app/rage/unit_parts.py,
+            collection-updates.md §8), cut at the period's cutoff — a record past it refuses the build
             (`PastCutoff`), and the period is recorded MISSED, never retried
   snapshot  `snapshot create`; a snapshot within the period whose parts are
             exactly the newest snapshot's is not made ("nothing changed")

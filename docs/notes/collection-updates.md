@@ -485,3 +485,32 @@ after (2026-12-22, 19:33-19:46:47Z). Con: an outside rsync into a corpus
 (gutenberg's /corpus) is picked up at the next cycle or by Rescan, no
 longer within 6 h.
 
+
+## 8. Held lines with figures: RAGE's held unit, unchanged (2026-12-24)
+
+**What failed.** The Met's live update (§6's live chain, 2026-12-12) asked its records build for the
+Met's own held lines. The build has refused held lines with figures since 2026-10-24 ("records with
+figures are not reused from held parts"). It failed twice on 2026-12-24, and there has been no snapshot
+since 2026-11.01. The live chain was built for the Met and never could build it.
+
+**The rule** (operator, 2026-12-24, verbatim: "If the image size is not changed, the image is not
+changed. Ence if the json does not change, then the image does not change. Just try downloading again
+the inages whose download failed in the past, but also for this there is already a rule"; "make it an
+architectural level rule"). It is in `app/rage/unit_parts.py`, for every collection whose unit is one
+file and the parts beside it. A held line is taken where:
+- the unit's own file hashes to the line's `origin_hash` (read, by content);
+- each part the line names is held at the size the line records (stat, never read);
+- the unit's degraded mark (`app/rage/degraded.py`) gives the line's `origin_gaps`.
+
+Then no image is read or hashed, and the line's plates go to its part's container, which is carried
+from the SHARD (`_carry_figures`). Otherwise the unit is parsed, as by the book. Degraded units are
+asked again only by degraded.py's `due`: a unit given whole since is cleared, its mark moves, and it
+alone is parsed.
+
+**The amendment it names.** CLAUDE.md's "A file's change is judged by its content, never by its size
+and tick" (2026-12-07) is amended by the operator, 2026-12-24, for the parts of a unit whose own file
+is unchanged by content: such a part is judged by its size. The CLAUDE.md text waits for the
+operator's word in this session.
+
+**Who.** The Met and the Louvre (`held_unit`). Gutenberg's plates are inside its epub, which
+`origin_hash` covers. It has no `held_unit`, so its held lines with figures stay refused, as before.
