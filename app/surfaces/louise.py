@@ -6971,6 +6971,23 @@ def cmd_figures_embed(a) -> int:
         land as landing, read_run, records as rec, runs as hold_runs, shard as shard_mod
 
     name, codex = col.resolve(a.root, a.collection, exact=True)
+    if getattr(a, "release_oom", None):
+        if not (a.text or "").strip():
+            print(f"{name}: --release-oom says it in words (--text)", file=sys.stderr)
+            return 2
+        got = fe.release_memory_hold(Path(a.root), name, **{a.release_oom: a.text.strip()})
+        if got is None:
+            print(f"{name}: no memory hold on its figures pass")
+            return 2
+        print(f"{name}: the figures pass's memory hold released ({a.release_oom}: {a.text.strip()}); "
+              f"kept in its state/oom-holds.log")
+        return 0
+    held = fe.memory_hold(Path(a.root), name) if not a.dry_run else None
+    if held is not None:
+        # AN OOM KILL IS NOT RELAUNCHED UNTIL ITS CAUSE IS KNOWN (CLAUDE.md):
+        # not by the keeper, not by hand, not by supervise-pass.sh
+        print(f"louise: {name}: {held.get('says') or 'held for memory'}", file=sys.stderr)
+        return 2
     if getattr(codex.space, "figures", None) is None and a.dry_run:
         return _figures_count_only(a, name, codex)
     fe.rule_of(codex)                   # a space with no figures side: refused before anything
@@ -6982,14 +6999,18 @@ def cmd_figures_embed(a) -> int:
     # beside the worker (a fetch goes on), while every other writer still
     # excludes it (app/hold/lock.py `FIGURES_LOCK`; München, 2026-12-17)
     local = rec.local_collection(a.root, name, codex)
-    # EMBED OFF EMBEDS NO IMAGE (db.model_work_off: the one rule for every
-    # model path of a collection; operator, 2026-12-18)
+    # THE EMBED MODE, THEN THE IMAGES BOX (fe.figures_work_off: the mode rules
+    # every kind of embedding, 2026-12-18; `embed_figures`, operator, 2026-12-24)
     from app.store import db as db_mod
-    off = db_mod.model_work_off(local) if not a.dry_run else None
+    off = fe.figures_work_off(local) if not a.dry_run else None
     if off:
         print(f"louise: {off} — its images are not embedded", file=sys.stderr)
         return 3 if db_mod.MODE_UNREAD in off else 2      # a lock waits (07 §7.7: deferred)
     _take_figures_lease(a.root, name)
+    # first in line for the OOM killer when the worker's figures keeper asked
+    # it (`update.run_child`): a memory kill takes the pass, never the worker
+    from app.hold import update as update_mod
+    update_mod.raise_oom_score()
     # embedding a figure is a USE of it (invariant 9)
     licensing.require_ack(local, use="this collection's figures are embedded")
     copy_state.require_in_use(a.root, name, codex, local, use="embedding its figures")
@@ -7078,6 +7099,9 @@ def cmd_figures_embed(a) -> int:
         fe.write_progress(a.root, name, target=out.seen,
                           faulted=len(faults) if not a.dry_run else out.faulted + out.skipped_faults,
                           at=_time.time())
+        if not a.dry_run:
+            # what the worker's figures keeper asks before another pass (fe.due)
+            fe.write_passed(a.root, name, snapshot_id=snapshot.snapshot_id, at=_time.time())
     if not a.dry_run and (out.written or out.dropped or out.moved) and not out.interrupted:
         print(f"  compacted   {fv.compact(local)}")
     what = "would embed" if a.dry_run else "embedded"
@@ -7107,9 +7131,9 @@ def cmd_figures_embed(a) -> int:
 
 
 class _ModeStop:
-    """`hold figures embed`'s stop: a signal, or the collection's embed mode
-    turned "off" during the pass (`db.model_work_off`, asked at most every
-    MODE_EVERY_S) — the pass then stops between requests, what was answered
+    """`hold figures embed`'s stop: a signal, or the collection's images box
+    unchecked during the pass (`figure_embed.figures_work_off`, asked at most
+    every MODE_EVERY_S) — the pass then stops between requests, what was answered
     committed (invariant 2)."""
 
     MODE_EVERY_S = 30.0
@@ -7131,8 +7155,8 @@ class _ModeStop:
         now = _time.monotonic()
         if now - self._asked >= self.MODE_EVERY_S:
             self._asked = now
-            from app.store import db as db_mod
-            off = db_mod.model_work_off(self._collection, unread_is_off=False)
+            from app.hold import figure_embed as fe
+            off = fe.figures_work_off(self._collection, unread_is_off=False)
             if off:
                 self.off = off
                 self._event.set()
@@ -10399,6 +10423,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--slice", nargs="*", help="whole slices, by their value")
     p.add_argument("--dry-run", action="store_true",
                    help="count what would be embedded and exit 0 without asking the encoder")
+    p.add_argument("--release-oom", choices=("cause", "diagnostic"),
+                   help="lift the hold a memory kill put on its figures passes, saying its cause or "
+                        "the diagnostic added (--text); deploy/release-oom.sh asks this")
+    p.add_argument("--text", help="with --release-oom: the cause, or the diagnostic, in words")
     p.set_defaults(fn=cmd_figures_embed)
 
     p = vverbs.add_parser("export",

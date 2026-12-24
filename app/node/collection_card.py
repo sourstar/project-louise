@@ -370,6 +370,25 @@ def _slice_label(spec, s: str) -> str:
     return f"{short} — {gloss}" if gloss else short
 
 
+def _embed_kinds_view(collection) -> dict | None:
+    """THE GROW PROFILE'S TWO BOXES, Text and Images (07 §7.8 `embed_text`,
+    `embed_figures`; operator, 2026-12-24: "Embedding mode rules any kind of
+    embedding. Embedding of text and images must be different check boxes in
+    the grow profile page"), from the resolutions the worker and the figures
+    keeper ask (`collections.text_embed_of`, `figures_embed_of`; invariant 10).
+    `images` is None for a space with no figures side: no box is offered.
+    None for a collection that embeds nothing of its own (annotations)."""
+    if collections_mod.is_annotations(collection) or getattr(collection, "codex", None) is None:
+        return None
+    text_on, text_why = collections_mod.text_embed_of(collection)
+    has_figures = getattr(getattr(collection.codex, "space", None), "figures", None) is not None
+    images_on, images_why = collections_mod.figures_embed_of(collection)
+    mode_off = (collection.embed_mode_default or collections_mod.DEFAULT_EMBED_MODE) == "off"
+    return {"text": getattr(collection, "embed_text", None) is not False,
+            "images": (getattr(collection, "embed_figures", None) is not False) if has_figures else None,
+            "mode_off": mode_off, "text_line": text_why, "images_line": images_why if has_figures else None}
+
+
 def _embed_slices_view(collection, declined: int | None = None) -> dict | None:
     """WHICH HELD SLICES ARE EMBEDDED, on the card and in the grow dialog
     (07 §7.8 `embed_slices`; operator, 2026-11-07: "we agreed to embed only
@@ -1801,6 +1820,9 @@ def _collection_shelf(collection: collections_mod.Collection,
         # "embed" group (operator, 2026-11-07)
         "embed_slices": _embed_slices_view(collection,
                                            None if counts_pending else counts.get("declined")),
+        # WHAT KINDS the encoder spends on (07 §7.8 `embed_text`,
+        # `embed_figures`; operator, 2026-12-24): the grow profile's two boxes
+        "embed_kinds": _embed_kinds_view(collection),
         "grow": _grow_view(collection),
         "read_grow": _read_grow_view(collection),
         "stage_rates": stage_rates,

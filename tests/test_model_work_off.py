@@ -77,9 +77,16 @@ def test_every_model_path_asks_it():
     from app.surfaces import louise
     from app.node import worker_models
     assert "db.model_work_off(" in inspect.getsource(worker_models._reader_stands_down)
+    # the image embedding asks it through the Images box's rule, which asks
+    # the mode FIRST (operator, 2026-12-24: "Embedding mode rules any kind of
+    # embedding"): the command, its stop, and the worker's figures keeper
+    from app.hold import figure_embed as fe
+    from app.node import worker_figures
+    assert "db.model_work_off(" in inspect.getsource(fe.figures_work_off)
     src = inspect.getsource(louise.cmd_figures_embed)
-    assert "model_work_off(" in src and "_ModeStop(" in src
-    assert "model_work_off(" in inspect.getsource(louise._ModeStop)
+    assert "figures_work_off(" in src and "_ModeStop(" in src
+    assert "figures_work_off(" in inspect.getsource(louise._ModeStop)
+    assert "figures_work_off(" in inspect.getsource(worker_figures._stands_down)
 
 
 def test_a_mode_turned_off_during_the_image_pass_stops_it(monkeypatch):

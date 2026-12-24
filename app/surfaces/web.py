@@ -3335,6 +3335,40 @@ def collection_embed_slices(name: str, body: EmbedSlicesBody):
             "line": view["line"] if view else None}
 
 
+class EmbedKindsBody(BaseModel):
+    #: the grow profile's two boxes; None = left as the file says
+    text: bool | None = None
+    images: bool | None = None
+
+
+@admin_router.post("/library/{name}/embed-kinds")
+def collection_embed_kinds(name: str, body: EmbedKindsBody):
+    """The grow profile's Text and Images boxes (07 §7.8 `embed_text`,
+    `embed_figures`; operator, 2026-12-24: "Embedding mode rules any kind of
+    embedding. Embedding of text and images must be different check boxes in
+    the grow profile page"): written to the collection's file through its one
+    writer, as `hold config apply --set embed_text=… embed_figures=…`. The
+    worker reads the file on seeing the edit: the text stage and the figures
+    keeper follow it. Returns the card's view as the file now reads."""
+    collection = _collection_or_404(name)
+    values: dict[str, str] = {}
+    if body.text is not None:
+        values["embed_text"] = "true" if body.text else "false"
+    if body.images is not None:
+        if getattr(getattr(getattr(collection, "codex", None), "space", None), "figures", None) is None:
+            raise HTTPException(400, f"{name} has no images to embed: its space has no figures side")
+        values["embed_figures"] = "true" if body.images else "false"
+    if not values:
+        raise HTTPException(400, "nothing to change")
+    try:
+        collection_file.set_values(name, values)
+    except collection_file.SetRefused as e:
+        raise HTTPException(400, str(e)) from None
+    after = collections_mod.by_name(name)
+    return {"ok": True, "persisted": True,
+            "embed_kinds": collection_card._embed_kinds_view(after) if after is not None else None}
+
+
 class TitleBody(BaseModel):
     title: str | None = None
 

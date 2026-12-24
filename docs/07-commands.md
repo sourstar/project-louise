@@ -3212,6 +3212,15 @@ embed_select = "smart"                         # optional (2026-11-02): which do
                                                # longest article in another language when the English one is missing or shorter;
                                                # the rest marked "not embedded here" as above (app/engines/embed_select.py,
                                                # docs/notes/wikipedia-smart-embedding.md); `louise dev embed-select` previews it
+embed_text = false                             # optional (2026-12-24): the grow profile's Text box — while `embed` embeds, whether
+                                               # this node embeds its text; absent = true. Unchecked, the embed stage offers no
+                                               # document and marks none; checked again, it goes on where it stood
+embed_figures = true                           # optional (2026-12-24): the grow profile's Images box — while `embed` embeds,
+                                               # whether this node embeds its figures (a space with `space.figures` only; refused
+                                               # elsewhere); absent = true. `embed = "off"` embeds neither (operator, 2026-12-24:
+                                               # "Embedding mode rules any kind of embedding. Embedding of text and images must be
+                                               # different check boxes in the grow profile page"). The worker's figures keeper runs
+                                               # `hold figures embed` (app/node/worker_figures.py, docs/notes/figures-embed-stage.md)
 # A STEP-SISTER (02 §2.7, amended 2026-11-29) names no `method` here: her method is in her Codex
 # (`step_of.method`, inside collection_id). Her state (`state`, as it is merged) is her own: when her source is offline she
 # keeps it, and the cascade waits for the source, as for a locked one.

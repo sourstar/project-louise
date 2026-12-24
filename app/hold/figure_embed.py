@@ -78,6 +78,37 @@ class FigureEmbedRefused(CodexError):
     """A rule stood in the way before anything was done (exit 2)."""
 
 
+def figures_work_off(collection, *, unread_is_off: bool = True) -> str | None:
+    """Why this node embeds none of the collection's images NOW, in words, or
+    None. The embed mode first — it rules every kind of embedding (operator,
+    2026-12-24; `db.model_work_off`, 2026-12-18) — then the grow profile's
+    Images box (07 §7.8 `embed_figures`, `collections.figures_embed_of`), read
+    from the collection's file as it is now: `hold figures embed` asks again
+    every 30 s and the worker's figures keeper at each poll, so a box
+    unchecked stops a pass between requests. A file that cannot be read FAILS
+    CLOSED, as the mode does (`unread_is_off=False`: no change)."""
+    import tomllib
+    from app.engines import collections as collections_mod
+    from app.store import db
+    off = db.model_work_off(collection) if unread_is_off else db.model_work_off(collection, unread_is_off=False)
+    if off:
+        return off
+    name = getattr(collection, "name", "?")
+    stated = getattr(collection, "embed_figures", None)
+    try:
+        path = collections_mod.config_toml_path(name)
+        if path.is_file():
+            got = tomllib.loads(path.read_text(encoding="utf-8")).get("embed_figures")
+            stated = got if isinstance(got, bool) else None
+    except Exception as e:   # noqa: BLE001 — fail closed
+        if not unread_is_off:
+            return None
+        return f"{name}: {db.MODE_UNREAD} ({type(e).__name__}: {e}): no image is embedded until it reads"
+    if stated is False:
+        return f"{name}: its images are not embedded (the grow profile's Images box: embed_figures = false)"
+    return None
+
+
 @dataclass(frozen=True)
 class Figure:
     """One carried figure of a record, as the pass embeds it."""
@@ -241,6 +272,112 @@ def write_progress(root: Path, name: str, *, target: int, faulted: int, at: floa
     the live side — the vectors held — is read when the card is drawn."""
     _merge_progress(root, name, {"target": int(target), "faulted": int(faulted),
                                  "counted_at": float(at)})
+
+
+def write_passed(root: Path, name: str, *, snapshot_id: str, at: float) -> None:
+    """The snapshot the last WHOLE pass embedded — every part read, nothing
+    interrupted, not a dry run — and when: what the worker's figures keeper
+    asks before it starts another (`due`)."""
+    _merge_progress(root, name, {"passed": {"snapshot_id": str(snapshot_id), "at": float(at)}})
+
+
+def due(root: Path, name: str, latest_snapshot_id: str | None) -> str | None:
+    """Why a pass over the collection's figures has work now, in words, or
+    None (docs/notes/figures-embed-stage.md §3). A pass walks every part of
+    the latest snapshot, a cost of the corpus' size, so the keeper starts one
+    only when the latest snapshot is not the one the last whole pass embedded:
+    a collection whose images are all embedded costs one read of this small
+    file a beat. No snapshot: nothing to embed."""
+    if not latest_snapshot_id:
+        return None
+    try:
+        got = json.loads(progress_path(root, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        got = None
+    passed = got.get("passed") if isinstance(got, dict) else None
+    was = passed.get("snapshot_id") if isinstance(passed, dict) else None
+    if was is None:
+        return f"no whole pass has embedded its images yet (snapshot {latest_snapshot_id})"
+    if was != latest_snapshot_id:
+        return f"snapshot {latest_snapshot_id} is newer than the last whole pass's ({was})"
+    return None
+
+
+#: the progress file's MEMORY HOLD (CLAUDE.md, "An OOM kill is not relaunched
+#: until its cause is known"): a pass a memory kill ended is not started again
+#: — by the worker's figures keeper, by `hold figures embed`, or by a chain —
+#: until `deploy/release-oom.sh <name>` releases it (`release_memory_hold`)
+MEMORY_HOLD = "held_for_memory"
+
+
+def memory_hold(root: Path, name: str) -> dict[str, Any] | None:
+    try:
+        got = json.loads(progress_path(root, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    held = got.get(MEMORY_HOLD) if isinstance(got, dict) else None
+    return held if isinstance(held, dict) else None
+
+
+def hold_for_memory(root: Path, name: str, *, code: int, peak: int, how: str, at: str,
+                    samples: list[str] | None = None) -> str:
+    """Hold the collection's figures passes after a memory kill; returns what
+    is said of it."""
+    said = (f"held for memory: its figures pass ended ({how}), its process tree at "
+            f"{peak / 2 ** 30:.2f} GiB anon at most; not run again until "
+            f"`deploy/release-oom.sh {name} --cause TEXT | --diagnostic TEXT`")
+    _merge_progress(root, name, {MEMORY_HOLD: {"code": int(code), "peak": int(peak), "at": at,
+                                               "says": said, "samples": list(samples or [])}})
+    return said
+
+
+def release_memory_hold(root: Path, name: str, *, cause: str | None = None,
+                        diagnostic: str | None = None) -> dict[str, Any] | None:
+    """The hold lifted, kept with its release in the collection's
+    `state/oom-holds.log` (as `update.release_memory_hold` keeps its own).
+    None: none held."""
+    import time as _time
+    if not (cause or diagnostic):
+        raise ValueError("a release says its cause or the diagnostic added")
+    held = memory_hold(root, name)
+    if held is None:
+        return None
+    entry = {**held, "pass": "figures", "released": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
+             **({"cause": cause} if cause else {}), **({"diagnostic": diagnostic} if diagnostic else {})}
+    log = Path(root) / name / "state" / "oom-holds.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, sort_keys=True) + "\n")
+    p = progress_path(root, name)
+    got = json.loads(p.read_text(encoding="utf-8"))
+    got.pop(MEMORY_HOLD, None)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(got, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, p)
+    return entry
+
+
+def note_peak(root: Path, name: str, peak: int) -> None:
+    """The largest a figures pass's process tree reached, kept: what the next
+    pass is admitted at (`child_expected`)."""
+    try:
+        got = json.loads(progress_path(root, name).read_text(encoding="utf-8"))
+        was = int((got or {}).get("child_peak") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        was = 0
+    if peak > was:
+        _merge_progress(root, name, {"child_peak": int(peak)})
+
+
+def child_expected(root: Path, name: str, guess: int) -> int:
+    """What a figures pass is admitted at: the largest one measured, else
+    `guess` (config.FIGURES_CHILD_GUESS_BYTES)."""
+    try:
+        got = json.loads(progress_path(root, name).read_text(encoding="utf-8"))
+        peak = int((got or {}).get("child_peak") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        peak = 0
+    return peak or int(guess)
 
 
 def write_held(root: Path, name: str, *, plates: int, snapshot_id: str, at: float) -> None:

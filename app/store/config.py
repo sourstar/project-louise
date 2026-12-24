@@ -447,6 +447,24 @@ UPDATE_STOP_GRACE_S = float(os.getenv("UPDATE_STOP_GRACE_S", "300"))
 # budget (parallel.reserve) before it asks again after UPDATE_RECHECK_S
 UPDATE_ROOM_WAIT_S = float(os.getenv("UPDATE_ROOM_WAIT_S", "600"))
 
+# ---- the figures keeper (app/node/worker_figures.py; docs/notes/figures-embed-stage.md)
+# THE WORKER EMBEDS A COLLECTION'S IMAGES as it embeds its text (operator,
+# 2026-12-24), one collection at a time, in a process of its own (`hold
+# figures embed`). How often it looks for a snapshot whose images no whole pass
+# embedded; how soon it asks again after a pass deferred (the encoder busy or
+# unreachable) or refused by a rule (a run not validated, a licence); how long
+# a stopped pass may take to end its request; what a pass is admitted at in
+# the worker's memory budget before one was measured, and how long it waits
+# for that room. Every one configurable (operator, 2026-12-23: "make any hard
+# coded timing configurable").
+FIGURES_KEEPER = os.getenv("FIGURES_KEEPER", "1") not in ("0", "false", "off")
+FIGURES_BEAT_S = float(os.getenv("FIGURES_BEAT_S", "600"))
+FIGURES_DEFER_S = float(os.getenv("FIGURES_DEFER_S", "300"))
+FIGURES_RULE_RECHECK_S = float(os.getenv("FIGURES_RULE_RECHECK_S", "3600"))
+FIGURES_STOP_GRACE_S = float(os.getenv("FIGURES_STOP_GRACE_S", "120"))
+FIGURES_CHILD_GUESS_BYTES = int(float(os.getenv("FIGURES_CHILD_GUESS_GIB", "2")) * 2 ** 30)
+FIGURES_ROOM_WAIT_S = float(os.getenv("FIGURES_ROOM_WAIT_S", "60"))
+
 # ---- model work by priority (app/rage/dispatch.py; docs/notes/scheduling.md §12)
 # How long a reading of the node's interactive claim is reused in-process.
 GATE_POLL_S = float(os.getenv("GATE_POLL_S", "0.1"))
