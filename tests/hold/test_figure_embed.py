@@ -684,3 +684,66 @@ def test_the_pass_says_its_first_request_and_a_long_gate_with_their_times(part, 
     gate = [x for x in lines if "the gate took" in x]
     assert len(first) == 1 and "1 part(s) walked" in first[0] and "s into the pass" in first[0]
     assert gate and gate[0][:4].isdigit() and gate[0][10] == "T"
+
+
+# ---- THE MAIN PICTURE ONLY (operator, 2026-12-24: "The met and the louvre collection types: when
+# images are embedded only the main one is. Delete the embeddings of the other ones.") ------------
+
+def _main_for(p):
+    return lambda _s, held: fe.figures_of(p.records, p.container, renditions=lambda rec: (
+        {3} if rec["uid"] == "g:1" else set()), place=lambda rec: ({}, f"{rec['uid']}:0:1"),
+        held=held, main=True)
+
+
+def test_the_met_and_the_louvre_embed_their_main_picture_only():
+    from app.plugins.met.source import MetSource
+    from app.plugins.louvre.source import LouvreSource
+    assert fe.main_only(MetSource) and fe.main_only(LouvreSource)
+    from app.engines.collections import PLUGIN_REGISTRY
+    others = [n for n, p in PLUGIN_REGISTRY.items() if fe.main_only(p)]
+    assert sorted(others) == ["louvre", "met"], "every other type embeds every picture"
+
+
+def test_only_the_first_picture_that_is_no_rendition_is_embedded(part):
+    store, asked = _Store(), []
+    out = fe.build(_Codex(), parts=[part], figures_for=_main_for(part), held=store.held(),
+                   embed=_embed(asked), write=store.write, drop=store.drop, faults={})
+    # g:2's second picture (the one that does not decode) is not asked at all
+    assert set(store.rows) == {"g:1:f0", "g:2:f0"} and out.faulted == 0 and out.seen == 2
+    got = _main_for(part)(part, {})
+    assert got.left_out == {"g:1:f1", "g:2:f1"}, "the carried pictures past the main one"
+    # a rendition first: the main picture is the next one
+    rec = {"uid": "m:9", "native_id": 9, "figures": [
+        {"hash": "sha256:" + _sha(part.red), "seq": 0, "carried": True},
+        {"hash": "sha256:" + _sha(part.blue), "seq": 1, "carried": True}]}
+    figs, _books = fe.figures_of([rec], part.container, renditions=lambda r: {0}, main=True)
+    assert [f.seq for f in figs] == [1]
+    # the main picture not carried here: nothing embedded, never another in its place
+    rec["figures"][1]["carried"] = False
+    figs, _books = fe.figures_of([rec], part.container, renditions=lambda r: {0}, main=True)
+    assert figs == []
+
+
+def test_the_rows_past_the_main_one_are_kept_until_their_deletion_is_asked(part):
+    store = _Store()
+    fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+             embed=_embed([]), write=store.write, drop=store.drop, faults={})
+    store.rows["g:2:f1"] = dict(store.rows["g:2:f0"], id="g:2:f1", seq=1, figure=_sha(part.bad))
+    out = fe.build(_Codex(), parts=[part], figures_for=_main_for(part), held=store.held(),
+                   embed=_embed([]), write=store.write, drop=store.drop, faults={})
+    assert out.left_out == 1 and out.left_out_dropped == 0 and "g:2:f1" in store.rows
+    dry = fe.build(_Codex(), parts=[part], figures_for=_main_for(part), held=store.held(),
+                   embed=_embed([]), write=store.write, drop=store.drop, faults={}, dry_run=True,
+                   drop_left_out=True)
+    assert dry.left_out == 1 and "g:2:f1" in store.rows, "a dry run deletes nothing"
+    out = fe.build(_Codex(), parts=[part], figures_for=_main_for(part), held=store.held(),
+                   embed=_embed([]), write=store.write, drop=store.drop, faults={}, drop_left_out=True)
+    assert out.left_out_dropped == 1 and set(store.rows) == {"g:1:f0", "g:2:f0"}
+
+
+def test_the_main_picture_rule_is_part_of_the_cursors_rule():
+    codex = SimpleNamespace(space=SimpleNamespace(figures=SimpleNamespace(
+        input={"max_side": 64, "format": "png", "resizer": "x"}, calibration=None)))
+    import unittest.mock as um
+    with um.patch.object(fe, "rule_of", lambda c: {"max_side": 64}):
+        assert fe.rule_identity(codex) != fe.rule_identity(codex, main=True)

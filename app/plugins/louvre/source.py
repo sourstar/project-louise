@@ -370,6 +370,10 @@ class LouvreSource:
     #: as the Met's (app/plugins/met/source.py): each picture a file of its own
     PLATE_READERS = 8
     PLATE_CACHE = True
+    #: THE MAIN PICTURE ONLY IS EMBEDDED (operator, 2026-12-24: "The met and the louvre
+    #: collection types: when images are embedded only the main one is"; app/hold/figure_embed.py
+    #: `main_only`): every picture is held and shown, the first that is no rendition embedded
+    FIGURES_EMBEDDED = "main"
 
     def renditions(self, record: dict) -> set[int]:
         """The `seq` of each figure that is a SMALLER SIZE of another: the

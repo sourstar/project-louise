@@ -1503,7 +1503,18 @@ def _figures_view(collection) -> dict | None:
             "side": side,
             "held": held.get("plates"),
             "held_at": held.get("counted_at"),
-            "why": None if side else _figures_missing(space)}
+            "why": None if side else _figures_missing(space),
+            # the Met's and the Louvre's types embed the main picture only: the
+            # snapshot's images held are not what a pass embeds (fe.main_only)
+            "main_only": _embeds_main_only(codex)}
+
+
+def _embeds_main_only(codex) -> bool:
+    from ..hold import figure_embed as fe
+    try:
+        return fe.main_only(collections_mod.PLUGIN_REGISTRY.get(getattr(codex, "plugin", None)))
+    except Exception:  # noqa: BLE001 — a card never fails
+        return False
 
 
 def _images_behind(collection) -> dict:

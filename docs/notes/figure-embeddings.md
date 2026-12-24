@@ -63,6 +63,18 @@ collections have none, the fourth's is already in its text, and one form keeps
 the function the same everywhere. A figure that is not carried on this node is
 not embedded here (a slice a node may hold or not, embed or not: invariant 11).
 
+*Amended 2026-12-24* (the operator: "The met and the louvre collection types: when images are
+embedded only the main one is. Delete the embeddings of the other ones."): a plugin that declares
+`FIGURES_EMBEDDED = "main"` (the Met, the Louvre; `figure_embed.main_only`) embeds one figure per
+record, its MAIN picture: the record's first figure that is not a smaller rendition of another (the
+Met's primaryImage where it served one, the Louvre's picture of lowest `position`), where this node
+carries it, never another in its place. Every picture stays held and shown (invariant 11); only
+the embedding chooses. The rule is in the part cursor's rule identity, so the first pass under it
+reads every part. A held vector of another picture is counted and kept, never dropped as stale: a
+deletion is the operator's with its size (CLAUDE.md RULE 1), so `hold figures embed <name>
+--drop-left-out ROWS` deletes them only when ROWS is the count a dry run over every part finds at
+that moment, and prints their size. The Louvre held 36,635 vectors for 15,244 records before it.
+
 **D3 — where the vectors rest.** A second LanceDB table, `figures`, beside
 `chunks` in the space's database: `id`, `book_id` (the uid), `seq`, `figure`
 (its hash), `vector`. Separate so the figure leg is its own ranked list

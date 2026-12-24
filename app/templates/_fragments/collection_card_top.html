@@ -139,7 +139,7 @@
      they share texts: Gutenberg sisters have a different image count"): before a figures pass
      has counted its target, the denominator is the distinct images the latest snapshot holds —
      the number a sister without an image side shows — never "not counted yet" beside it #}
-  {% set fg_target = fg.target if fg.target is not none else fg_held %}
+  {% set fg_target = fg.target if fg.target is not none else (none if fg.main_only else fg_held) %}
   {% set fg_w = ((100*fg.done/fg_target)|round(1)) if fg_side and fg_target and fg.done is not none else 0 %}
   {% set fg_color = ('var(--ok)' if fg_target and fg.done is not none and fg.done >= fg_target else 'var(--brass)') if fg_side else 'var(--brass)' %}
   {% set fg_title = (('pictures embedded' ~ (' — the target counted by the last figures pass' if fg.counted_at else '; the target is counted by the first figures pass') ~ (('; ' ~ (fg_held|num) ~ ' distinct images in the latest snapshot') if fg_held is not none else '') ~ (('; ' ~ (fg.faulted|num) ~ ' could not be prepared') if fg.faulted else '')) if fg_side else (fg.why ~ ('; against the distinct images the latest snapshot holds' if fg_held is not none else '; the images held are counted by the next snapshot'))) %}

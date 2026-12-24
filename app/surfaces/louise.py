@@ -7027,14 +7027,20 @@ def cmd_figures_embed(a) -> int:
     else:
         parts = sorted(snapshot.shards, key=lambda s: (s.slice, s.n))
     d = col.shard_dir_of(Path(a.root), name)
-    renditions, _sliced = read_run._hooks(PLUGIN_REGISTRY.get(getattr(codex, "plugin", None)))
+    plugin = PLUGIN_REGISTRY.get(getattr(codex, "plugin", None))
+    renditions, _sliced = read_run._hooks(plugin)
+    # the Met's and the Louvre's types embed their main picture only (fe.main_only)
+    main = fe.main_only(plugin)
+    drop_left = getattr(a, "drop_left_out", None)
+    if drop_left is not None and not main:
+        raise CodexError(f"{name}: --drop-left-out: its plugin embeds every picture; none is left out")
 
     place = fe.placer(local)
 
     def figures_for(s, held):
         records = landing.records_for(a.root, name, snapshot, f"{s.slice}/{s.n:05d}", None)
         return fe.figures_of(records, d / shard_mod.figures_path(s.slice, s.n),
-                             renditions=renditions, place=place, held=held)
+                             renditions=renditions, place=place, held=held, main=main)
 
     holder = _lease_holder("hold figures embed")
     stop = _ModeStop(local) if not a.dry_run else threading.Event()
@@ -7078,9 +7084,26 @@ def cmd_figures_embed(a) -> int:
     # THE PART CURSOR (fe.read_cursor; operator, 2026-12-24: "Implement a
     # cursor ... anyway a rescan can be manually triggered": `--rescan`)
     held_now = fe.HeldDigest(fv.held(local))
-    rule_id = fe.rule_identity(codex)
-    if getattr(a, "rescan", False):
-        done, why = {}, "--rescan: every part is read"
+    rule_id = fe.rule_identity(codex, main=main)
+    row_bytes = int(codex.space.dim) * (2 if str(codex.space.dtype) == "f16" else 4)
+    if drop_left is not None and not a.dry_run:
+        # A DELETION IS THE OPERATOR'S, WITH ITS SIZE (CLAUDE.md RULE 1): the rows are
+        # counted now, by a dry run over every part, and dropped only if that count is
+        # the one he confirmed
+        counted = fe.build(codex, parts=parts, figures_for=figures_for, held=fe.HeldDigest(fv.held(local)),
+                           embed=lambda images: [], write=lambda rows, replace: None,
+                           drop=lambda ids: None, faults=dict(faults), dry_run=True,
+                           log=lambda m: print(m, file=sys.stderr))
+        if counted.left_out != int(drop_left):
+            _release_lease(holder)
+            print(f"louise: {name}: --drop-left-out {drop_left}: the table holds {counted.left_out} "
+                  f"row(s) of pictures past the main one now (~{counted.left_out * row_bytes / 1e6:.1f} MB "
+                  f"of vectors) — nothing dropped; confirm that count", file=sys.stderr)
+            return 2
+        print(f"  left out    {counted.left_out} row(s) of pictures past the main one: dropped as "
+              f"confirmed (~{counted.left_out * row_bytes / 1e6:.1f} MB of vectors)", file=sys.stderr)
+    if getattr(a, "rescan", False) or drop_left is not None:
+        done, why = {}, ("--rescan" if getattr(a, "rescan", False) else "--drop-left-out") + ": every part is read"
     else:
         done, why = fe.read_cursor(a.root, name, rule=rule_id, held=held_now.digest())
     if why:
@@ -7097,7 +7120,7 @@ def cmd_figures_embed(a) -> int:
             faults=faults, before_write=before_write,
             threads=threads, lanes=recipe.concurrency if recipe is not None else 1, stop=stop,
             log=lambda m: print(m, file=sys.stderr), dry_run=a.dry_run,
-            done=done, on_checkpoint=checkpoint)
+            done=done, on_checkpoint=checkpoint, drop_left_out=drop_left is not None)
     except emb.GateDeferred as e:
         print(f"louise: deferred: {e}", file=sys.stderr)
         return 3
@@ -7116,7 +7139,8 @@ def cmd_figures_embed(a) -> int:
         if not a.dry_run:
             # what the worker's figures keeper asks before another pass (fe.due)
             fe.write_passed(a.root, name, snapshot_id=snapshot.snapshot_id, at=_time.time())
-    if not a.dry_run and (out.written or out.dropped or out.moved) and not out.interrupted:
+    if not a.dry_run and (out.written or out.dropped or out.moved or out.left_out_dropped) \
+            and not out.interrupted:
         print(f"  compacted   {fv.compact(local)}")
     what = "would embed" if a.dry_run else "embedded"
     print(f"{out.would_embed if a.dry_run else out.written} figure(s) {what} over {out.parts} part(s)"
@@ -7130,6 +7154,12 @@ def cmd_figures_embed(a) -> int:
               f"placed again, the vector kept")
     if out.dropped:
         print(f"  dropped     {out.dropped} row(s) no record names any more")
+    if out.left_out_dropped:
+        print(f"  left out    {out.left_out_dropped} row(s) of pictures past the main one dropped")
+    elif out.left_out:
+        print(f"  left out    {out.left_out} row(s) of pictures past the main one, kept "
+              f"(~{out.left_out * row_bytes / 1e6:.1f} MB of vectors): only the main picture is "
+              f"embedded; `--drop-left-out {out.left_out}` deletes them")
     if out.faulted or out.skipped_faults:
         print(f"  faults      {out.faulted} new, {out.skipped_faults} kept from before "
               f"({fe.faults_path(a.root, name)})")
@@ -10447,6 +10477,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rescan", action="store_true",
                    help="read every part, whatever the part cursor shows done "
                         "(state/figure-cursor.json), and write the cursor anew")
+    p.add_argument("--drop-left-out", type=int, metavar="ROWS", default=None,
+                   help="delete the held vectors of pictures past the main one (a plugin that embeds "
+                        "its main picture only: the Met, the Louvre), if ROWS is the count a dry run "
+                        "over every part finds now; every part is read")
     p.set_defaults(fn=cmd_figures_embed)
 
     p = vverbs.add_parser("export",

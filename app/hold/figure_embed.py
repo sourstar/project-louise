@@ -132,6 +132,8 @@ class Built:
     replaced: int = 0        # held with another figure, embedded again
     moved: int = 0           # the same figure, its record changed: placed again, its vector kept
     dropped: int = 0         # held, and no record names them any more
+    left_out: int = 0        # held, of a figure the plugin's rule does not embed (`main_only`)
+    left_out_dropped: int = 0  # of those, dropped (`drop_left_out`)
     faulted: int = 0         # could not be prepared (new this pass)
     skipped_faults: int = 0  # faulted before, bytes unchanged
     would_embed: int = 0     # a dry run's count of what a real pass would ask the encoder
@@ -141,7 +143,8 @@ class Built:
 
     @property
     def nothing_to_do(self) -> bool:
-        return self.written == 0 and self.dropped == 0 and self.moved == 0 and not self.interrupted
+        return (self.written == 0 and self.dropped == 0 and self.moved == 0
+                and self.left_out_dropped == 0 and not self.interrupted)
 
 
 def rule_of(codex) -> dict[str, Any]:
@@ -172,28 +175,55 @@ def current(held_row, fig: "Figure") -> bool:
             and held_row[1] == source_hex(fig.source))
 
 
+class Selected(tuple):
+    """`figures_of`'s answer: (figures, book ids), and `left_out` — the ids of
+    carried figures the plugin's rule does not embed (`MAIN_ONLY`)."""
+    left_out: frozenset = frozenset()
+
+
+def main_only(plugin) -> bool:
+    """THE MAIN PICTURE ONLY (operator, 2026-12-24: "The met and the louvre
+    collection types: when images are embedded only the main one is"): the
+    plugin's `FIGURES_EMBEDDED = "main"`. Its main picture is the record's
+    first figure that is not a smaller rendition of another — the Met's
+    primaryImage where it served one, the Louvre's picture of lowest
+    `position` — embedded where this node carries it."""
+    return getattr(plugin, "FIGURES_EMBEDDED", "all") == "main"
+
+
 def figures_of(records: Iterable[dict], container: Path, *,
                renditions: Callable[[dict], set] | None = None,
                place: Callable[[dict], tuple[dict[int, str], str]] | None = None,
-               held: dict | None = None) -> tuple[list[Figure], set[int]]:
+               held: dict | None = None, main: bool = False) -> Selected:
     """The carried figures of `records` (D2) and the book ids of every record
     read, figures or none (a record that lost its figures drops its rows).
     `place(record)` -> ({index in its `figures`: chunk id}, its first chunk
-    id), asked only of a record with a figure `held` does not hold as it is."""
+    id), asked only of a record with a figure `held` does not hold as it is.
+    `main`: the record's main figure only (`main_only`); the ids of the other
+    carried ones are the answer's `left_out`."""
     from app.store import figure_vectors as fv
     out: list[Figure] = []
     books: set[int] = set()
+    left: set[str] = set()
     for rec in records:
         book = int(rec.get("native_id", 0))
         books.add(book)
         smaller = renditions(rec) if renditions is not None else set()
         seen: set[str] = set()
         mine: list[tuple[int, Figure]] = []
+        first = True
         for index, f in enumerate(rec.get("figures") or []):
+            if f.get("seq") in smaller:
+                continue
+            if main and not first:
+                if f.get("carried"):
+                    left.add(fv.figure_id(rec["uid"], int(f["seq"])))
+                continue
+            first = False
             if not f.get("carried"):
                 continue
             sha = figs_mod.bare(f["hash"])
-            if sha in seen or f.get("seq") in smaller:
+            if sha in seen:
                 continue
             seen.add(sha)
             mine.append((index, Figure(fv.figure_id(rec["uid"], int(f["seq"])), book, int(f["seq"]),
@@ -203,7 +233,9 @@ def figures_of(records: Iterable[dict], container: Path, *,
             at, first = place(rec)
             mine = [(i, _with_chunk(f, at.get(i) or first)) for i, f in mine]
         out.extend(f for _, f in mine)
-    return out, books
+    got = Selected((out, books))
+    got.left_out = frozenset(left)
+    return got
 
 
 def _with_chunk(f: Figure, chunk: str) -> Figure:
@@ -365,9 +397,11 @@ def part_identity(part) -> str | None:
     return f"{a}:{b}" if a and b else None
 
 
-def rule_identity(codex) -> str:
+def rule_identity(codex, *, main: bool = False) -> str:
     fi = codex.space.figures
     body = {"input": rule_of(codex), "calibration": getattr(fi, "calibration", None)}
+    if main:                     # the main picture only: another selection, every part read again
+        body["figures"] = "main"
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -605,7 +639,8 @@ def build(codex, *, parts: Sequence[Any],
           commit: int = COMMIT, threads: int = 1, lanes: int = 1, stop=None,
           log: Callable[[str], None] | None = None, dry_run: bool = False,
           done: dict[str, dict] | None = None,
-          on_checkpoint: Callable[[], None] | None = None) -> Built:
+          on_checkpoint: Callable[[], None] | None = None,
+          drop_left_out: bool = False) -> Built:
     """Embed what is missing, part by part (see the module's docstring).
 
     Everything about this node arrives as a callable, as in
@@ -622,7 +657,13 @@ def build(codex, *, parts: Sequence[Any],
     `done` the cursor's parts ({key: {id, figures, faults}}, `read_cursor`):
     a part it shows done is not read; a part that finishes is added to it once
     what it wrote is committed, and `on_checkpoint()` then writes it (never in
-    a dry run, which reads the cursor and writes nothing)."""
+    a dry run, which reads the cursor and writes nothing).
+
+    A held row of a figure the plugin's rule leaves out (`figures_for`'s
+    `left_out`) is counted, never dropped as stale: a deletion is the
+    operator's, with its size (CLAUDE.md RULE 1). `drop_left_out` drops them
+    — the CLI asks it only once the count it was confirmed with is the count
+    a dry run finds now."""
     from app.engines import embeddings
     from app.vega import tag as vtag
     say = log or (lambda *_a: None)
@@ -720,11 +761,21 @@ def build(codex, *, parts: Sequence[Any],
                     out.skipped_faults += int(was.get("faults", 0))
                     out.from_cursor += 1
                     continue
-            figs, books = figures_for(part, held)
+            got = figures_for(part, held)
+            figs, books = got
+            left_out = getattr(got, "left_out", frozenset())
             out.seen += len(figs)
             named = {f.id for f in figs}
             among = held.of_books(books) if isinstance(held, HeldDigest) else held
             stale = [i for i in among if i not in named and book_of(i) in books]
+            left = [i for i in stale if i in left_out]
+            stale = [i for i in stale if i not in left_out]
+            out.left_out += len(left)
+            if left and drop_left_out and not dry_run:
+                drop(left)
+                for i in left:
+                    held.pop(i, None)
+                out.left_out_dropped += len(left)
             todo: list[Figure] = []
             moves: list[Figure] = []
             for f in figs:

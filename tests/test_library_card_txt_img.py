@@ -136,3 +136,11 @@ def test_sisters_show_one_image_count_before_any_figures_pass():
     counted = _stages(_render(_card(fetched=_fetched(), figures=_figures(
         side=True, done=10, target=1_332_100, held=1_332_123))))[3]
     assert _numbers(counted, "img embedded") .startswith("10 / 1.332.100 · "), "a counted target still rules"
+
+
+def test_a_main_picture_only_type_does_not_count_every_held_image_as_its_target():
+    """The Met and the Louvre embed their main picture only: before a pass
+    counts it, the target is not the snapshot's images held."""
+    emb = _stages(_render(_card(fetched=_fetched(), figures=_figures(
+        side=True, done=0, target=None, held=36_635, main_only=True))))[3]
+    assert _numbers(emb, "img embedded") == "0 / not counted yet"
