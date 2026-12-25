@@ -1,0 +1,11 @@
+# The long half: scrubs, the damaged files' candidates, restores, the release.
+# Started by louise-reset-guard.service when a reset's measures are open; resumable.
+[Unit]
+Description=Louise reset guard measures (scrub, restore candidates, release)
+After=louise-reset-guard.service middlewared.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /root/reset-guard/reset_guard.py measures
+Nice=10
+IOSchedulingClass=idle

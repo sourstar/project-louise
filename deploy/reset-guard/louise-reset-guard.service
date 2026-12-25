@@ -1,0 +1,19 @@
+# After an ungraceful reset: every backup snapshot held, then the measures
+# (deploy/reset-guard/README.md). ExecStop writes the clean-stop marker at shutdown.
+[Unit]
+Description=Louise reset guard (ungraceful reset: backups held, pools scrubbed, damage restored)
+# TrueNAS imports the pools in its middleware: the holds need them imported. Retention
+# runs on its schedule (nightly), and the hold, not this ordering, is what protects;
+# the measures service holds again (idempotent) in case a pool came late.
+After=middlewared.service
+Wants=middlewared.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /root/reset-guard/reset_guard.py boot
+ExecStop=/usr/bin/python3 /root/reset-guard/reset_guard.py stop
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=multi-user.target
