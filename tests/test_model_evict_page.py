@@ -1292,3 +1292,81 @@ def test_a_page_only_preload_that_cannot_page_stays_unloaded_and_unloads_nothing
     out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="the preload of m", exclude=("m",),
                                 page_only=True)
     assert out.fits is False and r.unloaded == [] and "stays unloaded until it can be paged" in out.why
+
+
+# ---- B2 OVER THE HORIZON: in query mode a lower tier gives way whatever its last use --------------------
+# (docs/notes/room-order.md §9; München, 2026-12-25: the 35B's preload deferred 70 min at the switch,
+# every encoder and reranker touched since the 35B's own last use "used more recently … from the horizon")
+
+def _tiers(**roles: tuple[str, ...]) -> None:
+    with resident._lock:
+        resident._last = {(S, m.replace("_", "-")): resident.Resident(S, m.replace("_", "-"), r)
+                          for m, r in roles.items()}
+
+
+def _switch_card(query) -> Runner:
+    """The card at the switch: an encoder and a reranker used a minute ago, the
+    35B last used hours ago; the host 1 GB over its floor, so a page covers
+    little of the 20 GB the 35B needs."""
+    r = query({"vega-nemotron-3-embed-1b": 9_000, "louise-rerank-nemotron-1b": 3_000,
+               "louise-translate-madlad": 8_000}, extra_mib=1_250)
+    _used(vega_nemotron_3_embed_1b=1 / 60, louise_rerank_nemotron_1b=1 / 60,
+          louise_translate_madlad=1 / 60, louise_chat_35b=5)
+    _tiers(vega_nemotron_3_embed_1b=("encoder", "query encoder"), louise_rerank_nemotron_1b=("reranker",),
+           louise_translate_madlad=("translation",), louise_chat_35b=("chat",))
+    query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + 1_000 * MIB
+    return r
+
+
+def test_the_chat_models_preload_takes_the_lower_tiers_whatever_their_last_use(query):
+    r = _switch_card(query)
+    old = time.time() - 5 * H
+    out = model_evict.make_room(S, need=20_000 * MIB, horizon=old, for_what="the preload of louise-chat-35b",
+                                exclude=("louise-chat-35b",))
+    assert out.fits, out.why
+    assert "louise-translate-madlad" not in r.unloaded, "MADLAD is tier 1, the chat model's own: K13 and B3 bind"
+    assert set(r.unloaded) <= {"vega-nemotron-3-embed-1b", "louise-rerank-nemotron-1b"} and r.unloaded
+
+
+def test_with_only_its_own_tier_left_the_chat_models_preload_is_deferred(query):
+    r = query({"louise-translate-madlad": 26_000}, extra_mib=1_250)
+    _used(louise_translate_madlad=1 / 60, louise_chat_35b=5)
+    _tiers(louise_translate_madlad=("translation",), louise_chat_35b=("chat",))
+    query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + 1_000 * MIB
+    out = model_evict.make_room(S, need=20_000 * MIB, horizon=time.time() - 5 * H,
+                                for_what="the preload of louise-chat-35b", exclude=("louise-chat-35b",))
+    assert not out.fits and r.unloaded == []
+
+
+def test_a_never_used_chat_model_still_takes_only_the_lower_tiers(query):
+    r = _switch_card(query)
+    out = model_evict.make_room(S, need=20_000 * MIB, horizon=None, for_what="the preload of louise-chat-35b",
+                                exclude=("louise-chat-35b",))
+    assert out.fits and "louise-translate-madlad" not in r.unloaded and r.unloaded
+
+
+def test_a_busy_lower_tier_model_still_stays(query, monkeypatch):
+    r = query({"vega-nemotron-3-embed-1b": 26_000}, extra_mib=1_250)
+    _used(vega_nemotron_3_embed_1b=1 / 60, louise_chat_35b=5)
+    _tiers(vega_nemotron_3_embed_1b=("encoder",), louise_chat_35b=("chat",))
+    r.cpu["vega-nemotron-3-embed-1b"] = 100.0
+    query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + 1_000 * MIB
+    out = model_evict.make_room(S, need=20_000 * MIB, horizon=time.time() - 5 * H,
+                                for_what="the preload of louise-chat-35b", exclude=("louise-chat-35b",))
+    assert not out.fits and r.unloaded == [], "K3: a busy model goes only to a person's question"
+
+
+def test_a_lower_tier_load_still_takes_nothing_used_since_from_a_higher_tier_or_its_own(query):
+    r = _switch_card(query)
+    out = model_evict.make_room(S, need=20_000 * MIB, horizon=time.time() - 5 * H,
+                                for_what="the preload of vega-bge-m3", exclude=("vega-bge-m3",))
+    assert r.unloaded == [] and not out.fits
+
+
+def test_in_custom_mode_the_horizon_binds_every_tier(card):
+    r = card({"vega-nemotron-3-embed-1b": 26_000}, extra_mib=1_250)
+    _used(vega_nemotron_3_embed_1b=1 / 60, louise_chat_35b=5)
+    _tiers(vega_nemotron_3_embed_1b=("encoder",), louise_chat_35b=("chat",))
+    out = model_evict.make_room(S, need=20_000 * MIB, horizon=time.time() - 5 * H, for_what="louise-chat-35b",
+                                exclude=("louise-chat-35b",))
+    assert r.unloaded == [] and not out.fits, "custom mode: the 2026-11-16 horizon, unchanged"
