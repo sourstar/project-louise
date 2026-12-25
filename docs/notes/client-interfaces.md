@@ -74,10 +74,9 @@ twice, and the two have drifted:
 **The other pages** (counted 2026-12-25 at 7f0d407e): `app/surfaces/web.py`
 declares 92 routes; 21 templates, 6,217 lines. Beside Ask and the reader:
 Library (its create, grow, embed, share, lock and state actions), Archive,
-Network, System, Users, Connect, Help, the login pages. Most of their
-actions are page routes (`/library/*`, `/network/*`, `/system/*`), not
-`/api/*`. Which of them the API already offers under another name is not
-audited yet: that audit is the design's first step.
+Network, System, Users, Connect, Help, the login pages. AUDITED 2026-12-25,
+route by route: [gui-api-audit.md](gui-api-audit.md). 68 of the 92 already
+speak JSON on page addresses, and 14 need a JSON answer they do not have.
 
 ## 3. How the others do it
 
@@ -115,7 +114,7 @@ templates moved. Gained beyond the table: the phone client is React Native
 |---|---|
 | One function per verb, both paths calling it: the page's search options in the API (Speed, Quick, mode, show-in, the conversation's follow-up) and the `history` clash renamed — a wire change, APPROVED (operator, 2026-12-25); the EU act's flag is the one proposed for renaming, `history` staying the conversation | small |
 | API routes for the page-only features: relay jobs and their events, follow-ups and searches ahead, translation and its stream, the voice routes, the reader's view | medium |
-| The API accepting the page's session cookie beside tokens, with CSRF protection (LocalAI's split) | small |
+| CSRF protection: the API already accepts the page's cookie beside tokens (gui-api-audit.md §3) | small |
 | API routes for the other pages' reads and actions (§2, "The other pages"), each with the role it needs (user / admin) | large; the audit says how large |
 | Every page rendering the API's JSON in the browser: React (decided above) | large: the whole GUI rewritten, the old templates and page routes then deleted (the saved PDF's templates stay: the server makes the PDF) |
 | A test that fails when the page calls a route outside the public API (as `tests/test_commands_in_spec.py` does for the CLI) | small |
