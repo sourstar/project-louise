@@ -332,3 +332,20 @@ def test_the_embedder_commands_take_the_lease():
     from app.surfaces import louise
     for fn in (louise.cmd_embedder_cpu_reference, louise._embedder_check_runs, louise._gate):
         assert "encoder_use.held(" in inspect.getsource(fn), fn.__name__
+
+
+def test_a_collection_with_a_figures_side_names_its_figure_load(tmp_path, runner):
+    """München, 2026-12-25 09:09:34: control unloaded
+    vega-nemotron-3-embed-1b-figures "named by no held collection" between two
+    figures passes, while louvre, met and gutenberg-nemo held images. A
+    collection whose space has a figures side names its figure load; one
+    without names none."""
+    from types import SimpleNamespace
+    held, calls = runner
+    held |= {"vega-dar-figures", "vega-4b-figures"}
+    with_side = replace(_with(_collection(tmp_path, "louvre"), "vega-dar", "all"),
+                        codex=SimpleNamespace(space=SimpleNamespace(figures=SimpleNamespace())))
+    without = _with(_collection(tmp_path, "normattiva"), "vega-4b", "all")
+    gone = worker_publish._sweep_unheld_embedders([with_side, without])
+    assert gone == ["vega-4b-figures"]
+    assert "vega-dar-figures" in held

@@ -1303,10 +1303,13 @@ def _write_figures(plugin, pack_dir: Path, slice_name: str, shard_n: int,
     # as it is read and spooled beside the pack; the container is written from
     # the spool in hash order — the same bytes `write_container` writes
     # (an unnamed file beside the container it becomes: on the pack's own
-    # disk, never a tmpfs, and nothing left behind whatever ends the pass)
-    spool = figures_mod.FrameSpool(figures_mod.container_dir(pack_dir, slice_name))
-
+    # disk or the fast cache's, never a tmpfs, and nothing left behind whatever ends the pass)
     from . import plate_cache
+    # ON THE FAST DRIVE where the build has its plate cache there and room
+    # (`plate_cache.spool_dir`, München 2026-12-25: origin, spool and container
+    # on one saturated vdev), else beside the pack
+    spool = figures_mod.FrameSpool(plate_cache.spool_dir(cache)
+                                   or figures_mod.container_dir(pack_dir, slice_name))
     readers = int(getattr(plugin, "PLATE_READERS", 1) or 1)
     reused = 0
     try:

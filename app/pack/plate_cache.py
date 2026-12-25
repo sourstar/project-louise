@@ -34,6 +34,35 @@ KIND = "build-plates"
 FREE = 0.10
 
 
+#: the spool's folder under a build's plate cache (`spool_dir`)
+SPOOL = ".spool"
+
+
+def spool_dir(d: Path | None) -> Path | None:
+    """Where a part's figures spool (`hold.figures.FrameSpool`, an unnamed
+    file) is kept: under this build's plate cache on the fast drive, where
+    that drive keeps `config.FIGURE_SPOOL_RESERVE_GIB` free above the plates'
+    own floor (FREE); None otherwise, and the spool stays beside the pack as
+    before.
+
+    München, 2026-12-25, the Met's update: the origin's images, the spool and
+    the container all on ssd3 (one vdev; 5.5 k reads and 7.3 k writes a
+    second, ~11 KB each, r_await 6.8 ms, %util 88) while the fast cache sat
+    on ssd5. A new plate is read from the origin, written to the spool, read
+    back and written to the container: two of those four now land on the
+    fast drive. The spool is derived scratch, gone when its file closes."""
+    if d is None:
+        return None
+    from app.store import config
+    s = Path(d) / SPOOL
+    try:
+        s.mkdir(parents=True, exist_ok=True)
+        u = shutil.disk_usage(s)
+    except OSError:
+        return None
+    return s if u.free - FREE * u.total >= config.FIGURE_SPOOL_RESERVE_GIB * 2 ** 30 else None
+
+
 def place(collection) -> Path | None:
     """The cache for `collection`'s plates, keyed on its corpus's physical
     identity; None where the node names no fast cache."""
