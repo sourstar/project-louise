@@ -549,6 +549,23 @@ are the ones that have drifted; prefer to add a test when you touch them.
   the cause is determined (what it was processing, the measured peak) or a
   diagnostic is added that will name it the next time, and is released
   naming which. Every other crash restarts on its own, as above.
+- **AFTER AN UNGRACEFUL RESET, NO BACKUP IS DELETED UNTIL THE NODE HAS
+  CHECKED ITSELF** (operator, 2026-12-25, verbatim: "upon start after an
+  ungraceful reset of the node, take some customizable safety measures.
+  This has to become part of the architecture ... no backup is deleted after
+  an ungraceful reset before the scrub and the possible restire are
+  completed"; after the fourth SYNC FLOOD reset left a damaged file on ssd3
+  whose only clean copy the one-week retention would have pruned). A boot
+  that follows no clean shutdown runs the measures `reset-guard.toml` names
+  (deploy/reset-guard, docs/notes/ungraceful-reset.md):
+  - every snapshot of the named backups is held first;
+  - the named pools are scrubbed;
+  - each file with a permanent error gets the newest snapshot whose copy
+    reads clean, and is restored as the file says;
+  - a damaged copy is set aside, never deleted.
+  The holds are released only when the scrubs have finished and every
+  damaged file is restored or decided. A measure that fails keeps them.
+  *Enforced: test (tests/test_deploy_reset_guard.py).*
 - A per-round cost scales with the work available, never with the size of
   a list or the corpus. If a per-item cost depends on how much has been
   processed so far, it is a bug however fast it looks at fixture scale.
