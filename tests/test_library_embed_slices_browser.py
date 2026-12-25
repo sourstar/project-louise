@@ -96,13 +96,17 @@ def _first_box_after_each_tag(d):
 def test_one_archive_shows_the_embed_choice_and_no_false_hold_choice(got):
     d = got["wikidata"]
     assert d["order"][0] == {"tag": "embed"}, "the header comes before the group's first checkbox"
-    assert _tags(d) == ["embed"]
+    # the grow profile's two boxes, Text and Images, last (operator, 2026-12-24)
+    assert _tags(d) == ["embed", "embed what"]
+    assert _boxes(d, "embed_kind_text")
     assert not _boxes(d, "grow_lang") and not _boxes(d, "grow_all"), "nothing to hold is offered"
     rows = _boxes(d, "embed_slice")
     assert [r["value"] for r in rows] == [f"family={f}" for f in FOURTEEN]
     assert [r["value"] for r in rows if r["checked"]] == [f"family={f}" for f in NINE]
     assert not any(r["disabled"] for r in rows)
-    assert d["order"][-1] == {"box": "embed_slices_all", "value": None, "checked": False, "disabled": False}
+    # the embed group ends with its "every family" box, before the two kinds
+    assert d["order"][d["order"].index({"tag": "embed what"}) - 1] == {
+        "box": "embed_slices_all", "value": None, "checked": False, "disabled": False}
     assert ("The archive is downloaded whole: every family is held and searchable by words. "
             "The checks choose which families are embedded.") in d["text"]
     assert "every family held" in d["text"] and "grown later" not in d["text"], \
@@ -113,7 +117,7 @@ def test_one_archive_shows_the_embed_choice_and_no_false_hold_choice(got):
 def test_separate_downloads_keep_their_held_boxes_checked_and_grey_under_their_tag(got):
     d = got["wikipedia"]
     assert d["order"][0] == {"tag": "download + embed (per Embed which)"}
-    assert _tags(d) == ["download + embed (per Embed which)", "embed"]
+    assert _tags(d) == ["download + embed (per Embed which)", "embed", "embed what"]
     first = _first_box_after_each_tag(d)
     assert first["download + embed (per Embed which)"]["box"] == "grow_lang"
     assert first["embed"]["box"] == "embed_slice"
@@ -142,7 +146,7 @@ def test_everything_held_greys_every_row(got):
 
 def test_the_extra_formats_have_their_own_header(got):
     d = got["gutenberg"]
-    assert _tags(d) == ["download — extra formats, kept here only (see Help)"]
+    assert _tags(d) == ["download — extra formats, kept here only (see Help)", "embed what"]
     assert d["order"][0]["tag"].startswith("download — extra formats")
     assert _first_box_after_each_tag(d)[_tags(d)[0]]["box"] == "grow_extra"
 

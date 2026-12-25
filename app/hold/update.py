@@ -1602,7 +1602,7 @@ def next_step(root, name: str, codex, *, now: datetime | None = None) -> Next:
 def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, poll_s: float = 1.0,
               argv_extra: tuple[str, ...] = (),
               on_poll: Callable[[int], None] | None = None,
-              cmd: list[str] | None = None) -> tuple[int, dict | None]:
+              cmd: list[str] | None = None, what: str | None = None) -> tuple[int, dict | None]:
     """`louise hold collection update <name> --json` in a process of its
     own (what deploy/supervise-pass.sh runs too): its stderr is the
     worker's log, its last stdout line the outcome. `stop()` true: SIGTERM —
@@ -1610,7 +1610,8 @@ def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, po
     goes first in line for the kernel's OOM killer (`oom_score_adj`), so an
     out-of-memory takes the pass and never the worker. `on_poll(pid)` is
     called at each poll (the keeper measures the child there); never let
-    raise."""
+    raise. `cmd` and `what` run another pass the same way (the figures
+    keeper's `hold figures embed`, app/node/worker_figures.py)."""
     import subprocess
     env = {**os.environ, "LOUISE_OOM_SCORE_ADJ": os.environ.get("LOUISE_OOM_SCORE_ADJ", "500")}
     proc = subprocess.Popen(cmd or [sys.executable, "-m", "app.louise", "hold", "collection", "update", name,
@@ -1619,7 +1620,7 @@ def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, po
     # ITS MEMORY KILL IS ITS OWN (app/engines/oom_hold.py `own`, 2026-12-18): held
     # by `note_child`, and the worker's watcher goes on
     from app.engines import oom_hold
-    oom_hold.own(proc.pid, f"{name}'s update pass", exit_of=proc.poll)
+    oom_hold.own(proc.pid, what or f"{name}'s update pass", exit_of=proc.poll)
     try:
         return _run_child_wait(proc, stop=stop, grace_s=grace_s, poll_s=poll_s, on_poll=on_poll)
     finally:

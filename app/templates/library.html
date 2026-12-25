@@ -664,11 +664,13 @@ const PROFILE_HELD={};
 const EXTRAS_OFFERED={};
 const EXTRAS_HELD={};
 const EMBED_SLICES={};
+const EMBED_KINDS={};
 const GROW={};
 const READ_GROW={};
 {% for c in shelves %}GROW_OPTIONS["{{ c.name }}"]={{ c.grow_options|tojson }};
 READ_GROW["{{ c.name }}"]={{ c.read_grow|tojson }};
 EMBED_SLICES["{{ c.name }}"]={{ c.embed_slices|tojson }};
+EMBED_KINDS["{{ c.name }}"]={{ c.embed_kinds|tojson }};
 GROW["{{ c.name }}"]={{ c.grow|tojson }};
 PROFILE_MODE["{{ c.name }}"]={{ c.profile_mode|tojson }};
 PROFILE_HELD["{{ c.name }}"]={{ c.profile_parts|tojson }};
@@ -814,6 +816,7 @@ function openGrow(name){
   if(!opts.length){
     showModal(`<h2>Grow ${esc(name)}</h2>
       <div class="note">no acquisition profiles (hand-populated corpus) — grow does not apply.</div>
+      ${embedKindsBlock(name)}
       <div class="actions"><button onclick="hideModal()">Close</button></div>`);
     return;
   }
@@ -826,7 +829,8 @@ function openGrow(name){
       <button onclick="previewGrow('${esc(name)}')">Preview (dry-run)</button>
       <button onclick="hideModal()">Cancel</button>
     </div>
-    <div id="grow_result"></div>`);
+    <div id="grow_result"></div>
+    ${embedKindsBlock(name)}`);
 }
 function growExtrasBlock(name){
   // spec.extras: local-only extra formats — never exchanged between peers.
@@ -883,7 +887,8 @@ function openGrowAdditive(name,opts){
       <button onclick="hideModal()">Cancel</button>
     </div>
     <div id="grow_result"></div>
-    ${embedSlicesBlock(name)}`);
+    ${embedSlicesBlock(name)}
+    ${embedKindsBlock(name)}`);
 }
 function openGrowRead(name){
   const g=READ_GROW[name];
@@ -937,7 +942,38 @@ function openGrowOneArchive(name){
     <div class="note" data-grow-one-archive>${esc(intro)}</div>
     ${es?embedSlicesBlock(name):`<div class="note">It holds one ${esc(g.noun)}: there is nothing to choose to embed.</div>`}
     ${more}
+    ${embedKindsBlock(name)}
     <div class="actions"><button onclick="hideModal()">Cancel</button></div>`);
+}
+// THE TWO KINDS: Text and Images (07 §7.8 `embed_text`, `embed_figures`;
+// operator, 2026-12-24: "Embedding mode rules any kind of embedding.
+// Embedding of text and images must be different check boxes in the grow
+// profile page"). EMBED_KINDS comes from collection_card._embed_kinds_view,
+// the worker's own resolution
+function embedKindsBlock(name){
+  const k=EMBED_KINDS[name];
+  if(!k)return '';
+  const box=(id,on,label)=>`<label style="text-transform:none;letter-spacing:0;display:flex;align-items:center;gap:8px;margin:2px 0">
+       <input type="checkbox" id="${id}" style="width:auto" ${on?'checked':''}> ${label}</label>`;
+  return `${groupTag('embed what')}
+    <div data-grow-group="kinds">
+      ${box('embed_kind_text',k.text,'Text')}
+      ${k.images===null?'':box('embed_kind_images',k.images,'Images')}
+    </div>
+    ${k.mode_off?'<div class="note">The embed mode is off: nothing is embedded until it is on, whatever is checked.</div>':''}
+    <div class="actions"><button class="primary" onclick="saveEmbedKinds('${esc(name)}')">Save what is embedded</button></div>
+    <div id="embed_kinds_result"></div>`;
+}
+async function saveEmbedKinds(name){
+  const k=EMBED_KINDS[name];if(!k)return;
+  const body={text:document.getElementById('embed_kind_text').checked};
+  const im=document.getElementById('embed_kind_images');
+  if(im)body.images=im.checked;
+  if(body.text===k.text&&(k.images===null||body.images===k.images)){
+    document.getElementById('embed_kinds_result').innerHTML='<div class="note">Nothing changed.</div>';return}
+  try{await postJSON('/admin/library/'+encodeURIComponent(name)+'/embed-kinds',body);
+    hideModal();toast(name+': saved to collections/'+name+'.toml');location.reload()}
+  catch(e){toast('embed choice failed: '+e)}
 }
 // THE "EMBED" GROUP: which held slices the encoder spends on (07 §7.8
 // `embed_slices`, as the worker resolves it — EMBED_SLICES comes from

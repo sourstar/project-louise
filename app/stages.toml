@@ -189,6 +189,14 @@ writes = "the update pass, a child under the collection's lock; itself the child
 clear = ["child hold.update:run_child"]
 
 [[runner]]
+name = "figures-keeper"
+runs = "node.worker_figures:_figures_keeper"
+life = "node"
+owns = "every collection's figures embedding, one collection at a time, while its snapshot has images no whole pass embedded"
+writes = "the figures pass, a child under its own lease (FIGURES_LOCK); itself nothing"
+clear = ["child hold.update:run_child"]
+
+[[runner]]
 name = "claim-index"
 runs = "node.worker_maintain:_claim_index_keeper"
 life = "node"

@@ -545,6 +545,13 @@ kind = "derived"
 names = []
 
 [[file]]
+path = "state/figure-cursor.json"
+what = "the figures stage's part cursor: the parts a pass finished, by their records' identity, the rule and the table's digest"
+writer = "hold.figure_embed"
+kind = "derived"
+names = []
+
+[[file]]
 path = "state/frozen/"
 what = "while the collection is frozen, the newer snapshot its alignment is read against"
 writer = "share.frozen"

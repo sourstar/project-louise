@@ -2786,7 +2786,7 @@ signal does not shorten that. The unit per stage:
 | `snapshot create` | atomic: the file is written last and is there entire or not at all |
 | `snapshot discard` | the member: the parts move first and the snapshot file last, so an interrupted discard still names its snapshot and a re-run moves the rest |
 | `vectors build` | the batch: the chunks in flight to the encoder, each written only from an answer naming a validated run (03 §3.3) |
-| `figures embed` | the request in flight: its answers written, the rest asked again on resume; answers are written every 256 figures and at the stop (added 2026-12-13) |
+| `figures embed` | the request in flight: its answers written, the rest asked again on resume; answers are written every 256 figures and at the stop (added 2026-12-13). A resume starts at the first part its cursor does not show finished (`state/figure-cursor.json`, judged by the part's content, the rule and the table; `--rescan` reads every part; amended 2026-12-24). A plugin that embeds its main picture only (the Met, the Louvre: `FIGURES_EMBEDDED = "main"`) keeps the held vectors of its other pictures until `--drop-left-out ROWS` deletes them, ROWS the count a dry run over every part finds at that moment (amended 2026-12-24, the operator: "only the main one is. Delete the embeddings of the other ones") |
 | `vectors import`, `share contribute` | the bundle, marked applied in the same transaction as its last row |
 | `index build` | the part |
 | `check`, `share attest` | the sampled part; an attestation is written only for a completed check |
@@ -3212,6 +3212,15 @@ embed_select = "smart"                         # optional (2026-11-02): which do
                                                # longest article in another language when the English one is missing or shorter;
                                                # the rest marked "not embedded here" as above (app/engines/embed_select.py,
                                                # docs/notes/wikipedia-smart-embedding.md); `louise dev embed-select` previews it
+embed_text = false                             # optional (2026-12-24): the grow profile's Text box — while `embed` embeds, whether
+                                               # this node embeds its text; absent = true. Unchecked, the embed stage offers no
+                                               # document and marks none; checked again, it goes on where it stood
+embed_figures = true                           # optional (2026-12-24): the grow profile's Images box — while `embed` embeds,
+                                               # whether this node embeds its figures (a space with `space.figures` only; refused
+                                               # elsewhere); absent = true. `embed = "off"` embeds neither (operator, 2026-12-24:
+                                               # "Embedding mode rules any kind of embedding. Embedding of text and images must be
+                                               # different check boxes in the grow profile page"). The worker's figures keeper runs
+                                               # `hold figures embed` (app/node/worker_figures.py, docs/notes/figures-embed-stage.md)
 # A STEP-SISTER (02 §2.7, amended 2026-11-29) names no `method` here: her method is in her Codex
 # (`step_of.method`, inside collection_id). Her state (`state`, as it is merged) is her own: when her source is offline she
 # keeps it, and the cascade waits for the source, as for a locked one.

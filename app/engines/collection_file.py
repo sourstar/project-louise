@@ -176,7 +176,8 @@ def _codex_toml_text(path: Path, *, codex: str, profile: str | None,
                      reranker=None, source: str = "origin",
                      share_slices=None, share_kinds=None, embed_slices=None,
                      embed_select=None, method=None, locked: bool = False,
-                     hidden: bool = False, state: str | None = None, fetch=None) -> str:
+                     hidden: bool = False, state: str | None = None, fetch=None,
+                     embed_text: bool | None = None, embed_figures: bool | None = None) -> str:
     """07 §7.8's file: `codex`, `title`, `slices`, `kinds`, `embed`,
     `share`, `[encoder]` naming where this node reaches the encoder, and
     `[reranker]` where it reaches the collection's reranker (05 §5.6).
@@ -252,6 +253,12 @@ def _codex_toml_text(path: Path, *, codex: str, profile: str | None,
     # absent = the plugin's default, carried through every rewrite
     if embed_select is not None:
         lines.append(f"embed_select = {_toml_scalar(embed_select)}")
+    # 07 §7.8 `embed_text`, `embed_figures` (2026-12-24): the grow profile's
+    # two boxes; absent = checked, carried through every rewrite
+    if embed_text is not None:
+        lines.append(f"embed_text = {'true' if embed_text else 'false'}")
+    if embed_figures is not None:
+        lines.append(f"embed_figures = {'true' if embed_figures else 'false'}")
     lines.append(f"share = {'true' if share else 'false'}")
     # 07 §7.8 `locked` (2026-11-27): written only when true (absent = false),
     # carried through every rewrite — a rewrite that dropped it would serve,
@@ -405,7 +412,8 @@ def _write_collection_toml(path: Path, *, codex: str | None,
                             reranker=None, source: str = "origin",
                             share_slices=None, share_kinds=None, embed_slices=None,
                             embed_select=None, method=None, locked: bool = False,
-                            hidden: bool = False, state: str | None = None, fetch=None) -> None:
+                            hidden: bool = False, state: str | None = None, fetch=None,
+                            embed_text: bool | None = None, embed_figures: bool | None = None) -> None:
     """Rewrite a collection's Tier-2 file. `codex` has NO DEFAULT on
     purpose: a call site that forgets it must fail loudly here, because
     the failure it would otherwise cause is silent and unrepairable.
@@ -432,7 +440,7 @@ def _write_collection_toml(path: Path, *, codex: str | None,
             reranker=reranker, source=source,
             share_slices=share_slices, share_kinds=share_kinds, embed_slices=embed_slices,
             embed_select=embed_select, method=method, locked=locked, hidden=hidden,
-            state=state, fetch=fetch)
+            state=state, fetch=fetch, embed_text=embed_text, embed_figures=embed_figures)
         return
     lines = [f'plugin = "{plugin}"']
     if peer_source:
@@ -577,6 +585,8 @@ def _fields(c, raw: dict[str, Any]) -> dict[str, Any]:
         embed_slices=getattr(c, "embed_slices", None),
         embed_select=getattr(c, "embed_select", None),
         method=getattr(c, "method", None),
+        embed_text=getattr(c, "embed_text", None),
+        embed_figures=getattr(c, "embed_figures", None),
         locked=bool(getattr(c, "locked", False)),
         hidden=bool(getattr(c, "hidden", False)),
         state=getattr(c, "state", None),
@@ -628,6 +638,10 @@ SETTABLE: dict[str, str] = {
     "embed_select": 'all | smart (wikipedia: English, plus the longest other language where '
                     'English is missing or shorter); "default" for the plugin\'s own',
     "share_kinds": 'member kinds, comma-separated; "all" serves every kind held',
+    "embed_text": 'true | false: while the embed mode embeds, whether this node embeds its text '
+                  '(the grow profile\'s Text box; operator, 2026-12-24); "default": true (07 §7.8)',
+    "embed_figures": 'true | false: while the embed mode embeds, whether this node embeds its images '
+                     '(the grow profile\'s Images box); "default": true (07 §7.8)',
     "method": "annotations: the method the node re-runs when the collection annotated holds a newer "
               "snapshot (wikipedia-versions); empty: none, the claims are given by hand",
     "encoder.url": "the encoder's server (07 §7.8)",
@@ -731,6 +745,8 @@ def _parse(key: str, text: str, where: str) -> Any:
                 raise ValueError(f"embed_select is one of {', '.join(collections_mod.EMBED_SELECT)} "
                                  f"or default, got {text!r}")
             return text
+        if key in ("embed_text", "embed_figures"):
+            return None if text in ("", "default") else _bool(key, text)
         if key in ("share_slices", "embed_slices"):
             if text in ("", "all"):
                 return None
@@ -886,6 +902,12 @@ def _apply(c, raw: dict[str, Any], path: Path, parsed: dict[str, Any], *,
         kw["state"] = parsed["state"]
     if "acquire_enabled" in parsed:
         kw["acquire_enabled"] = parsed["acquire_enabled"]      # None: the derivation
+    for key in ("embed_text", "embed_figures"):
+        if key in parsed:
+            if annotations:
+                raise SetRefused(f"{c.name} is an annotations collection: it has no space and nothing "
+                                 f"is embedded for it, so it has no {key} (02 §2.10)")
+            kw[key] = parsed[key]                              # None: checked
     if "embed" in parsed:
         kw["embed_mode"] = parsed["embed"]
     if not annotations:
@@ -955,7 +977,8 @@ def _read_back(back, kw: dict[str, Any], parsed: dict[str, Any]) -> None:
            "share_slices": back.share_slices, "share_kinds": back.share_kinds,
            "embed_slices": back.embed_slices, "embed_select": back.embed_select,
            "share": back.share, "method": back.method, "locked": back.locked,
-           "hidden": back.hidden, "state": back.state}
+           "hidden": back.hidden, "state": back.state, "embed_text": back.embed_text,
+           "embed_figures": back.embed_figures}
     if parsed.get("acquire_enabled") is not None:
         got["acquire_enabled"] = back.acquire_enabled
     enc, rr = back.embed, back.reranker

@@ -6971,6 +6971,23 @@ def cmd_figures_embed(a) -> int:
         land as landing, read_run, records as rec, runs as hold_runs, shard as shard_mod
 
     name, codex = col.resolve(a.root, a.collection, exact=True)
+    if getattr(a, "release_oom", None):
+        if not (a.text or "").strip():
+            print(f"{name}: --release-oom says it in words (--text)", file=sys.stderr)
+            return 2
+        got = fe.release_memory_hold(Path(a.root), name, **{a.release_oom: a.text.strip()})
+        if got is None:
+            print(f"{name}: no memory hold on its figures pass")
+            return 2
+        print(f"{name}: the figures pass's memory hold released ({a.release_oom}: {a.text.strip()}); "
+              f"kept in its state/oom-holds.log")
+        return 0
+    held = fe.memory_hold(Path(a.root), name) if not a.dry_run else None
+    if held is not None:
+        # AN OOM KILL IS NOT RELAUNCHED UNTIL ITS CAUSE IS KNOWN (CLAUDE.md):
+        # not by the keeper, not by hand, not by supervise-pass.sh
+        print(f"louise: {name}: {held.get('says') or 'held for memory'}", file=sys.stderr)
+        return 2
     if getattr(codex.space, "figures", None) is None and a.dry_run:
         return _figures_count_only(a, name, codex)
     fe.rule_of(codex)                   # a space with no figures side: refused before anything
@@ -6982,14 +6999,18 @@ def cmd_figures_embed(a) -> int:
     # beside the worker (a fetch goes on), while every other writer still
     # excludes it (app/hold/lock.py `FIGURES_LOCK`; München, 2026-12-17)
     local = rec.local_collection(a.root, name, codex)
-    # EMBED OFF EMBEDS NO IMAGE (db.model_work_off: the one rule for every
-    # model path of a collection; operator, 2026-12-18)
+    # THE EMBED MODE, THEN THE IMAGES BOX (fe.figures_work_off: the mode rules
+    # every kind of embedding, 2026-12-18; `embed_figures`, operator, 2026-12-24)
     from app.store import db as db_mod
-    off = db_mod.model_work_off(local) if not a.dry_run else None
+    off = fe.figures_work_off(local) if not a.dry_run else None
     if off:
         print(f"louise: {off} — its images are not embedded", file=sys.stderr)
         return 3 if db_mod.MODE_UNREAD in off else 2      # a lock waits (07 §7.7: deferred)
     _take_figures_lease(a.root, name)
+    # first in line for the OOM killer when the worker's figures keeper asked
+    # it (`update.run_child`): a memory kill takes the pass, never the worker
+    from app.hold import update as update_mod
+    update_mod.raise_oom_score()
     # embedding a figure is a USE of it (invariant 9)
     licensing.require_ack(local, use="this collection's figures are embedded")
     copy_state.require_in_use(a.root, name, codex, local, use="embedding its figures")
@@ -7006,14 +7027,20 @@ def cmd_figures_embed(a) -> int:
     else:
         parts = sorted(snapshot.shards, key=lambda s: (s.slice, s.n))
     d = col.shard_dir_of(Path(a.root), name)
-    renditions, _sliced = read_run._hooks(PLUGIN_REGISTRY.get(getattr(codex, "plugin", None)))
+    plugin = PLUGIN_REGISTRY.get(getattr(codex, "plugin", None))
+    renditions, _sliced = read_run._hooks(plugin)
+    # the Met's and the Louvre's types embed their main picture only (fe.main_only)
+    main = fe.main_only(plugin)
+    drop_left = getattr(a, "drop_left_out", None)
+    if drop_left is not None and not main:
+        raise CodexError(f"{name}: --drop-left-out: its plugin embeds every picture; none is left out")
 
     place = fe.placer(local)
 
     def figures_for(s, held):
         records = landing.records_for(a.root, name, snapshot, f"{s.slice}/{s.n:05d}", None)
         return fe.figures_of(records, d / shard_mod.figures_path(s.slice, s.n),
-                             renditions=renditions, place=place, held=held)
+                             renditions=renditions, place=place, held=held, main=main)
 
     holder = _lease_holder("hold figures embed")
     stop = _ModeStop(local) if not a.dry_run else threading.Event()
@@ -7054,15 +7081,46 @@ def cmd_figures_embed(a) -> int:
     cores = cpu_limit.current().cores           # None: no limit; 0: paused (one thread)
     # the cores this process may use, not the host's (config.available_cpus)
     threads = config.available_cpus() if cores is None else max(1, int(cores))
+    # THE PART CURSOR (fe.read_cursor; operator, 2026-12-24: "Implement a
+    # cursor ... anyway a rescan can be manually triggered": `--rescan`)
+    held_now = fe.HeldDigest(fv.held(local))
+    rule_id = fe.rule_identity(codex, main=main)
+    row_bytes = int(codex.space.dim) * (2 if str(codex.space.dtype) == "f16" else 4)
+    if drop_left is not None and not a.dry_run:
+        # A DELETION IS THE OPERATOR'S, WITH ITS SIZE (CLAUDE.md RULE 1): the rows are
+        # counted now, by a dry run over every part, and dropped only if that count is
+        # the one he confirmed
+        counted = fe.build(codex, parts=parts, figures_for=figures_for, held=fe.HeldDigest(fv.held(local)),
+                           embed=lambda images: [], write=lambda rows, replace: None,
+                           drop=lambda ids: None, faults=dict(faults), dry_run=True,
+                           log=lambda m: print(m, file=sys.stderr))
+        if counted.left_out != int(drop_left):
+            _release_lease(holder)
+            print(f"louise: {name}: --drop-left-out {drop_left}: the table holds {counted.left_out} "
+                  f"row(s) of pictures past the main one now (~{counted.left_out * row_bytes / 1e6:.1f} MB "
+                  f"of vectors) — nothing dropped; confirm that count", file=sys.stderr)
+            return 2
+        print(f"  left out    {counted.left_out} row(s) of pictures past the main one: dropped as "
+              f"confirmed (~{counted.left_out * row_bytes / 1e6:.1f} MB of vectors)", file=sys.stderr)
+    if getattr(a, "rescan", False) or drop_left is not None:
+        done, why = {}, ("--rescan" if getattr(a, "rescan", False) else "--drop-left-out") + ": every part is read"
+    else:
+        done, why = fe.read_cursor(a.root, name, rule=rule_id, held=held_now.digest())
+    if why:
+        print(f"  cursor      {why}", file=sys.stderr)
+
+    def checkpoint() -> None:
+        fe.write_cursor(a.root, name, rule=rule_id, held=held_now.digest(), parts=done)
     try:
         out = fe.build(
-            codex, parts=parts, figures_for=figures_for, held=fv.held(local), embed=embed,
+            codex, parts=parts, figures_for=figures_for, held=held_now, embed=embed,
             write=lambda rows, replace: fv.write(local, rows, dim=codex.space.dim,
                                                  dtype=codex.space.dtype, replace=replace),
             drop=lambda ids: fv.drop(local, ids), kept=lambda ids: fv.vectors_of(local, ids),
             faults=faults, before_write=before_write,
             threads=threads, lanes=recipe.concurrency if recipe is not None else 1, stop=stop,
-            log=lambda m: print(m, file=sys.stderr), dry_run=a.dry_run)
+            log=lambda m: print(m, file=sys.stderr), dry_run=a.dry_run,
+            done=done, on_checkpoint=checkpoint, drop_left_out=drop_left is not None)
     except emb.GateDeferred as e:
         print(f"louise: deferred: {e}", file=sys.stderr)
         return 3
@@ -7078,17 +7136,30 @@ def cmd_figures_embed(a) -> int:
         fe.write_progress(a.root, name, target=out.seen,
                           faulted=len(faults) if not a.dry_run else out.faulted + out.skipped_faults,
                           at=_time.time())
-    if not a.dry_run and (out.written or out.dropped or out.moved) and not out.interrupted:
+        if not a.dry_run:
+            # what the worker's figures keeper asks before another pass (fe.due)
+            fe.write_passed(a.root, name, snapshot_id=snapshot.snapshot_id, at=_time.time())
+    if not a.dry_run and (out.written or out.dropped or out.moved or out.left_out_dropped) \
+            and not out.interrupted:
         print(f"  compacted   {fv.compact(local)}")
     what = "would embed" if a.dry_run else "embedded"
     print(f"{out.would_embed if a.dry_run else out.written} figure(s) {what} over {out.parts} part(s)"
           + (f", {out.replaced} replaced" if out.replaced else ""))
     print(f"  carried     {out.seen} figure(s) the parts name; the table holds {fv.count(local)}")
+    if out.from_cursor:
+        print(f"  cursor      {out.from_cursor} part(s) done by an earlier pass, unchanged: not read "
+              f"(--rescan reads every part)")
     if out.moved:
         print(f"  moved       {out.moved} row(s) whose record changed and figure did not: "
               f"placed again, the vector kept")
     if out.dropped:
         print(f"  dropped     {out.dropped} row(s) no record names any more")
+    if out.left_out_dropped:
+        print(f"  left out    {out.left_out_dropped} row(s) of pictures past the main one dropped")
+    elif out.left_out:
+        print(f"  left out    {out.left_out} row(s) of pictures past the main one, kept "
+              f"(~{out.left_out * row_bytes / 1e6:.1f} MB of vectors): only the main picture is "
+              f"embedded; `--drop-left-out {out.left_out}` deletes them")
     if out.faulted or out.skipped_faults:
         print(f"  faults      {out.faulted} new, {out.skipped_faults} kept from before "
               f"({fe.faults_path(a.root, name)})")
@@ -7107,9 +7178,9 @@ def cmd_figures_embed(a) -> int:
 
 
 class _ModeStop:
-    """`hold figures embed`'s stop: a signal, or the collection's embed mode
-    turned "off" during the pass (`db.model_work_off`, asked at most every
-    MODE_EVERY_S) — the pass then stops between requests, what was answered
+    """`hold figures embed`'s stop: a signal, or the collection's images box
+    unchecked during the pass (`figure_embed.figures_work_off`, asked at most
+    every MODE_EVERY_S) — the pass then stops between requests, what was answered
     committed (invariant 2)."""
 
     MODE_EVERY_S = 30.0
@@ -7131,8 +7202,8 @@ class _ModeStop:
         now = _time.monotonic()
         if now - self._asked >= self.MODE_EVERY_S:
             self._asked = now
-            from app.store import db as db_mod
-            off = db_mod.model_work_off(self._collection, unread_is_off=False)
+            from app.hold import figure_embed as fe
+            off = fe.figures_work_off(self._collection, unread_is_off=False)
             if off:
                 self.off = off
                 self._event.set()
@@ -10399,6 +10470,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--slice", nargs="*", help="whole slices, by their value")
     p.add_argument("--dry-run", action="store_true",
                    help="count what would be embedded and exit 0 without asking the encoder")
+    p.add_argument("--release-oom", choices=("cause", "diagnostic"),
+                   help="lift the hold a memory kill put on its figures passes, saying its cause or "
+                        "the diagnostic added (--text); deploy/release-oom.sh asks this")
+    p.add_argument("--text", help="with --release-oom: the cause, or the diagnostic, in words")
+    p.add_argument("--rescan", action="store_true",
+                   help="read every part, whatever the part cursor shows done "
+                        "(state/figure-cursor.json), and write the cursor anew")
+    p.add_argument("--drop-left-out", type=int, metavar="ROWS", default=None,
+                   help="delete the held vectors of pictures past the main one (a plugin that embeds "
+                        "its main picture only: the Met, the Louvre), if ROWS is the count a dry run "
+                        "over every part finds now; every part is read")
     p.set_defaults(fn=cmd_figures_embed)
 
     p = vverbs.add_parser("export",

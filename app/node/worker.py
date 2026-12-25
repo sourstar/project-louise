@@ -74,6 +74,7 @@ from app.node import worker_rdf
 from app.node import worker_fts
 from app.node import worker_embed
 from app.node import worker_models
+from app.node import worker_figures
 from app.node import worker_acquire
 from app.node import worker_scan
 from app.node import worker_maintain
@@ -1300,6 +1301,8 @@ def _sync_pipeline_threads(all_collections) -> None:
 # held-rows read, the commit. Bundles and archives run on the pipeline
 # thread. It stays at nice 0 while indexing and parsing sit below it.
 _embed_producers: dict[str, tuple[threading.Thread, threading.Event]] = {}
+#: the figures keeper's thread, started with the worker (`run_forever`)
+_figures_keeper_thread: threading.Thread | None = None
 
 
 #: the node's mode as an embed stream last read it: (monotonic when, stands down)
@@ -1343,6 +1346,13 @@ def _producer_step(con, collection) -> bool:
     scope = db.get_scope(con)
     if scope["embed_mode"] not in collections_mod.EMBEDDING_MODES:
         return worker_shared._idle(f"embedding is off for it (embed_mode {scope['embed_mode']!r})", repeat=False)
+    # THE GROW PROFILE'S TEXT BOX (07 §7.8 `embed_text`; operator, 2026-12-24:
+    # "Embedding of text and images must be different check boxes"): unchecked,
+    # no document is offered to the encoder and none is marked
+    text_on, text_why = collections_mod.text_embed_of(worker_shared._live_collection(collection),
+                                                      text_mode=scope["embed_mode"])
+    if not text_on:
+        return worker_shared._idle(text_why, repeat=False)
     if not worker_shared._license_allows(con, collection, "embedding"):
         return worker_shared._idle("its licence terms are not acknowledged")
     if not worker_acquire._vector_writes_allowed(collection, con):
@@ -1375,7 +1385,9 @@ def _stream_may_go_on(con, collection, recipe) -> bool:
     would start. Unreadable: it ends, and the next step decides as before."""
     try:
         live = worker_shared._live_collection(collection)
-        return (db.get_scope(con)["embed_mode"] in collections_mod.EMBEDDING_MODES
+        mode = db.get_scope(con)["embed_mode"]
+        return (mode in collections_mod.EMBEDDING_MODES
+                and collections_mod.text_embed_of(live, text_mode=mode)[0]
                 and worker_shared._license_allows(con, live, "embedding")
                 and worker_acquire._vector_writes_allowed(live, con)
                 and _embedding_allowed(con, live)
@@ -1470,6 +1482,10 @@ def _join_pipeline_threads(timeout: float = 90.0) -> None:
     # is its mark), or, past the deadline, is abandoned unwritten and read again
     if worker_models._model_pass_thread is not None:
         _joined(worker_models._model_pass_thread.join, left)
+    # the figures keeper: its child ends its request in flight on the stop
+    # (exit 130), what was answered written
+    if _figures_keeper_thread is not None:
+        _joined(_figures_keeper_thread.join, left)
     # a run check's look runs on a thread of its own (app/engines/run_check.py `_Look`):
     # its gate asks the stop between slices and ends at the next one, keeping
     # nothing, its twin let go and its claim released
@@ -2196,6 +2212,12 @@ def run_forever():
     threading.Thread(target=worker_maintain._claim_index_keeper, name="claim-index", daemon=True).start()
     # the update by cadence, at night, one collection at a time (`_update_keeper`)
     threading.Thread(target=worker_maintain._update_keeper, name="update-keeper", daemon=True).start()
+    # the figures keeper: each collection's images embedded as its text is,
+    # one collection at a time (app/node/worker_figures.py; operator, 2026-12-24)
+    global _figures_keeper_thread
+    _figures_keeper_thread = threading.Thread(target=worker_figures._figures_keeper, name="figures-keeper",
+                                              daemon=True)
+    _figures_keeper_thread.start()
     # the work the web queues because it holds no private key (app/node/jobs.py);
     # what a stopped worker left running is queued again first
     requeued = jobs.requeue_running(node_con)
@@ -2342,6 +2364,12 @@ def run_forever():
                 worker_models._sync_model_pass(active)
             except Exception as e:   # noqa: BLE001 — never the round's end
                 print(f"[warn:read] the model pass was not synced: {type(e).__name__}: {e}", flush=True)
+            # the figures keeper: images embedded by the worker as text is
+            # (app/node/worker_figures.py; operator, 2026-12-24)
+            try:
+                worker_figures._sync_figures_keeper(active)
+            except Exception as e:   # noqa: BLE001 — never the round's end
+                print(f"[warn:figures] the figures keeper was not synced: {type(e).__name__}: {e}", flush=True)
             # the frozen set, once a round, as the pause is (07 §7.3 `node freeze`)
             worker_shared._sync_frozen(node_con)
             worker_acquire._finish_completed_acquires(cons, all_collections, last_discover,

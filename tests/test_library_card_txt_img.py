@@ -120,3 +120,27 @@ def test_the_title_never_wraps_and_the_split_bar_keeps_the_bar_height():
     assert ".spine{height:14px;" in css, "one height for every bar, split or not"
     assert ".spine.split{flex-direction:column" in css
     assert ".spine.split>.half{display:flex;flex:1;" in css, "two halves share the bar's height"
+
+
+def test_sisters_show_one_image_count_before_any_figures_pass():
+    """Operator, 2026-12-24: "Sisters share the images in the same way they
+    share texts: Gutenberg sisters have a different image count" — gutenberg
+    (no image side) read 0 / 1.332.123, gutenberg-nemo (a side, no pass yet)
+    0 / not counted yet, over the same 1,536 containers. Before a pass counts
+    its target, the side's denominator is the images the snapshot holds."""
+    no_side = _stages(_render(_card(fetched=_fetched(), figures=_figures(
+        side=False, done=0, target=None, held=1_332_123, why="none embedded: its encoder has no image side"))))[3]
+    side = _stages(_render(_card(fetched=_fetched(), figures=_figures(
+        side=True, done=0, target=None, held=1_332_123))))[3]
+    assert _numbers(no_side, "img embedded") == _numbers(side, "img embedded") == "0 / 1.332.123 · 0,0 %"
+    counted = _stages(_render(_card(fetched=_fetched(), figures=_figures(
+        side=True, done=10, target=1_332_100, held=1_332_123))))[3]
+    assert _numbers(counted, "img embedded") .startswith("10 / 1.332.100 · "), "a counted target still rules"
+
+
+def test_a_main_picture_only_type_does_not_count_every_held_image_as_its_target():
+    """The Met and the Louvre embed their main picture only: before a pass
+    counts it, the target is not the snapshot's images held."""
+    emb = _stages(_render(_card(fetched=_fetched(), figures=_figures(
+        side=True, done=0, target=None, held=36_635, main_only=True))))[3]
+    assert _numbers(emb, "img embedded") == "0 / not counted yet"

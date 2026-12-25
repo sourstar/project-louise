@@ -370,6 +370,25 @@ def _slice_label(spec, s: str) -> str:
     return f"{short} — {gloss}" if gloss else short
 
 
+def _embed_kinds_view(collection) -> dict | None:
+    """THE GROW PROFILE'S TWO BOXES, Text and Images (07 §7.8 `embed_text`,
+    `embed_figures`; operator, 2026-12-24: "Embedding mode rules any kind of
+    embedding. Embedding of text and images must be different check boxes in
+    the grow profile page"), from the resolutions the worker and the figures
+    keeper ask (`collections.text_embed_of`, `figures_embed_of`; invariant 10).
+    `images` is None for a space with no figures side: no box is offered.
+    None for a collection that embeds nothing of its own (annotations)."""
+    if collections_mod.is_annotations(collection) or getattr(collection, "codex", None) is None:
+        return None
+    text_on, text_why = collections_mod.text_embed_of(collection)
+    has_figures = getattr(getattr(collection.codex, "space", None), "figures", None) is not None
+    images_on, images_why = collections_mod.figures_embed_of(collection)
+    mode_off = (collection.embed_mode_default or collections_mod.DEFAULT_EMBED_MODE) == "off"
+    return {"text": getattr(collection, "embed_text", None) is not False,
+            "images": (getattr(collection, "embed_figures", None) is not False) if has_figures else None,
+            "mode_off": mode_off, "text_line": text_why, "images_line": images_why if has_figures else None}
+
+
 def _embed_slices_view(collection, declined: int | None = None) -> dict | None:
     """WHICH HELD SLICES ARE EMBEDDED, on the card and in the grow dialog
     (07 §7.8 `embed_slices`; operator, 2026-11-07: "we agreed to embed only
@@ -1476,14 +1495,52 @@ def _figures_view(collection) -> dict | None:
             done = None
     got = fe.read_progress(ask_results._root(), collection.name) or {}
     held = got.get("held") or {}
-    return {"done": done,
+    ahead = _images_behind(collection)
+    return {**ahead, "done": done,
             "target": got.get("target"),
             "faulted": int(got.get("faulted") or 0),
             "counted_at": got.get("counted_at"),
             "side": side,
             "held": held.get("plates"),
             "held_at": held.get("counted_at"),
-            "why": None if side else _figures_missing(space)}
+            "why": None if side else _figures_missing(space),
+            # the Met's and the Louvre's types embed the main picture only: the
+            # snapshot's images held are not what a pass embeds (fe.main_only)
+            "main_only": _embeds_main_only(codex)}
+
+
+def _embeds_main_only(codex) -> bool:
+    from ..hold import figure_embed as fe
+    try:
+        return fe.main_only(collections_mod.PLUGIN_REGISTRY.get(getattr(codex, "plugin", None)))
+    except Exception:  # noqa: BLE001 — a card never fails
+        return False
+
+
+def _images_behind(collection) -> dict:
+    """THE DOCUMENTS NO SNAPSHOT LISTS YET (docs/notes/images-follow-text.md
+    F3): an image is embedded only from a snapshot, so the corpus's documents
+    beyond the newest snapshot's records are the images left behind. The
+    cached snapshot (`seeder.cached_snapshot`) and the cached counts, each
+    with when it was true; never a part read. Empty where either is unknown."""
+    from ..share import seeder
+    from ..hold import collection as col
+    try:
+        snap = seeder.cached_snapshot(col.shard_dir_of(collections_mod.louise_root() / "collections",
+                                                       collection.name))
+        counts, age, _live = _document_counts_dated(collection)
+    except Exception:  # noqa: BLE001 — a card never fails
+        return {}
+    if snap is None or not counts or counts.get("in_scope") is None:
+        return {}
+    docs, records = int(counts["in_scope"]), int(snap.records)
+    out = {"snapshot": snap.snapshot_id, "snapshot_records": records, "corpus_docs": docs,
+           "corpus_counted_s_ago": round(age), "behind": max(0, docs - records)}
+    if out["behind"]:
+        out["behind_line"] = (f"{out['behind']:,} documents are not in a snapshot yet (the corpus holds "
+                              f"{docs:,}, snapshot {snap.snapshot_id} {records:,}): their images are "
+                              f"embedded after the next snapshot")
+    return out
 
 
 def _figures_missing(space) -> str:
@@ -1801,6 +1858,9 @@ def _collection_shelf(collection: collections_mod.Collection,
         # "embed" group (operator, 2026-11-07)
         "embed_slices": _embed_slices_view(collection,
                                            None if counts_pending else counts.get("declined")),
+        # WHAT KINDS the encoder spends on (07 §7.8 `embed_text`,
+        # `embed_figures`; operator, 2026-12-24): the grow profile's two boxes
+        "embed_kinds": _embed_kinds_view(collection),
         "grow": _grow_view(collection),
         "read_grow": _read_grow_view(collection),
         "stage_rates": stage_rates,

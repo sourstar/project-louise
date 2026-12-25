@@ -370,6 +370,10 @@ class MetSource:
     #: the parse keeps each image it read for the container (app/pack/plate_cache.py):
     #: read once from the corpus's disks, not twice
     PLATE_CACHE = True
+    #: THE MAIN PICTURE ONLY IS EMBEDDED (operator, 2026-12-24: "The met and the louvre
+    #: collection types: when images are embedded only the main one is"; app/hold/figure_embed.py
+    #: `main_only`): every picture is held and shown, the first that is no rendition embedded
+    FIGURES_EMBEDDED = "main"
 
     def held_unit(self, path: Path, line: dict):
         """RAGE's held unit, unchanged (app/rage/unit_parts.py; operator,
