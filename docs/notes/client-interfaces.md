@@ -1,4 +1,4 @@
-# The clients of Louise: API only, the Ask page, the debug tab, the car
+# The clients of Louise: API only, the web GUI, the debug tab, the car
 
 DESIGN (2026-12-21, the operator's questions in the architecture session).
 Nothing here is built. **Planned (operator, 2026-12-21): "After Christmas we
@@ -26,7 +26,13 @@ The operator, in order:
    mobile phone".
 
 **DECIDED (operator, 2026-12-25: "1 decided", answering §7's question 1):
-STRICT API ONLY.**
+STRICT API ONLY.** **It is the WHOLE GUI**
+(operator, 2026-12-25, verbatim: "It is not the ask page only to be made in
+react, it is the whole gui. It replaced the existing GUI."): every page
+becomes a client of the API, in React, and the new GUI replaces today's
+server-rendered one. What §2 and §4 say of the Ask page was written before
+that and holds for each page.
+
 The Ask page is a client of the public HTTP API like any other: it calls
 nothing else on the node. Every query the page can make, any client can
 make the same way.
@@ -65,6 +71,14 @@ twice, and the two have drifted:
   routes (`/ask/voice/*`: fillers, timeline, name, phrases, heard,
   voiceprint), the reader's screen view (`/read/{c}/{b}/screen`).
 
+**The other pages** (counted 2026-12-25 at 7f0d407e): `app/surfaces/web.py`
+declares 92 routes; 21 templates, 6,217 lines. Beside Ask and the reader:
+Library (its create, grow, embed, share, lock and state actions), Archive,
+Network, System, Users, Connect, Help, the login pages. Most of their
+actions are page routes (`/library/*`, `/network/*`, `/system/*`), not
+`/api/*`. Which of them the API already offers under another name is not
+audited yet: that audit is the design's first step.
+
 ## 3. How the others do it
 
 | | LocalAI (source read here, v5.2.x) | Open WebUI |
@@ -80,7 +94,7 @@ developers, Stack Overflow 2025; Next.js ~20 %), also the most complained
 about (admiration 62 → 52 %); framework usage barely moved in 2025 (State of
 JS 2025), where htmx's trend is slightly negative.
 
-## 4. The Ask page as an API client
+## 4. The GUI as an API client
 
 | Approach | Pros | Cons |
 |---|---|---|
@@ -89,9 +103,9 @@ JS 2025), where htmx's trend is slightly negative.
 | **Proposed, not taken: htmx + Nunjucks on Louise's API** (htmx's `client-side-templates` extension; Nunjucks is a JavaScript port of Jinja) | Strict API only, as asked; today's Jinja templates move mostly as they are (look and tests kept); one small library, no build step; Python stays the one real codebase; the debug tab (§5) gives developers more than either; a parity test keeps the page on the public API | A new dependency (Nunjucks) — the operator's yes; Python-only filters rewritten in JS; Nunjucks is close to Jinja, not identical; less rich than React for heavy interactions (Ask is mostly lists) |
 | **Status quo** | Works; nothing to build | Hides the client's costs; already drifted (§2); no template for developers |
 
-**DECIDED (operator, 2026-12-25): REACT**, an SPA on Louise's API, as LocalAI
+**DECIDED (operator, 2026-12-25): REACT, for the whole GUI (§1)**, an SPA on Louise's API, as LocalAI
 does; the note had recommended htmx + Nunjucks. Accepted with it: a second
-codebase and its toolchain, and the page rewritten rather than its Jinja
+codebase and its toolchain, and every page rewritten rather than its Jinja
 templates moved. Gained beyond the table: the phone client is React Native
 (§6), so the two can share a language and an API client.
 
@@ -102,7 +116,8 @@ templates moved. Gained beyond the table: the phone client is React Native
 | One function per verb, both paths calling it: the page's search options in the API (Speed, Quick, mode, show-in, the conversation's follow-up) and the `history` clash renamed — a wire change, APPROVED (operator, 2026-12-25); the EU act's flag is the one proposed for renaming, `history` staying the conversation | small |
 | API routes for the page-only features: relay jobs and their events, follow-ups and searches ahead, translation and its stream, the voice routes, the reader's view | medium |
 | The API accepting the page's session cookie beside tokens, with CSRF protection (LocalAI's split) | small |
-| The page rendering the API's JSON in the browser: React (decided above) | large: the page rewritten |
+| API routes for the other pages' reads and actions (§2, "The other pages"), each with the role it needs (user / admin) | large; the audit says how large |
+| Every page rendering the API's JSON in the browser: React (decided above) | large: the whole GUI rewritten, the old templates and page routes then deleted (the saved PDF's templates stay: the server makes the PDF) |
 | A test that fails when the page calls a route outside the public API (as `tests/test_commands_in_spec.py` does for the CLI) | small |
 
 ## 5. The debug mode
@@ -174,7 +189,8 @@ node.
 
 1. ~~Strict API only: decided, or the lean only?~~ DECIDED, strict API only
    (operator, 2026-12-25; §1).
-2. ~~Nunjucks for the page's rendering in the browser?~~ DECIDED: React (§4).
+2. ~~Nunjucks for the page's rendering in the browser?~~ DECIDED: React, for
+   the whole GUI, replacing today's (§1, §4).
 3. ~~The `history` rename and the page's options in the API, a wire change?~~
    DECIDED: "Add the options, rename one history" (§4). The new name is
    fixed with the API's design, in docs/05 and docs/07 before the code; it
