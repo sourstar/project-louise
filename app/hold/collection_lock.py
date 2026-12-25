@@ -104,7 +104,16 @@ def why_not_lock(name: str, root: Path | None = None, *,
     names which, `act_of`) — for keeping it must change nothing for a
     collection still served; or None."""
     kept_as, also = act
+    offline = kept_as == "Offline"
     readers = sisters_reading(name, root)
+    if offline and len(readers) == 1:
+        # HANDED OVER AT SHELVING (operator, 2026-12-25, "A"; architecture's
+        # verdict the same day): her index is renamed to her by the worker's
+        # mover before the folder moves (app/hold/shelf_mover.py `_hand_index`),
+        # and she writes it from then on. A LOCK keeps the refusal below: it
+        # does not take the writer away (architecture, (b)). Two readers are
+        # refused, as a forget refuses them: one would be left with no writer
+        readers = []
     if readers:
         who = ", ".join(readers)
         return (f"{name}'s text index is read by {who} (one index for sisters with the same "
@@ -114,12 +123,36 @@ def why_not_lock(name: str, root: Path | None = None, *,
                 f"`louise hold collection unshare {readers[0]}` first "
                 f"(an index of her own, built again by the worker), or {also.format(who=who)}")
     fetched = sisters_fetched_for(name)
+    if fetched and offline and _fetch_taken_over(name):
+        # an offline ancestor no longer holds her folder (`collections._one_acquirer`):
+        # a served sister stating no `acquire_enabled` fetches it meanwhile
+        fetched = []
     if fetched:
         who = ", ".join(fetched)
         return (f"{name} fetches the origin folder {who} {'read' if len(fetched) > 1 else 'reads'} "
                 f"(one acquirer a folder, 02 §2.7). {kept_as}, {name} would stop fetching for "
                 f"{'them' if len(fetched) > 1 else 'her'} too. {_first_up(also.format(who=who))}")
     return None
+
+
+def _fetch_taken_over(name: str) -> bool:
+    """With `name` offline, does a served sister of its origin folder fetch
+    it — the one-acquirer rule judged again with `name` out? Refused
+    otherwise: a folder is never left to nobody (a sister whose file states
+    `acquire_enabled = false`)."""
+    import dataclasses
+    try:
+        served = collections_mod.load_all(skip_unreadable=True)[0]
+        me = next((c for c in served if c.name == name), None)
+        if me is None:
+            return False
+        out = dataclasses.replace(me, state="shelved")
+        judged = collections_mod._one_acquirer(
+            [*(c for c in served if c.name != name), *collections_mod.load_locked(), out])
+    except Exception:                                   # noqa: BLE001 — unsure: refused, as before
+        return False
+    return any(c.name != name and not collections_mod.kept(c) and getattr(c, "acquire_enabled", False)
+               and collections_mod._same_folder(c.corpus_dir, me.corpus_dir) for c in judged)
 
 
 def _first_up(text: str) -> str:
