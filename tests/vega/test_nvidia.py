@@ -214,6 +214,18 @@ class _Receipts:
     def publish_tree(self, tree, manifest) -> None:
         pass
 
+    # the wrapper's other messages (deploy/vega/vega_wrapper.py `_Receipts`):
+    # a stand-in that lacks one ends the wrapper's thread on AttributeError
+    # (the keeps thread, printed after the suite since 2026-12-24)
+    def publish_load(self, *a) -> None:
+        pass
+
+    def publish_passes(self, *a) -> None:
+        pass
+
+    def publish_keeps(self, *a) -> None:
+        pass
+
 
 def _nvidia_host(tmp_path: Path, *, fds=("/dev/nvidiactl", "/dev/nvidia-uvm", "/dev/nvidia0"),
                  libraries=("libcuda.so.560.35.03", "libcublas.so.12.4.5.8", "libcudart.so.12.4.127")):
@@ -370,3 +382,13 @@ def test_a_load_answers_without_waiting_for_the_trees_file_list(tmp_path, stubs)
     assert not told.is_set()
     release.set()
     assert told.wait(5), "and the list is still told"
+
+
+def test_the_stand_in_receipts_answer_every_message_the_wrapper_sends():
+    """A stand-in missing a message ends that wrapper thread with an
+    AttributeError the suite only prints (the keeps thread, 2026-12-24)."""
+    import re
+    src = (Path(__file__).resolve().parents[2] / "deploy" / "vega" / "vega_wrapper.py").read_text(encoding="utf-8")
+    sent = set(re.findall(r"self\.receipts\.(publish\w*)\(", src))
+    assert len(sent) >= 5, "the scan reads the wrapper"
+    assert not [m for m in sorted(sent) if not hasattr(_Receipts, m)]
