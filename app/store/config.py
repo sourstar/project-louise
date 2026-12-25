@@ -449,6 +449,9 @@ UPDATE_ROOM_WAIT_S = float(os.getenv("UPDATE_ROOM_WAIT_S", "600"))
 #: parts whose figures containers a records build writes at once (app/pack/build.py
 #: `figure_writers`; München, 2026-12-24, the Louvre's update: one at a time, latency-bound)
 FIGURE_WRITERS = int(os.getenv("FIGURE_WRITERS", "2"))
+#: what the fast cache keeps free above the plates' floor before a figures spool is
+#: kept there (app/pack/plate_cache.py `spool_dir`): two writers' parts, ~16 GB each on the Met
+FIGURE_SPOOL_RESERVE_GIB = float(os.getenv("FIGURE_SPOOL_RESERVE_GIB", "40"))
 
 # ---- the figures keeper (app/node/worker_figures.py; docs/notes/figures-embed-stage.md)
 # THE WORKER EMBEDS A COLLECTION'S IMAGES as it embeds its text (operator,

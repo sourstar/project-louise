@@ -191,6 +191,17 @@ def _sweep_unheld_embedders(collections, con=None) -> list[str]:
         for m in (r.model, getattr(r, "query_model", None)):
             if m:
                 named.add(m)
+        # A COLLECTION WITH A FIGURES SIDE NAMES ITS FIGURE LOAD too (09 §9.3
+        # `space.figures`; München, 2026-12-25 09:09:34: the louvre's figure
+        # load was unloaded "named by no held collection" between two passes,
+        # while louvre, met and gutenberg-nemo held images), whether or not it
+        # embeds images now: like an `off` collection's encoder, it stays
+        # until LocalAI's reclaimer needs its space (2026-11-08)
+        if getattr(getattr(getattr(c, "codex", None), "space", None), "figures", None) is not None:
+            try:
+                named.add(embeddings.figures_model_of(r))
+            except Exception:   # noqa: BLE001 — no model to name: nothing kept for it
+                pass
     # a process embedding outside the worker leases its model (Perugia,
     # 2026-10-19: `share contribute` with a model the sweep thought idle)
     try:

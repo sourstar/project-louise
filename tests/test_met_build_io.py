@@ -244,3 +244,36 @@ def test_two_parts_write_their_containers_at_once_by_default(monkeypatch):
     assert pack_build.figure_writers() == 2
     monkeypatch.setattr(config, "FIGURE_WRITERS", 0)
     assert pack_build.figure_writers() == 1
+
+
+def test_the_spool_lives_on_the_fast_cache_where_it_has_room(tmp_path, monkeypatch):
+    """München, 2026-12-25 (the Met's update): origin, spool and container on
+    one vdev at 88 % util while the fast cache sat idle. The spool goes under
+    the build's plate cache where that drive keeps the reserve free above the
+    plates' floor; else beside the pack, as before. The container's bytes do
+    not depend on where it was spooled."""
+    import shutil as sh
+    from app.hold import figures as fig_mod
+    from app.pack import plate_cache
+    from app.store import config
+    data, plates = _plates()
+    where = []
+    real = fig_mod.FrameSpool.__init__
+
+    def init(self, directory):
+        where.append(Path(directory))
+        real(self, directory)
+    monkeypatch.setattr(fig_mod.FrameSpool, "__init__", init)
+    d = tmp_path / "kept"
+    monkeypatch.setattr(config, "FIGURE_SPOOL_RESERVE_GIB", 0.0)
+    pack_build._write_figures(_Plates(data), tmp_path / "a", "all", 1, plates, lambda *_: None, d)
+    assert where[-1] == d / plate_cache.SPOOL
+    total = sh.disk_usage(tmp_path).total
+    monkeypatch.setattr(config, "FIGURE_SPOOL_RESERVE_GIB", total / 2 ** 30)   # never that much free
+    pack_build._write_figures(_Plates(data), tmp_path / "b", "all", 1, plates, lambda *_: None, d)
+    assert where[-1] == fig_mod.container_dir(tmp_path / "b", "all")
+    pack_build._write_figures(_Plates(data), tmp_path / "c", "all", 1, plates, lambda *_: None, None)
+    assert where[-1] == fig_mod.container_dir(tmp_path / "c", "all"), "no plate cache: beside the pack"
+    a, b = (fig_mod.path_for(tmp_path / x, "all", 1).read_bytes() for x in "ab")
+    assert a == b
+    assert not [p for p in (d / plate_cache.SPOOL).rglob("*") if p.is_file()], "nothing left behind"
