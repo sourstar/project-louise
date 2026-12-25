@@ -446,6 +446,9 @@ UPDATE_STOP_GRACE_S = float(os.getenv("UPDATE_STOP_GRACE_S", "300"))
 # how long the update keeper waits for room for its child in the worker's
 # budget (parallel.reserve) before it asks again after UPDATE_RECHECK_S
 UPDATE_ROOM_WAIT_S = float(os.getenv("UPDATE_ROOM_WAIT_S", "600"))
+#: parts whose figures containers a records build writes at once (app/pack/build.py
+#: `figure_writers`; München, 2026-12-24, the Louvre's update: one at a time, latency-bound)
+FIGURE_WRITERS = int(os.getenv("FIGURE_WRITERS", "2"))
 
 # ---- the figures keeper (app/node/worker_figures.py; docs/notes/figures-embed-stage.md)
 # THE WORKER EMBEDS A COLLECTION'S IMAGES as it embeds its text (operator,
