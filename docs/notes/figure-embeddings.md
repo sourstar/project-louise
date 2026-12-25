@@ -445,3 +445,15 @@ VEGA tag form `image` (09's tag section).
   run is gated without fresh contexts (statement version 5), and the keeper
   counts the figure load with its context. Tests:
   tests/hold/test_ignored_inputs.py (7).
+- 2026-12-25: THE READER CHOOSES TEXT, IMAGES OR BOTH (the operator: "the
+  search for text, images or both above the quality/speed switch box";
+  docs/notes/text-image-search.md). `search_in` on every door (the Ask page,
+  `/api/search`, `/v1/chat/completions`, `/api/ask/search`, the MCP's
+  `louise_search`); Text is the search as it was, Images the figure leg
+  alone (no text, catalogue or vector search; the query embedded once), Both
+  the four fused. `FIGURE_LEG` stays off: the default is unchanged until the
+  leg is measured. Found with it: a collection that embeds only its images
+  had no figure search (the leg took its vector from a vector leg that
+  embeds nothing without a text table); the leg now embeds the query itself
+  there (`embeddings.query_vector`, the same run check).
+

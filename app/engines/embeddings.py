@@ -3435,6 +3435,23 @@ def delete_books(book_ids, collection=None, lock_con=None) -> None:
         with _write_lock(lock_con, collection):
             _purge_books(db.open_table(TABLE), books)
 
+def query_vector(collection, query: str):
+    """The query's vector for `collection`, its answer's run checked before
+    it is used (03 §3.3, searching: "the same runs, validated the same way";
+    one not yet tested answers no query, one that failed withholds the leg —
+    it raises, and the search says so). What `search` embeds; the figure leg
+    asks it itself where the collection holds no text vectors
+    (docs/notes/text-image-search.md §4)."""
+    recipe = collections_mod.recipe_for(collection)
+    if _by_run(collection):
+        from . import run_check
+        seen: set = set()
+        vector = embed_query(collection, query, recipe=recipe, runs=seen)
+        run_check.check_query(collection, recipe, seen)
+        return vector
+    return embed_query(collection, query, recipe=recipe)
+
+
 def search(query: str, k: int = 20, langs: list[str] | None = None, collection=None,
            book_ids: list[int] | None = None, validity: dict | None = None,
            parts: list[str] | None = None, vector=None, kept: dict | None = None) -> list[dict]:
@@ -3477,20 +3494,8 @@ def search(query: str, k: int = 20, langs: list[str] | None = None, collection=N
         targets = [collection] if TABLE in db.table_names() else []
     if not targets:
         return []
-    recipe = collections_mod.recipe_for(collection)
-    if vector is not None:
-        pass                       # embedded and checked by this search's first ask
-    elif _by_run(collection):
-        # 03 §3.3, searching: "the same runs, validated the same way". The
-        # answer's run is checked BEFORE its vector is used; one not yet
-        # tested answers no query, one that failed withholds this leg. It
-        # raises, and retrieval.search degrades to the text leg and says so.
-        from . import run_check
-        seen: set = set()
-        vector = embed_query(collection, query, recipe=recipe, runs=seen)
-        run_check.check_query(collection, recipe, seen)
-    else:
-        vector = embed_query(collection, query, recipe=recipe)
+    if vector is None:
+        vector = query_vector(collection, query)
     if kept is not None:
         kept["vector"] = vector
     ask = lambda part: _search_table(part, vector, k, langs, book_ids, validity)  # noqa: E731

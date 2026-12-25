@@ -274,13 +274,14 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
            rerank_depth: int = DEFAULT_DEPTH, as_of: str | None = None, freshness: bool = False,
            translate: bool = False, all_languages: bool | str = False, root: Path | None = None,
            now: float | None = None, run=None, annotations: list[str] | None = None,
-           history: bool = False, kind: str = "auto") -> dict[str, Any]:
+           history: bool = False, kind: str = "auto", search_in: str = "text") -> dict[str, Any]:
     """05 §5.4's `louise_search`: `{lists, facts, unresolved, withheld,
     legs_withheld, translations}`. `run` is query_service.run_search unless
     a test gives another. `annotations`: the annotations collections
     consulted, by name (None = every one held; 05 §5.3, amended 2026-10-19).
     `history`: an EU act's past asked for (05 §5.3 `history`, app/ask/
-    history.py) — also when the question says so, or `as_of` is given."""
+    history.py) — also when the question says so, or `as_of` is given.
+    `search_in`: text | images | both (docs/notes/text-image-search.md)."""
     from app.engines import collections as collections_mod
     from app.store import identity
     from app.ask import query_service
@@ -290,6 +291,8 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
     day = asof_mod.parse_date(as_of) if as_of else None
     if not isinstance(query, str) or not query.strip():
         raise AskError("a query is a non-empty string")
+    if search_in not in ("text", "images", "both"):
+        raise AskError(f"search_in is text, images or both, not {search_in!r} (05 §5.4)")
     limit = max(1, min(int(limit), MAX_LIMIT))
     rerank_depth = max(1, min(int(rerank_depth), MAX_DEPTH))
     now = time.time() if now is None else now
@@ -352,7 +355,8 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
                      all_languages=all_languages, filters=filters or None,
                      **({"as_of": validity_mod.day_int(day)} if day is not None and by_validity else {}),
                      **({"annotations": annotations} if annotations is not None else {}),
-                     **({"kind": kind} if kind != "all" else {}))
+                     **({"kind": kind} if kind != "all" else {}),
+                     **({"search_in": search_in} if search_in != "text" else {}))
     else:
         # nothing to search — everything withheld, or no collection dated as
         # asked: said so, never a request for "no collections" one layer down
@@ -502,6 +506,8 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
         "kind_applied": result.get("kind_applied", "all"),
         "kind_by": result.get("kind_by", "the reader"),
         **({"left_out": result["left_out"]} if "left_out" in result else {}),
+        # what the search looked in, where not the text (text-image-search.md)
+        **({"search_in": result["search_in"]} if "search_in" in result else {}),
     }
     if space_as_collection:
         out["space_read_as_collections"] = space_as_collection
