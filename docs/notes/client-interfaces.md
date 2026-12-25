@@ -25,7 +25,8 @@ The operator, in order:
    "also in the perspective of offloading part of the processing on the
    mobile phone".
 
-**The direction (operator's lean, not yet a decision): STRICT API ONLY.**
+**DECIDED (operator, 2026-12-25: "1 decided", answering §7's question 1):
+STRICT API ONLY.**
 The Ask page is a client of the public HTTP API like any other: it calls
 nothing else on the node. Every query the page can make, any client can
 make the same way.
@@ -168,7 +169,8 @@ node.
 
 ## 7. Open questions (the operator's)
 
-1. Strict API only: decided, or the lean only? (§1)
+1. ~~Strict API only: decided, or the lean only?~~ DECIDED, strict API only
+   (operator, 2026-12-25; §1).
 2. Nunjucks, a new dependency, for the page's rendering in the browser (§4).
 3. The `history` rename and the page's options in the API: a wire change (§4).
 4. The car client: React Native (recommended), Flutter, or native (§6).
