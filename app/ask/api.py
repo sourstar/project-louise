@@ -48,6 +48,10 @@ class SearchBody(BaseModel):
     # literary works, literature keeps them alone, all is every result; auto
     # (the default) decides from the question, and the result says which
     kind: Literal["auto", "facts", "literature", "all"] = "auto"
+    # WHAT THE SEARCH LOOKS IN (operator, 2026-12-25; docs/notes/
+    # text-image-search.md): the text (today's search), the images alone,
+    # or both fused
+    search_in: Literal["text", "images", "both"] = "text"
 
 
 @router.post("/search")
@@ -61,7 +65,8 @@ async def search(body: SearchBody, request: Request) -> JSONResponse:
             query_trace.run, "ask:search", who, admin, body.query, results.search, body.query, collections=body.collections, space=body.space, filters=body.filters,
             limit=body.limit, rerank_depth=body.rerank_depth, as_of=body.as_of, freshness=body.freshness,
             translate=body.translate, all_languages=body.all_languages, annotations=body.annotations,
-            history=body.history, kind=body.kind)
+            history=body.history, kind=body.kind,
+            **({"search_in": body.search_in} if body.search_in != "text" else {}))
     except CodexError as e:
         code = int(getattr(e, "exit_code", 2))
         return JSONResponse({"exit": code, "error": str(e)}, status_code=STATUS.get(code, 500))

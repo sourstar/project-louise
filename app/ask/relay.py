@@ -86,6 +86,10 @@ class Job:
     #: bound, app/ask/followups.py START_MAX_S, and the page cancels it when it
     #: leaves)
     grace: bool = True
+    #: a search made ahead: the settings it was searched with (every field of
+    #: its request but the question and the conversation), which a pick must
+    #: share to reuse it (app/surfaces/web.py `_search_settings`)
+    settings: dict | None = None
     events: list[Event] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 

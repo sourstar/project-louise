@@ -1219,6 +1219,10 @@ class SearchBody(BaseModel):
     # literary works, literature keeps them alone, all is every result; auto
     # (the default) decides from the question, and the result says which
     kind: Literal["auto", "facts", "literature", "all"] = "auto"
+    # WHAT THE SEARCH LOOKS IN (operator, 2026-12-25; docs/notes/
+    # text-image-search.md): the text (today's search), the images alone,
+    # or both fused
+    search_in: Literal["text", "images", "both"] = "text"
     # the annotations collections consulted (05 §5.3, amended 2026-10-19):
     # None = every one held, [] = none, names = those
     annotations: list[str] | None = None
@@ -1234,7 +1238,8 @@ def _search_and_log(body: SearchBody) -> dict:
         result = _run_search(body.collections, body.query, body.k, body.mode, body.translate,
                              **({"annotations": body.annotations} if body.annotations is not None else {}),
                              verify=body.verify, rerank_depth=body.rerank_depth,
-                             all_languages=body.all_languages, kind=body.kind)
+                             all_languages=body.all_languages, kind=body.kind,
+                             **({"search_in": body.search_in} if body.search_in != "text" else {}))
     con = _log_con()   # the query log is the node's (state/node.sqlite)
     db.log_query(con, "search", body.query, body.mode, body.k, result["timings"],
                  len(result["hits"]), _source_qualified_ids(result["hits"]))
@@ -1327,6 +1332,10 @@ class ChatBody(BaseModel):
     # literary works, literature keeps them alone, all is every result; auto
     # (the default) decides from the question, and the result says which
     kind: Literal["auto", "facts", "literature", "all"] = "auto"
+    # WHAT THE SEARCH LOOKS IN (operator, 2026-12-25; docs/notes/
+    # text-image-search.md): the text (today's search), the images alone,
+    # or both fused
+    search_in: Literal["text", "images", "both"] = "text"
     # the page's choice of annotations collections, so the answer's [n] are
     # the page's hits (05 §5.3, amended 2026-10-19); None = every one held
     annotations: list[str] | None = None
@@ -1419,7 +1428,8 @@ async def chat_completions(body: ChatBody, request: Request):
             # the page's own "show results in", so a work's one hit is the
             # same edition in the answer's [n] as on the page
             **({"show_in": body.answer_lang} if body.answer_lang else {}),
-            **({"annotations": body.annotations} if body.annotations is not None else {}))
+            **({"annotations": body.annotations} if body.annotations is not None else {}),
+            **({"search_in": body.search_in} if body.search_in != "text" else {}))
     except cancel.Cancelled:
         if trace is not None:
             trace.end(error="cancelled: the caller went")

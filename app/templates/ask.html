@@ -68,10 +68,23 @@
        chat model translated under Speed from 2026-11-09). The request
        still carries the two apart (`speed`, `quick`) for the API and the
        measurements. Remembered in the browser. #}
-    <span class="seg" role="radiogroup" aria-label="quality or speed">
+    {# TEXT, IMAGES OR BOTH (operator, 2026-12-25: "the search for text,
+       images or both above the quality/speed switch box";
+       docs/notes/text-image-search.md): what the search looks in — the
+       text, as before; the pictures alone, each hit showing the picture
+       that found it; or both in one list. Shown only where a collection
+       the reader may search has a figures side (RULE 2); Text by default
+       until the figure leg is measured. Remembered in the browser. #}
+    {% if image_search %}<span class="seg-stack">
+    <span class="seg" role="radiogroup" aria-label="search in text, images or both">
+      <label title="the text of the records, as the search has always read it"><input type="radio" name="search_in" value="text" onchange="rememberSearchIn()" checked> <span>Text</span></label>
+      <label title="the pictures alone: the records whose images are nearest the question, each showing the picture that found it"><input type="radio" name="search_in" value="images" onchange="rememberSearchIn()"> <span>Images</span></label>
+      <label title="the text and the pictures, in one list"><input type="radio" name="search_in" value="both" onchange="rememberSearchIn()"> <span>Both</span></label>
+    </span>
+    {% endif %}<span class="seg" role="radiogroup" aria-label="quality or speed">
       <label title="the best results: the text search reads every main language of the collections, and older language (old Italian, …) is read with its period's help"><input type="radio" name="speed" value="quality" onchange="rememberSpeed()" checked> <span>Quality</span></label>
       <label title="quicker: the text search reads only the question's language and English (where the collections hold it)"><input type="radio" name="speed" value="speed" onchange="rememberSpeed()"> <span>Speed</span></label>
-    </span>
+    </span>{% if image_search %}</span>{% endif %}
     {# "show results in": CONTENT only — the answer and every entry IN
        FULL, its title and headings included, are translated into this
        language (operator, 2026-09-18); authors, ids and the page itself
@@ -618,7 +631,7 @@ async function search(pick){
   let id;
   const mine=goSeq;
   try{
-    const body={speed:speedOn(),quick:quickOn(),collections:scopeCollections(),annotations:scopeAnnotations(),
+    const body={speed:speedOn(),quick:quickOn(),search_in:searchIn(),collections:scopeCollections(),annotations:scopeAnnotations(),
                 mode:document.getElementById('mode').value,show_in:selectedLang(),...counts()};
     lastSearchBody=body;                       // the follow-ups are searched ahead as this one was
     id=await relayStart('search',{...body,query:q,history:pick?[]:convoTail()},replaces,
@@ -696,6 +709,12 @@ function speedOn(){const r=document.querySelector('input[name="speed"]:checked')
 function rememberSpeed(){try{localStorage.setItem('louise-speed',speedOn()?'speed':'quality')}catch(e){}}
 (function(){let v=null; try{v=localStorage.getItem('louise-speed')}catch(e){}
   const r=v&&document.querySelector('input[name="speed"][value="'+v+'"]'); if(r)r.checked=true})();
+// TEXT, IMAGES OR BOTH (docs/notes/text-image-search.md): "text" where the
+// page offers no switch
+function searchIn(){const r=document.querySelector('input[name="search_in"]:checked'); return r?r.value:'text'}
+function rememberSearchIn(){try{localStorage.setItem('louise-search-in',searchIn())}catch(e){}}
+(function(){let v=null; try{v=localStorage.getItem('louise-search-in')}catch(e){}
+  const r=v&&document.querySelector('input[name="search_in"][value="'+v+'"]'); if(r)r.checked=true})();
 // Speed is also the quick text search (operator, 2026-11-12: one switch)
 function quickOn(){return speedOn()}
 // THE QUESTION RUNS: the microphone is grey until it ends (operator,
@@ -798,7 +817,7 @@ async function ask(pick){
   try{
     id=await relayStart('answer',{messages:[...convoTail(),{role:'user',content:q}],collections:scopeCollections(),
                                   annotations:scopeAnnotations(),answer_lang:want,default_lang:summaryLang(),search_id:lastSearch,speed:speedOn(),
-                                  ...counts()},[]);
+                                  search_in:searchIn(),...counts()},[]);
   }catch(e){if(mine!==goSeq)return; setAnswer(''); relayDropped('answer','it could not start ('+(e.message||e)+')'); return}
   if(!relayStarted(mine,id))return;
   relaySave({answer_lang:want});

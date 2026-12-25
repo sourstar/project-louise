@@ -488,3 +488,53 @@ def test_the_setting_is_kept_with_an_account_and_the_browser_keeps_it_without(is
     assert users.followups_of("ada") is True and "followups = true" in users.path().read_text()
     assert c.get("/ask/followups", headers=h).json()["on"] is True
     assert c.post("/ask/followups", headers={"Authorization": "Bearer sekrit"}, json={"on": True}).status_code == 409
+
+
+# ---- a pick under the settings it was searched ahead with (text-image-search.md §4) ----
+
+def _ahead_in(c, query, search_in):
+    r = c.post("/ask/relay", json={"kind": "ahead", "search": {"query": query, "history": [],
+                                                                 "search_in": search_in}})
+    assert r.status_code == 200, r.text
+    return relay.get(r.json()["id"], OWNER)
+
+
+def _search_in(c, query, search_in, reuse):
+    body = {"kind": "search", "search": {"query": query, "history": [], "search_in": search_in},
+            "reuse": reuse}
+    return relay.get(c.post("/ask/relay", json=body).json()["id"], OWNER)
+
+
+def test_a_pick_under_other_settings_than_its_search_ahead_is_searched_fresh(node, capsys):
+    """The reader switched Text to Images between the question and the pick:
+    the ahead result was made under Text, so it is not the pick's."""
+    c, state = node
+    pre = _ahead_in(c, "Dove nacque Garibaldi?", "text")
+    _wait(lambda: pre.state == relay.DONE)
+    pick = _search_in(c, "Dove nacque Garibaldi?", "images", reuse=pre.id)
+    _wait(lambda: pick.state == relay.DONE)
+    assert _result(pick)["search_id"] != _result(pre)["search_id"]
+    assert len(state["searched"]) == 2
+    assert "pick fresh (the search's settings changed since it was searched ahead)" in capsys.readouterr().out
+
+
+def test_a_pick_under_the_same_settings_is_reused_as_before(node, capsys):
+    c, state = node
+    pre = _ahead_in(c, "Dove nacque Garibaldi?", "images")
+    _wait(lambda: pre.state == relay.DONE)
+    pick = _search_in(c, "Dove nacque Garibaldi?", "images", reuse=pre.id)
+    _wait(lambda: pick.state == relay.DONE)
+    assert _result(pick)["search_id"] == _result(pre)["search_id"] and len(state["searched"]) == 1
+    assert "followups: pick reused" in capsys.readouterr().out
+
+
+def test_a_pick_of_a_running_search_ahead_under_other_settings_cancels_it(node):
+    c, state = node
+    state["gate"] = threading.Event()
+    pre = _ahead_in(c, "Dove nacque Garibaldi?", "text")
+    _wait(lambda: state["levels"] == [Level.AHEAD])
+    pick = _search_in(c, "Dove nacque Garibaldi?", "both", reuse=pre.id)
+    _wait(lambda: pre.state != relay.RUNNING)
+    assert pre.reason == "picked under other settings"
+    state["gate"].set()
+    _wait(lambda: pick.state == relay.DONE)

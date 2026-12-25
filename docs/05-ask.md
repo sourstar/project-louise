@@ -46,6 +46,19 @@ chunk's own). The leg is OFF until measured on the judged sets against the
 same search without it and approved by the operator (invariant 4's WEIGHTS,
 (3)); a search without it is exactly what it was.
 
+*Amended 2026-12-25* (the operator: "the search for text, images or both";
+docs/notes/text-image-search.md). The READER may choose what a search looks
+in, as `search_in`: `text` (the default) is the three legs above, the search
+as it was; `images` is the figure leg alone — no text, catalogue or vector
+search runs, the query is embedded once; `both` is the four legs fused by
+RRF. A reader's choice under the WEIGHTS rule (3); the default stays `text`
+until the leg is measured. Where the vector leg kept no vector (`images`, or
+a collection holding no text vectors), the figure leg embeds the query
+itself, its answer's run checked as the vector leg's is (03 §3.3). Under
+`images` a collection with no embedded images answers nothing and says so,
+in `legs_withheld` (leg `figure`); under `both` it answers by its text and
+only a failure of the leg is said.
+
 **Names, for a collection whose records have them** (*amended 2026-10-24*,
 operator: wikidata, "names only"). Its plugin gives each record's names —
 every label and alias, every language — and its popularity (wikidata: the
@@ -682,14 +695,16 @@ platform image and change only with it:
 ```
 louise_search(query, collections?, annotations?, space?, filters?, limit?,
               rerank_depth?, as_of?, freshness?, history?, translate?, all_languages?,
-              kind?)   -- kind: auto (default) | facts | literature | all (amended 2026-11-27)
+              kind?, search_in?)   -- kind: auto (default) | facts | literature | all (amended 2026-11-27)
+                                   -- search_in: text (default) | images | both (§5.1, amended 2026-12-25)
     → {lists: [{space_id, question, hits: [<result, §5.3>]}],   -- question is "relevance" (§5.1)
+       search_in,                 -- where it is not "text": what the search looked in (§5.1, amended 2026-12-25)
        kind_applied, kind_by,     -- the kind the search applied, and "the reader" | "the question" | "not decided in time" | "not decided"
        left_out: {count, by_basis: {<basis>: n}},   -- facts | literature only: what it left out before the rerank, and why
        facts: [<fact, §5.3>], unresolved: [<canonical id>],
        facts_withheld: [{entity_id, table, reached, pinned}],   -- a link (or a yearless law's acts) reaching more than its bound: shown on the page and told to the model (§5.2, amended 2026-12-13)
        withheld: [{collection_id, shards, reason}],
-       legs_withheld: [{collection_id, leg, reason}],     -- leg is "vector", "catalog" or "text"; the copy IS searched, on its other legs (§5.3, amended 2026-11-23)
+       legs_withheld: [{collection_id, leg, reason}],     -- leg is "vector", "catalog", "text" or "figure" (amended 2026-12-25); the copy IS searched, on its other legs (§5.3, amended 2026-11-23)
        translations: [...],   -- shards: a list, or "all" for a copy in quarantine (§5.3)
        history: {requested, limit, timeout_s,
                  fetches: [{collection, act, language, version, status, why}]} | null}   -- §5.3, amended 2026-11-16
