@@ -119,6 +119,35 @@ table, as two peers' vectors do. They are held together by the same tolerance,
 which measurement 3 measures here. Queries meet both. A query embedded by either
 run is held to the same check before it is used.
 
+**V4. THE FIGURES LOAD'S TEXT IS THE TEXT RUN'S (operator, 2026-12-25, in the
+architecture session, verbatim: "Fucking rule 1: the fucking combined embedder
+has been made to numerically match the text only embedder, now you fucking
+consider the text embeddings like made by the fucking combined embedder").**
+RULE 1's amendment of V1 and §1 row 1: the figures load is NOT gated again
+for text. The gate of a space on the figures load (by `hold embedder check
+--model …-figures`, or by a deferral) first asks the load the space's sixteen
+fingerprint texts, one at a time, and again in reverse order (32 short
+requests, seconds). When both passes give back, byte for byte, the
+`fingerprint` of a passing statement of the text run for that space and role,
+the figures load's run is the text run's function on text: its text answers
+are held to that statement, and the text run's CPU reference and stored
+vectors are its own. Recorded in the collection's `state/gate-same.json`
+(`runs.record_same`: the figures run, the text run, the fingerprint, when),
+read by `runs.statements_for_space`, so the write check, `text_load` (V1) and
+the card admit the figures run by the text run's statement; a sibling of the
+space borrows the record as it borrows statements. When the bytes differ the
+full gate runs, as before, against the text weights' CPU reference (§5).
+
+| Choice | Pros | Cons |
+|---|---|---|
+| **Same bytes on the sixteen carry the text run's statement (built)** | 32 short requests per space instead of a gate per space; RULE 1: the bytes are proven the same | The record is node state beside the statements, unsigned; the figures load's reproducibility across its own loads rests on München's measurement 2, not re-measured per space |
+| A gate per space on the figures load (as designed before) | Every number measured on the load itself | Recomputes evidence the bytes already prove; the 15 gates |
+
+Standardised alternative, written down: content-addressed identity (the run as
+the digest of what it computes, not of how it is loaded) would make the two
+loads one run with no record; it needs VeGa to state a text run without the
+projector, an engine change.
+
 ## 4. `context_on_demand` and the canary on the figures load
 
 Without `context_on_demand`, the figures load holds its context (the KV cache
