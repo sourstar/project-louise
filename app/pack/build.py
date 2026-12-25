@@ -588,6 +588,15 @@ def part_writers() -> int:
     return max(2, parallel.processes() // 2)
 
 
+def figure_writers() -> int:
+    """Parts whose figures containers are written at once (`FIGURE_WRITERS`,
+    2 by default; München, 2026-12-24: the Louvre's update wrote one part's
+    container at a time, its readers latency-bound on small files, the parse
+    pool idle behind it). Each part's container is its own spool and file;
+    the parts are still recorded in their order (`commit_written`)."""
+    return max(1, int(config.FIGURE_WRITERS))
+
+
 def writer_answer(fut, what: str):
     """A part writer's answer. A writer the kernel killed for memory ends
     the pass as a parse child's kill does — MemoryKilled, exit 137, held by
@@ -1100,10 +1109,15 @@ def _spool_in_threads(plugin, by_record: dict, spool, readers: int, cache: Path 
 
     from . import plate_cache
 
+    from ..hold import figures as figures_mod
+
     def read(row, one) -> list:
+        # read, verified and compressed HERE, on the reader's thread (`figures.frame_of`):
+        # the spool below only appends frames, in the records' order
         (h,) = one
         kept = plate_cache.get(cache, h)         # read once: the parse kept it (plate_cache)
-        return [(h, kept)] if kept is not None else list(plugin_io.figure_items(plugin, row, one))
+        got = [(h, kept)] if kept is not None else list(plugin_io.figure_items(plugin, row, one))
+        return [figures_mod.frame_of(figure_hash, plate) for figure_hash, plate in got]
     with ThreadPoolExecutor(max_workers=readers, thread_name_prefix="plate-read") as ex:
         ahead: deque = deque()
 
@@ -1124,8 +1138,8 @@ def _spool_in_threads(plugin, by_record: dict, spool, readers: int, cache: Path 
                     f.cancel()
                 raise _unreadable(uid, wanted_of[uid], e) from e
             submit()
-            for figure_hash, plate in got:
-                spool.add(figure_hash, plate)
+            for figure_hash, length, frame in got:
+                spool.add_frame(figure_hash, length, frame)
 
 
 def _figures_done(part: dict) -> bool:
@@ -1370,7 +1384,7 @@ def pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_s
     ends it. `held_figures`: the SHARD the build promotes into, whose
     containers are carried where unchanged (`_figures_of_part`)."""
     with part_writer_pool() as part_pool, \
-            ThreadPoolExecutor(max_workers=1, thread_name_prefix="figures-writer") as figures_pool:
+            ThreadPoolExecutor(max_workers=figure_writers(), thread_name_prefix="figures-writer") as figures_pool:
         got = _pack_slices(collection, con_src, con_build, pack_dir, records_per_shard=records_per_shard,
                            until=until, log=log, stop=stop, closed=closed, held=held,
                            part_pool=part_pool, figures_pool=figures_pool, held_figures=held_figures)
