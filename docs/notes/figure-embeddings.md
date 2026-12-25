@@ -52,6 +52,9 @@ a space without figures hashes as it always did, so no held collection moves.
   by cosine in the same function; the text side is untouched by construction.
 - cons: a collection that adds figures gets a new `space_id`, so it is re-created
   (D7); a second model entry holds the text weights twice while figures embed.
+  *Amended 2026-12-25* (the operator, through München: "it is a waste of space to have 2
+  models"): one load serves both while a figures collection is in use
+  (docs/notes/one-nemotron-load.md).
 - rejected: a second space per collection (breaks invariant 1); a `modality =
   "image"` collection of its own (an image would be split from its record).
 

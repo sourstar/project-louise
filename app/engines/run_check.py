@@ -1116,7 +1116,19 @@ def twin_lock_path(server: str, twin: str) -> Path:
     import hashlib
     from . import model_load
     key = hashlib.sha256(f"{model_load.server_of(server)} {twin}".encode()).hexdigest()[:16]
-    return config.louise_root() / "state" / "gate-twin" / f"{key}.lock"
+    return _gate_dir() / f"{key}.lock"
+
+
+def _gate_dir() -> Path:
+    """`<LOUISE_ROOT>/state/gate-twin/`: the node's own state of the gate per
+    LOAD — each twin's lock, and the run last stated for each load."""
+    return config.louise_root() / "state" / "gate-twin"
+
+
+def gate_loads_file() -> Path:
+    """The node's record of the run the gate last stated for each load
+    (`runs.record_load`, read by `text_load`)."""
+    return _gate_dir() / "loads.json"
 
 
 def _claim_twin(server: str, twin: str, name: str) -> _TwinClaim:
@@ -1260,6 +1272,11 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
         _server, _model = _who(recipe, query)
         _main = _model[:-len(gate_twin.SUFFIX)] if gate_twin.is_twin(_model) else _model
         _last_stated[(_server, _main, role)] = stated.run_id      # the twin states the main load's run
+        try:
+            from . import model_load as _ml
+            runs_mod.record_load(gate_loads_file(), _ml.server_of(_server), _main, stated.run_id)
+        except Exception as e:   # noqa: BLE001 — a record unwritten keeps the text-only load
+            log.warning("%s: the gated load's run could not be recorded: %s", name, e)
         _stopping(stop, name)
         if key is None:
             from ..bundles import keys as node_keys

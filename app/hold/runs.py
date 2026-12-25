@@ -221,6 +221,26 @@ def _record(p: Path, key: str, value: dict[str, Any]) -> None:
         os.replace(tmp, p)
 
 
+def record_load(at: Path, server: str, model: str, run_id: str) -> None:
+    """The run the gate last stated for one LOAD (a server's model, by its
+    name, its `--gate` twin as the main load), kept in the file `at` (the
+    node's, `run_check.gate_loads_file()`): what `text_load` holds a load's
+    statements to before it chooses it (docs/notes/one-nemotron-load.md V1).
+    A run id is the load's whatever the collection, so one file for the
+    node. The caller names the file: below the node layer nothing reads the
+    ambient root (architecture-layout.md §5.4)."""
+    _record(at, f"{server}|{model}", {"run": run_id})
+
+
+def load_run(at: Path, server: str, model: str) -> str | None:
+    try:
+        got = json.loads(at.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    v = got.get(f"{server}|{model}")
+    return v.get("run") if isinstance(v, dict) else None
+
+
 def statement_digest(body: dict[str, Any]) -> str:
     """What names ONE statement's body among all a run may get: its bytes,
     keys sorted (its seed and time are inside)."""

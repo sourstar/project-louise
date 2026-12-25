@@ -479,6 +479,23 @@ def recipe_for(collection) -> EmbedRecipe:
     # recommended in the collection's SHARD for this node's card type, when
     # one is (09 §9.19). Here, so the worker sends and the gate measures the
     # same (`run_check.contributing`).
+    from . import text_load
+    # ONE LOAD FOR TEXT AND FIGURES (docs/notes/one-nemotron-load.md): the
+    # load that serves this encoder's text now, for every reader
+    return text_load.apply(file_recipe_for(collection))
+
+
+def file_recipe_for(collection) -> EmbedRecipe:
+    """The recipe as the collection's FILE states it — `recipe_for` before the
+    text load is chosen (app/engines/text_load.py). For what writes or shows
+    the file's own models (a step-sister's held file, the effective config's
+    FILES tier, a legacy space's components), never for a request: the load a
+    request names is `recipe_for`'s."""
+    if collection is None:
+        collection = default_collection()
+    embed = getattr(collection, "embed", None)
+    if embed is None:
+        raise NoEncoder(f"{getattr(collection, 'name', 'this collection')}: {NO_ENCODER}")
     from ..rage import settings
     return settings.applied(collection, embed)
 

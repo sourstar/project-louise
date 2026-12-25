@@ -257,7 +257,9 @@ def test_origin_coverage(corpus):
     hashed, and a changed dump is rediscovered."""
     from app.plugins.wikipedia import source as wsrc
     from tests.origin_coverage import assert_covered
-    root = corpus.parent.parent
+    # the fixture's own corpus, never its parents: corpus.parent.parent was the run's
+    # basetemp, whose other tests' corpora discovery found (the 2026-12-25 full suite)
+    root = corpus
     refs = [r for r in SOURCE.discover(DiscoverState(corpus_root=root)) if r.scope == "document"
             and r.error is None]
     assert refs

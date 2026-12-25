@@ -1,0 +1,31 @@
+# The measures after an ungraceful reset (docs/notes/ungraceful-reset.md).
+# Installed as /root/reset-guard/reset-guard.toml; this copy is the node's as of 2026-12-25.
+log   = "/root/measure/reset-guard.log"
+state = "/root/reset-guard/state.json"
+# commands given the one-line summary as their last argument, e.g. a TrueNAS alert
+notify = []
+
+# The operator, 2026-12-25: "In our case we make a scrub of ssd3 and we restore from last
+# backup what's corrupted. Anyway no backup is deleted after an ungraceful reset before the
+# scrub and the possible restore are completed."
+[[pool]]
+name    = "ssd3"
+scrub   = true
+backup  = "tank/backup/ssd3"
+restore = "unchanged"     # "unchanged" | "ask" | "off"
+# run before and after the scrub, e.g. the node to acquire-only and back (the operator's
+# to set: a scrub beside heavy writes issued ~1 % of the time, München 2026-12-25)
+before_scrub = []
+after_scrub  = []
+
+[[pool]]
+name    = "ssd4"
+scrub   = false
+backup  = "tank/backup/ssd4"
+restore = "ask"
+
+[[pool]]
+name    = "ssd5"
+scrub   = false
+backup  = "tank/backup/ssd5"
+restore = "ask"
