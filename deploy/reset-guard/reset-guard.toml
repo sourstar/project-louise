@@ -13,6 +13,10 @@ name    = "ssd3"
 scrub   = true
 backup  = "tank/backup/ssd3"
 restore = "unchanged"     # "unchanged" | "ask" | "off"
+# run before and after the scrub, e.g. the node to acquire-only and back (the operator's
+# to set: a scrub beside heavy writes issued ~1 % of the time, München 2026-12-25)
+before_scrub = []
+after_scrub  = []
 
 [[pool]]
 name    = "ssd4"

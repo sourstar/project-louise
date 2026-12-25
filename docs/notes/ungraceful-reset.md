@@ -70,7 +70,7 @@ detecting, so it is evidence, not the test. An ACPI or EFI reset-reason register
      replication or snapshot tasks is changed.
    - The unit runs `After=` the pools are imported and `Before=` the middleware's scheduled tasks can
      have run. Retention runs only on its schedule, but it is the hold, not the timing, that protects.
-2. **SCRUB.** `zpool scrub <pool>` for each named pool, then `zpool wait -t scrub <pool>`. They run one
+2. **SCRUB, after the frees.** First `zpool wait -t free <pool>`, said with the GiB still being freed: München, 2026-12-25, saw ssd3's scrub stall ~1.5 h at 14.1 GB issued while the async frees of a 255 GB deletion and the Met's writes took every txg (70–80 s each); once `freeing` was 0 and the writes stopped it moved 20 GB/min. Then the pool's `before_scrub` commands (the node to acquire-only, as the operator sets it; empty by default), `zpool scrub <pool>`, `zpool wait -t scrub <pool>`, and its `after_scrub` commands whatever ended the scrub. The rate (GB/min of the pool's allocation) goes in the log. They run one
    after the other: a scrub reads every block, and two at once fight for the same controller.
 3. **LIST.** The permanent errors come from `zpool status -v <pool>`. The scrub's counts and its time go
    in the report.

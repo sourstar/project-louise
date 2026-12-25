@@ -198,7 +198,7 @@ class Guard:
             rec = pools.setdefault(name, {"scrub": "pending" if p.get("scrub") else "skipped"})
             if rec["scrub"] == "pending":
                 self.save(st)
-                rec["scrub"] = self.scrub(name)
+                rec["scrub"] = self.scrub(name, p)
                 self.log(f"scrub {name}: {rec['scrub']}")
                 if rec["scrub"] != "done":
                     b["failed"].append(f"scrub {name}: {rec['scrub']}")
@@ -224,17 +224,57 @@ class Guard:
         self.close_if_done(st, b)
         return 0
 
-    def scrub(self, pool: str) -> str:
-        rc, out = self.run(["zpool", "scrub", pool])
-        if rc != 0 and "currently scrubbing" not in out:
-            return f"failed to start: {out.strip()[:200]}"
-        rc, out = self.run(["zpool", "wait", "-t", "scrub", pool])
-        if rc != 0:
-            return f"wait failed: {out.strip()[:200]}"
+    def _freeing(self, pool: str) -> int | None:
+        rc, out = self.run(["zpool", "get", "-Hp", "-o", "value", "freeing", pool])
+        try:
+            return int(out.strip()) if rc == 0 else None
+        except ValueError:
+            return None
+
+    def _commands(self, pool: str, which: str, cmds: list) -> None:
+        for cmd in cmds:
+            argv = cmd.split() if isinstance(cmd, str) else list(cmd)
+            rc, out = self.run(argv)
+            self.log(f"scrub {pool}: {which} {' '.join(argv)!r} → {rc}" + (f": {out.strip()[:200]}" if rc else ""))
+
+    def scrub(self, pool: str, p: dict | None = None) -> str:
+        """THE FREES FIRST (München, 2026-12-25: ssd3's scrub stalled ~1.5 h at
+        14.1 GB issued while the async frees of a 255 GB deletion took every
+        txg, 70–80 s each under the Met's writes; once `freeing` was 0 and the
+        writes stopped it moved 20 GB/min). ZFS's own `zpool wait -t free`
+        waits for them; `before_scrub` / `after_scrub` (the pool's TOML)
+        quiet the node's writers while it runs, as the operator sets them."""
+        p = p or {}
+        freeing = self._freeing(pool)
+        if freeing:
+            self.log(f"scrub {pool}: {freeing / 2 ** 30:.1f} GiB still being freed: the scrub waits for it")
+            rc, out = self.run(["zpool", "wait", "-t", "free", pool])
+            if rc != 0:
+                self.log(f"scrub {pool}: the wait for frees failed ({out.strip()[:200]}): scrubbing anyway")
+        self._commands(pool, "before", p.get("before_scrub", []))
+        t0 = time.monotonic()
+        try:
+            rc, out = self.run(["zpool", "scrub", pool])
+            if rc != 0 and "currently scrubbing" not in out:
+                return f"failed to start: {out.strip()[:200]}"
+            rc, out = self.run(["zpool", "wait", "-t", "scrub", pool])
+            if rc != 0:
+                return f"wait failed: {out.strip()[:200]}"
+        finally:
+            self._commands(pool, "after", p.get("after_scrub", []))
         rc, out = self.run(["zpool", "status", pool])
         if "scrub canceled" in out:
             return "canceled"
-        return "done" if re.search(r"scrub repaired .* with \d+ errors", out) else "unknown end"
+        if not re.search(r"scrub repaired .* with \d+ errors", out):
+            return "unknown end"
+        rc, alloc = self.run(["zpool", "get", "-Hp", "-o", "value", "allocated", pool])
+        secs = max(time.monotonic() - t0, 1e-9)
+        try:
+            self.log(f"scrub {pool}: {int(alloc.strip()) / 1e9:.0f} GB in {secs / 60:.1f} min, "
+                     f"{int(alloc.strip()) / 1e9 / (secs / 60):.1f} GB/min")
+        except ValueError:
+            pass
+        return "done"
 
     def permanent_errors(self, pool: str) -> list[str]:
         rc, out = self.run(["zpool", "status", "-v", pool])
