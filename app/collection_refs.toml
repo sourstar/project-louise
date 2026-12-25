@@ -407,11 +407,11 @@ test = ["tests/test_shelf.py::test_a_forget_takes_a_begun_move_s_record_with_the
 
 [[ref]]
 name = "shelf mover's word"
-where = "LOUISE_ROOT/state/shelf/<name>.back and <name>.said"
-what = "the worker's mover's record that the collection is owed its way back online — while it stands the collection is kept: not searched, nothing fetched or processed for it — and the mover's last word on it, a deferral or an error (app/hold/shelf_mover.py)"
+where = "LOUISE_ROOT/state/shelf/<name>.back, <name>.said and <name>.handed"
+what = "the worker's mover's record that the collection is owed its way back online — while it stands the collection is kept: not searched, nothing fetched or processed for it — the mover's last word on it, a deferral or an error, and the journal of the text index it handed to the sister who read it at shelving, kept until it reads hers again (app/hold/shelf_mover.py)"
 writer = "app/hold/shelf_mover.py"
 by = ["name"]
-files = ["state/shelf/<name>.back", "state/shelf/<name>.said"]
+files = ["state/shelf/<name>.back", "state/shelf/<name>.said", "state/shelf/<name>.handed"]
 named_under = "app.hold.shelf_mover:named"
 [ref.rename]
 does = "move"

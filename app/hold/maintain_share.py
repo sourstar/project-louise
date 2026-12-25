@@ -51,7 +51,9 @@ def amendments_source(collection) -> Path | None:
     from ..engines import validity
     for p in parse_share.group(collection).sources:
         try:
-            if validity.amendments_current(text_index.writer_connection(Path(p))):
+            with text_index.writer_reading(Path(p)) as wcon:     # one check, closed after it
+                current = validity.amendments_current(wcon)
+            if current:
                 return Path(p)
         except sqlite3.Error:
             continue                      # a sister's manifest that cannot be read gives nothing
@@ -96,7 +98,6 @@ def copy_amendments(con, collection, source: Path, *,
     stale_only = validity.amendments_version(con) >= validity.AMENDMENTS_STALE_ONLY_FROM
     stale = validity.stale_versions(con)
     day = validity.today(collection)
-    wcon = text_index.writer_connection(Path(source))
     copied = reset = windows = 0
     while not should_stop():
         cursor = str(db.get_control(con, AMENDMENTS_COPY_KEY, "") or "")
@@ -118,17 +119,20 @@ def copy_amendments(con, collection, source: Path, *,
             return {"copied": copied, "reset": reset, "windows": windows, "done": True}
         mine = _rows(con, uids)
         plan: dict[str, tuple[tuple, list]] = {}
-        wcon.execute("BEGIN")             # one read state of the sister: a row and its statements together
-        try:
-            for u in uids:
-                m = mine.get(u)
-                w = wcon.execute(_W_REC, (u,)).fetchone()
-                if m is None or w is None or not w["rdf_done"] or w["error"] is not None \
-                        or not text_index.same_record(m, w):
-                    continue
-                plan[u] = (tuple(m), [tuple(r) for r in wcon.execute(_W_AMENDS, (u,))])
-        finally:
-            wcon.commit()
+        # one window, one connection on the sister's manifest, closed with it
+        # (`text_index.writer_reading`: nothing of hers stays open between units)
+        with text_index.writer_reading(Path(source)) as wcon:
+            wcon.execute("BEGIN")         # one read state of the sister: a row and its statements together
+            try:
+                for u in uids:
+                    m = mine.get(u)
+                    w = wcon.execute(_W_REC, (u,)).fetchone()
+                    if m is None or w is None or not w["rdf_done"] or w["error"] is not None \
+                            or not text_index.same_record(m, w):
+                        continue
+                    plan[u] = (tuple(m), [tuple(r) for r in wcon.execute(_W_AMENDS, (u,))])
+            finally:
+                wcon.commit()
         con.execute("BEGIN IMMEDIATE")
         try:
             now = _rows(con, list(plan))

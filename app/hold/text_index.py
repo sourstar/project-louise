@@ -59,6 +59,7 @@ the node).
 from __future__ import annotations
 
 import collections as _collections
+import contextlib
 import hashlib
 import json
 import os
@@ -68,7 +69,7 @@ import threading
 import time
 from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Iterator
 
 from app.store import collection_files as cf, sister_queries as _sq
 
@@ -704,12 +705,23 @@ def parse_split(sources: Iterable[Path], rows: list) -> tuple[list[tuple[Any, An
         return [], []
     if not sources:
         return [], [r["uid"] for r in rows]
+    with contextlib.ExitStack() as stack:
+        return _parse_split(_readings(stack, sources), rows)
+
+
+def _readings(stack: contextlib.ExitStack, sources: list[Path]) -> list[tuple[Path, sqlite3.Connection]]:
+    """`(manifest, connection)` for each source that opens, each closed with
+    `stack` (`writer_reading`): one that cannot be read gives nothing."""
     cons = []
     for p in sources:
         try:
-            cons.append((p, writer_connection(p)))
+            cons.append((p, stack.enter_context(writer_reading(p))))
         except sqlite3.Error:
             continue
+    return cons
+
+
+def _parse_split(cons: list, rows: list) -> tuple[list[tuple[Any, Any, Path]], list[str]]:
     if not cons:
         return [], []                  # nobody readable: a doubt waits, never parses twice
     plan, orphans = [], []
@@ -784,19 +796,15 @@ def parse_plan(sources: Iterable[Path], rows: list) -> list[tuple[Any, Any, Path
     if not rows or not sources:
         return []
     plan = []
-    cons = []
-    for p in sources:
-        try:
-            cons.append((p, writer_connection(p)))
-        except sqlite3.Error:
-            continue                   # a sister's manifest that cannot be read gives nothing
-    for row in rows:
-        for p, wcon in cons:
-            w = wcon.execute(_W_PARSE, (row["uid"],)).fetchone()
-            if w is None or not w["rdf_done"] or w["error"] is not None or not same_record(row, w):
-                continue
-            plan.append((row, w, p))
-            break
+    with contextlib.ExitStack() as stack:
+        cons = _readings(stack, sources)   # a sister's manifest that cannot be read gives nothing
+        for row in rows:
+            for p, wcon in cons:
+                w = wcon.execute(_W_PARSE, (row["uid"],)).fetchone()
+                if w is None or not w["rdf_done"] or w["error"] is not None or not same_record(row, w):
+                    continue
+                plan.append((row, w, p))
+                break
     return plan
 
 
@@ -807,7 +815,11 @@ def issues_of(source: Path | None, uids: list[str], checked: Iterable[str]) -> d
     if source is None or not uids:
         return out
     scope = frozenset(checked)
-    wcon = writer_connection(Path(source))
+    with writer_reading(Path(source)) as wcon:
+        return _issues(wcon, out, uids, scope)
+
+
+def _issues(wcon, out: dict, uids: list[str], scope: frozenset) -> dict[str, list[tuple[str, str]]]:
     for k in range(0, len(uids), 500):
         part = uids[k:k + 500]
         try:
@@ -830,7 +842,11 @@ def validity_of(source: Path, uid: str) -> dict[str, Any] | None:
     manifest's declaration. None where she holds no version for it (her parse
     stated no start): then `validity.forget`, as a parse would. Four
     primary-key or indexed reads."""
-    wcon = writer_connection(Path(source))
+    with writer_reading(Path(source)) as wcon:
+        return _validity(wcon, uid)
+
+
+def _validity(wcon, uid: str) -> dict[str, Any] | None:
     try:
         v = wcon.execute("SELECT work, valid_from, has_text, in_force, start_basis FROM validity "
                          "WHERE uid=?", (uid,)).fetchone()
@@ -874,30 +890,34 @@ _COPY = ("UPDATE documents SET fts_done=1, fts_version=?, entity_version=?, chun
          "updated_at=? WHERE rowid=? AND +uid=? AND content_hash IS ? AND txt_hash IS ? "
          "AND path IS ? AND mtime IS ? AND size IS ? AND error IS NULL")
 
-_wcons = threading.local()
-
-
-def writer_connection(path: Path) -> sqlite3.Connection:
-    """A read-only connection on the writer's manifest, one per thread."""
-    got = getattr(_wcons, "by", None)
-    if got is None:
-        got = _wcons.by = {}
-    con = got.get(str(path))
-    if con is None:
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30,
-                              check_same_thread=False)
-        con.row_factory = sqlite3.Row
-        got[str(path)] = con
+def _open_reading(path) -> sqlite3.Connection:
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+    con.row_factory = sqlite3.Row
     return con
 
 
+@contextlib.contextmanager
+def writer_reading(path) -> Iterator[sqlite3.Connection]:
+    """A READ-ONLY connection on a sister's manifest for ONE UNIT OF WORK (a
+    COPY_BATCH, a parse plan, a check), closed when the unit ends
+    (architecture, 2026-12-25, on the hand-over at shelving: "make the
+    writer's connections per unit of work"). The connections used to be
+    cached per thread and never closed: an idle reader's thread held her
+    writer's manifest open for the life of the worker, so the shelf mover's
+    `open_here` would wait on it for ever once the writer went offline, and
+    closing it from another thread is unsafe (sqlite3 makes no close safe
+    while another thread steps a statement). An open costs ~0.1 ms (measured
+    in the commit), against a unit of hundreds of rows."""
+    con = _open_reading(path)
+    try:
+        yield con
+    finally:
+        con.close()
+
+
 def close_writer_connections() -> None:
-    for con in (getattr(_wcons, "by", None) or {}).values():
-        try:
-            con.close()
-        except sqlite3.Error:
-            pass
-    _wcons.by = {}
+    """Nothing is cached any more (`writer_reading`); kept for the tests
+    that called it between cases."""
 
 
 def pending_rows(con, collection, *, fts_version: int, entity_version: int) -> tuple[list, bool]:
@@ -944,17 +964,17 @@ def copy_marks(con, collection, r: Role, rows: list, *, now: int | None = None,
     genesis demand). Returns the rows copied."""
     if not rows or r.writer_manifest is None:
         return []
-    wcon = writer_connection(r.writer_manifest)
     plan = []
-    for row in rows:
-        w = wcon.execute(_W_ROW, (row["uid"],)).fetchone()
-        if w is None or not w["fts_done"] or not same_record(row, w) or same_marks(row, w):
-            continue
-        plan.append((row, w))
-    if not plan:
-        return []
+    with writer_reading(r.writer_manifest) as wcon:     # one unit: read, then closed
+        for row in rows:
+            w = wcon.execute(_W_ROW, (row["uid"],)).fetchone()
+            if w is None or not w["fts_done"] or not same_record(row, w) or same_marks(row, w):
+                continue
+            plan.append((row, w))
+        if not plan:
+            return []
+        tags = tags_of(wcon, [row["uid"] for row, _ in plan])
     from ..engines import entities
-    tags = tags_of(wcon, [row["uid"] for row, _ in plan])
     now = int(time.time()) if now is None else now
     copied: list = []
     own = not con.in_transaction
@@ -1165,6 +1185,24 @@ def unshare(root: Path, name: str, log: Callable[[str], None] = print) -> dict[s
             f"reset; the worker indexes it again")
     log(f"text index: {says}")
     return {"collection": name, "unshared": True, "was": pl["dir"], "reset": reset, "says": says}
+
+
+def unshare_to_own(root: Path, name: str, log: Callable[[str], None] = print) -> dict[str, Any]:
+    """`name`, which handed its index over at shelving (app/hold/shelf_mover.py)
+    and comes back with no served sister of its index identity to read: an
+    EMPTY `<name>/index` of its own, every fts mark reset, said — the worker
+    indexes it again. Its marks named the index it gave away. The caller
+    holds its lock (the mover's)."""
+    root = Path(root)
+    reset = _reset_all(_manifest(root, name))
+    own = cf.at(root / name, "index")
+    own.mkdir(parents=True, exist_ok=True)
+    placement_file(root, name).unlink(missing_ok=True)
+    invalidate()
+    says = (f"no served sister holds the text index it handed over at shelving: an index of its own, its "
+            f"{reset} indexed document(s) reset; the worker indexes it again")
+    log(f"text index: {says}")
+    return {"collection": name, "own": True, "reset": reset, "says": says}
 
 
 def hand_over(root: Path, name: str, *, dry_run: bool = False) -> dict[str, Any] | None:

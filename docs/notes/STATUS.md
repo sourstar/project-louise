@@ -18,6 +18,20 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-25
+
+- **SHELVING A WRITER HANDS ITS TEXT INDEX TO THE ONE SISTER WHO READS IT** (operator, 2026-12-25,
+  A; a3775222, docs/notes/sister-shared-index.md "HANDED OVER AT SHELVING"). gutenberg's shelving
+  was refused because gutenberg-nemo reads its index. Now the shelf mover renames the index's
+  language groups into the reader's folder, and from then on she writes them. Coming back online,
+  gutenberg reads hers again. Two readers or a lock still refuse. Counted on München's node before
+  the deploy: 18 groups move (`_catalog` stays). Her 59 languages map onto exactly those 18 through
+  `fts.group_for`, so 0 marks are reset at the hand-over, and 0 of 79,866 documents at the unshelve.
+  `LOUISE_ARCHIVE_ROOT` is unset, so the folder stays and only the index moves. Text-index reads
+  now open one read-only connection per use (open+query p50 0.28 ms, p95 0.38 ms on an
+  80,000-document manifest) instead of a thread-local cache, which held files open and deferred
+  every move. Full suite: 18,825 passed, 82 skipped (1 h 40 min). tests/test_shelf_hand_over.py.
+
 ### 2026-12-20
 
 - **A STREAMED ANSWER NOW ASKS FOR THE SERVER'S COUNT (`stream_options.include_usage`).** München,

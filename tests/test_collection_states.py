@@ -97,17 +97,21 @@ def test_an_offline_file_changes_only_by_its_state_lock_name_and_seeding(node): 
 
 
 def test_going_offline_asks_the_lock_s_refusals(node, monkeypatch):  # noqa: F811
-    """Offline, the writer of a sister's text index stops indexing for her:
-    refused, nothing written, in the words of the act asked."""
+    """Offline, the writer of TWO sisters' text index would stop indexing for
+    one of them: refused, nothing written, in the words of the act asked. ONE
+    reader is no refusal since 2026-12-25 (operator, "A"): the worker's mover
+    hands her the index (tests/test_shelf_hand_over.py)."""
     from app.hold import text_index
     _, path, write = node
     write()
     before = path.read_text(encoding="utf-8")
-    monkeypatch.setattr(text_index, "readers", lambda root, name: ["gutenberg-nemo"])
+    monkeypatch.setattr(text_index, "readers", lambda root, name: ["gutenberg-nemo", "gutenberg-qi"])
     with pytest.raises(collection_lock.LockRefused, match="Offline, gutenberg would stop indexing") as e:
         collection_lock.set_state("gutenberg", "shelved")
-    assert "take gutenberg-nemo offline as well" in str(e.value)
+    assert "take gutenberg-nemo, gutenberg-qi offline as well" in str(e.value)
     assert path.read_text(encoding="utf-8") == before
+    monkeypatch.setattr(text_index, "readers", lambda root, name: ["gutenberg-nemo"])
+    assert collection_lock.set_state("gutenberg", "shelved", dry_run=True)["dry_run"]
 
 
 def test_coming_online_is_refused_while_its_index_writer_is_offline(node, monkeypatch):  # noqa: F811

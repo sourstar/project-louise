@@ -123,6 +123,17 @@ def _said_path(root, name: str) -> Path:
     return shelf._state_dir(root) / f"{name}.said"
 
 
+def _handed(root, name: str) -> Path:
+    """The mover's journal of a TEXT INDEX HANDED OVER at shelving (operator,
+    2026-12-25, "A"; architecture's verdict the same day): written durable
+    before the first group is renamed, `done` once the sister writes it, and
+    removed once the collection, back online, reads hers (`_take_back_index`).
+    While it stands with the file saying an online state, the collection is
+    coming back (`coming_back`): served before it reads her index, it would
+    show marks for an index it no longer holds."""
+    return shelf._state_dir(root) / f"{name}.handed"
+
+
 def said(root, name: str) -> dict[str, Any] | None:
     """The mover's last word on `name` — a deferral or an error — while it
     stands: `{"at", "says"}`, or None."""
@@ -153,7 +164,7 @@ def _unsay(root, name: str) -> None:
 def named(root, name: str) -> list[str]:
     """What the mover keeps by the name `name`, while it is there — this
     row's reader for app/collection_refs.toml."""
-    return [str(p) for p in (_back(root, name), _said_path(root, name)) if p.exists()]
+    return [str(p) for p in (_back(root, name), _said_path(root, name), _handed(root, name)) if p.exists()]
 
 
 def forget(root, name: str) -> list[str]:
@@ -166,7 +177,7 @@ def forget(root, name: str) -> list[str]:
     one's word; its error held the new one's move back for an hour. The
     files removed. Never raises on a file that is not there."""
     out = []
-    for p in (_back(root, name), _said_path(root, name)):
+    for p in (_back(root, name), _said_path(root, name), _handed(root, name)):
         if p.exists():
             p.unlink(missing_ok=True)
             out.append(str(p))
@@ -182,7 +193,8 @@ def renamed(root, old: str, new: str) -> list[str]:
     its place, and the old name's record waited for a collection made later
     under it. Idempotent: a rerun finds them moved. The files moved."""
     out = []
-    for was, now in ((_back(root, old), _back(root, new)), (_said_path(root, old), _said_path(root, new))):
+    for was, now in ((_back(root, old), _back(root, new)), (_said_path(root, old), _said_path(root, new)),
+                     (_handed(root, old), _handed(root, new))):
         if was.exists():
             os.replace(was, now)
             out.append(str(now))
@@ -195,10 +207,11 @@ def renamed(root, old: str, new: str) -> list[str]:
 
 def coming_back(root, name: str) -> bool:
     """Is `name`, its file saying an online state, still on its way back —
-    its folder on the archive root, a move of it begun, or its vector table
-    owed its place (`_back`)? Three stats; the caller reads the state."""
-    return (_back(root, name).exists() or shelf.begun(root, name) is not None
-            or shelf.where(root, name) == shelf.ARCHIVE)
+    its folder on the archive root, a move of it begun, its vector table
+    owed its place (`_back`), or the text index it handed over at shelving
+    not yet read again (`_handed`)? Four stats; the caller reads the state."""
+    return (_back(root, name).exists() or _handed(root, name).exists()
+            or shelf.begun(root, name) is not None or shelf.where(root, name) == shelf.ARCHIVE)
 
 
 def _prune_owed(root, name: str) -> bool:
@@ -217,11 +230,120 @@ def needs(root, name: str, state: str | None) -> bool:
         return False
     if state not in collections_mod.OFFLINE_STATES:
         return coming_back(root, name)
-    if shelf.begun(root, name) is not None or _back(root, name).exists():
+    if shelf.begun(root, name) is not None or _back(root, name).exists() or _index_owed(root, name):
         return True
     if state == "boxed" and _prune_owed(root, name):
         return True
     return shelf.archive_root() is not None and shelf.where(root, name) != shelf.ARCHIVE
+
+
+def _index_owed(root, name: str) -> bool:
+    """Does offline `name` still owe its text index to the sister who reads
+    it — a hand-over not begun with a reader there, or one begun and not
+    done?"""
+    from . import text_index
+    rec = _read_handed(root, name)
+    if rec is not None:
+        return not rec.get("done")
+    # ONE reader: two are refused before the state is written
+    # (`collection_lock.why_not_lock`), and an index handed to one of them
+    # would leave the other reading a folder nobody writes; offline by
+    # another way, they read it where it is, through its link
+    return len(text_index.readers(root, name)) == 1
+
+
+def _read_handed(root, name: str) -> dict[str, Any] | None:
+    try:
+        got = json.loads(_handed(root, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def _write_handed(root, name: str, rec: dict[str, Any]) -> None:
+    """Durable: written, fsynced, renamed, its directory fsynced — so a crash
+    after it finds the journal (architecture's condition 1)."""
+    p = _handed(root, name)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".handed-tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(rec, sort_keys=True))
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, p)
+    fd = os.open(p.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _hand_index(root: Path, name: str, say) -> dict[str, Any]:
+    """`name`, going offline, HANDS ITS TEXT INDEX to the one sister who
+    reads it (operator, 2026-12-25, "A"): its language groups RENAMED into
+    `<her>/index` and her placement dropped — she writes it from now on, her
+    marks already its writer's (`text_index.hand_over`, the forget's own act;
+    nothing copied, nothing indexed again: RULE 1). Journalled: the record
+    durable before the first rename, `done` after the last; a run cut at any
+    point does it again from the record (hand_over skips a group already
+    moved). Two readers are refused before the state is written
+    (`collection_lock.why_not_lock`)."""
+    from . import text_index
+    from ..store import collection_files as cf, fts
+    own = cf.at(root / name, "index")
+    rec = _read_handed(root, name)
+    if rec is None:
+        rs = text_index.readers(root, name)
+        rec = {"to": rs[0] if rs else None, "groups": [g.name for g in text_index.group_dirs(own)],
+               "began": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "done": False}
+        _write_handed(root, name, rec)
+    fts.release_under(own)                      # this process's writers let go first (the tantivy lock)
+    got = text_index.hand_over(root, name) or {}
+    rec = {**rec, "done": True, "reset": got.get("reset", 0)}
+    _write_handed(root, name, rec)
+    fts.forget_missing()
+    text_index.invalidate()
+    say(f"[shelf] {name}: its text index ({len(rec['groups'])} language group(s)) handed to {rec['to']}, who "
+        f"writes it from now on" + (f"; {got['says']}" if got.get("says") else ""))
+    return rec
+
+
+def _served_or_kept(name: str):
+    from ..engines import collections as collections_mod
+    served = collections_mod.load_all(skip_unreadable=True)[0]
+    me = next((c for c in [*served, *collections_mod.load_locked()] if c.name == name), None)
+    return served, me
+
+
+def _take_back_index(root: Path, name: str, say) -> dict[str, Any]:
+    """`name`, back online, READS the index it handed over: the sister it
+    went to, while she is served with the same index identity (else any
+    served sister with that identity whose index holds groups,
+    `text_index.same_index_held`: a rename of her meanwhile does not lose
+    it), by the static share's own act (`text_index.share`: her marks
+    reconciled — only the documents that differ are reset — and the
+    placement written). THE WRITER STAYS WITH HER (architecture, 2026-12-25,
+    "sticky"): handing it back would rename the groups again for nothing.
+    With no such sister: an index of its own, empty, every mark reset, said —
+    the worker indexes it again. Repeatable: the record is removed last."""
+    from . import text_index
+    rec = _read_handed(root, name) or {}
+    served, me = _served_or_kept(name)
+    ident = text_index.identity(me) if me is not None else None
+    by_name = {c.name: c for c in served}
+    to = rec.get("to")
+    sister = to if (to in by_name and ident is not None and text_index.identity(by_name[to]) == ident) else None
+    if sister is None and me is not None and ident is not None:
+        others = text_index.same_index_held(me, served)
+        sister = others[0] if others else None
+    if sister is not None:
+        rel = text_index.share(root, sister, name, ident, log=lambda m: say(f"[shelf] {name}: {m}"))
+        out = {"reads": rel}
+    else:
+        out = text_index.unshare_to_own(root, name, log=lambda m: say(f"[shelf] {name}: {m}"))
+    _handed(root, name).unlink(missing_ok=True)
+    text_index.invalidate()
+    return out
 
 
 def open_here(folder: Path) -> list[str]:
@@ -360,7 +482,7 @@ def converge(root, name: str, state: str | None, *, stop: threading.Event, log: 
     if not (base.exists() or base.is_symlink()):
         return {"collection": name, "nothing": "no folder"}
     offline = state in collections_mod.OFFLINE_STATES
-    if offline and not (shelf.begun(root, name) or _back(root, name).exists()
+    if offline and not (shelf.begun(root, name) or _back(root, name).exists() or _index_owed(root, name)
                         or (state == "boxed" and _prune_owed(root, name))):
         # only the move out is owed: asked first with nothing taken, so a
         # missing mount or a full archive root costs a listing a beat, never
@@ -419,6 +541,18 @@ def _out(root: Path, name: str, state: str, until: _Until, say, threads) -> dict
     """Offline: a begun move back given up or finished, a box's prune, the
     folder to the archive root."""
     out: dict[str, Any] = {"collection": name, "state": state}
+    if _index_owed(root, name):
+        # THE TEXT INDEX FIRST, before a prune or a byte copied: her index is
+        # never pruned with a box nor copied to the archive root
+        out["text_index"] = _hand_index(root, name, say)
+        held = open_here(root / name)
+        if held:
+            # a unit of her reading that opened this manifest before the
+            # hand-over ends within the unit (`text_index.writer_reading`):
+            # the move goes on at the next beat, said
+            _say(root, name, f"its text index is handed to {out['text_index'].get('to')}; its folder's "
+                             f"move waits for a unit of hers still reading its manifest", say)
+            return {**out, "deferred": "open here", "open": held}
     b = shelf.begun(root, name)
     if b and b.get("to") == shelf.DATA:
         if shelf.switched(root, name):
@@ -480,6 +614,8 @@ def _in(root: Path, name: str, state: str | None, until: _Until, say, threads) -
         out["table"] = got
         if got.get("interrupted"):
             return {**out, "interrupted": True}
+    if _handed(root, name).exists():
+        out["text_index"] = _take_back_index(root, name, say)
     bp.unlink(missing_ok=True)
     say(f"[shelf] {name}: back online ({state or 'ready'}), served from the worker's next round")
     return out
