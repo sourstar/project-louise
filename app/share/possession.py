@@ -406,26 +406,43 @@ def holding(root: Path, name: str, codex, con, uid: str, native_id) -> "tuple[Po
     return None
 
 
-def part_records(root: Path, name: str, snapshot, shard) -> list[tuple[str, str]]:
-    """(uid, content_hash) of a part's records, read once per part ROOT."""
+def part_records(root: Path, name: str, snapshot, shard, *, also: tuple[str, ...] = ()) -> list[tuple[str, str]]:
+    """(uid, content_hash) of a part's records, read once per part ROOT. A
+    sister's list for the same root (`also`: her name) is the same list — the
+    root is the part's content address — and is taken before the part is
+    read (02 §2.7: sisters share what they can)."""
     from app.hold import land as landing
-    p = _share_dir(root, name) / PARTS / f"{str(shard.root).split(':')[-1]}.json"
-    try:
-        return [tuple(x) for x in json.loads(p.read_bytes())]
-    except (OSError, ValueError):
-        pass
+    leaf = f"{str(shard.root).split(':')[-1]}.json"
+    p = _share_dir(root, name) / PARTS / leaf
+    for q in (p, *(_share_dir(root, s) / PARTS / leaf for s in also)):
+        try:
+            got = [tuple(x) for x in json.loads(q.read_bytes())]
+        except (OSError, ValueError):
+            continue
+        if q != p:
+            try:
+                _keep(p, got)             # hers from now on: a sister's forget does not take it
+            except OSError:
+                pass
+        return got
     # STREAMED (2026-11-08): two fields a record are kept, so the part's
     # records are never all held at once — a wikipedia part decoded whole is
     # thousands of full texts, for each part asked while its file is missing
     got = [(r["uid"], r.get("content_hash")) for r in
            landing.records_for(Path(root), name, snapshot, f"{shard.slice}/{shard.n:05d}", None,
                                stream=True)]
+    _keep(p, got)
+    return got
+
+
+def _keep(p: Path, got: list) -> None:
+    """A part's list written at `p`. A temp file of its OWN
+    (tempfile.mkstemp): the worker's round and a CLI `hold vectors show`
+    fill the same missing entry at once, and one shared `.json.tmp` let the
+    second rename find nothing — the exception sent `counting.view_kwargs`
+    to its row-count fallback, 114,154 of 10.47 M covered for one call
+    (Perugia, 2026-10-25)."""
     p.parent.mkdir(parents=True, exist_ok=True)
-    # a temp file of its OWN (tempfile.mkstemp): the worker's round and a CLI
-    # `hold vectors show` fill the same missing entry at once, and one shared
-    # `.json.tmp` let the second rename find nothing — the exception sent
-    # `counting.view_kwargs` to its row-count fallback, 114,154 of 10.47 M
-    # covered for one call (Perugia, 2026-10-25)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{p.name}.")
     try:
         with os.fdopen(fd, "wb") as f:
@@ -434,7 +451,6 @@ def part_records(root: Path, name: str, snapshot, shard) -> list[tuple[str, str]
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
-    return got
 
 
 def explain_part(root: Path, name: str, codex, con, part: str, snapshot=None) -> dict[str, Any]:
@@ -735,14 +751,50 @@ def record_hash_of(root: Path, name: str, held: "Possession", uid: str) -> str |
     return None
 
 
+class _BundleVectors:
+    """chunk_id -> vector of one bundle, kept as its Arrow column.
+
+    A vector becomes a Python list only when it is asked for
+    (`Array[i].as_py()`, the same element `to_pylist` makes, so the values are
+    the same floats). THE WHOLE BUNDLE AS LISTS HELD THE GIL FOR SECONDS
+    (München's py-spy, 2026-12-24, worker pid 1090132): 3,707 of 5,226 GIL
+    samples over 120 s were here, 3,556 of them at `to_pylist()` of the vector
+    column (rows x dim Python floats in one C call), and 151 at the eviction
+    that freed them. Every thread of the worker stood still meanwhile; the
+    card record lost ~40 % of its seconds in 6 s holes, and the other streams
+    could not submit to the encoder. A document asks a few of its chunks; the
+    rest of the bundle never needs to be Python objects.
+
+    Standard: Arrow's own columnar access, one row at a time. The whole
+    alternative, `to_numpy` of a fixed-size list, would give numpy floats
+    where the writer has always been given Python lists."""
+
+    __slots__ = ("_index", "_vectors")
+
+    def __init__(self, ids: list, vectors) -> None:
+        # the last row of a chunk_id wins, as `dict(zip(ids, vecs))` did
+        self._index = {cid: i for i, cid in enumerate(ids)}
+        self._vectors = vectors
+
+    def get(self, cid, default=None):
+        i = self._index.get(cid)
+        return default if i is None else self._vectors[i].as_py()
+
+    def __len__(self) -> int:
+        return len(self._index)
+
+    def __contains__(self, cid) -> bool:
+        return cid in self._index
+
+
 #: the vectors of the last bundles read, by bundle id (documents come part by
 #: part, so a part's bundle is read once for its documents, not once each)
-_vectors_cache: dict[str, dict[str, Any]] = {}
+_vectors_cache: dict[str, "_BundleVectors"] = {}
 _VECTORS_KEEP = 2
 _vectors_lock = threading.Lock()
 
 
-def _bundle_vectors(root: Path, name: str, codex, shard: str, bundle_id: str) -> dict[str, Any] | None:
+def _bundle_vectors(root: Path, name: str, codex, shard: str, bundle_id: str) -> "_BundleVectors | None":
     """chunk_id -> vector of one held bundle (challenge rows left out);
     None when its files do not read."""
     hit = _vectors_cache.get(bundle_id)
@@ -754,7 +806,7 @@ def _bundle_vectors(root: Path, name: str, codex, shard: str, bundle_id: str) ->
                        lambda: _read_bundle_vectors(root, name, codex, shard, bundle_id))
 
 
-def _read_bundle_vectors(root: Path, name: str, codex, shard: str, bundle_id: str) -> dict[str, Any] | None:
+def _read_bundle_vectors(root: Path, name: str, codex, shard: str, bundle_id: str) -> "_BundleVectors | None":
     hit = _vectors_cache.get(bundle_id)
     if hit is not None:
         return hit
@@ -765,11 +817,11 @@ def _read_bundle_vectors(root: Path, name: str, codex, shard: str, bundle_id: st
         header = json.loads((d / "header.json").read_bytes())
         n = int((header.get("challenge") or {}).get("n") or 0)
         t = pq.read_table(d / "vectors.parquet", columns=["chunk_id", "vector"])
-        ids = t.column("chunk_id").to_pylist()[n:]
-        vecs = t.column("vector").to_pylist()[n:]
+        ids = t.column("chunk_id").slice(n).to_pylist()
+        vecs = t.column("vector").slice(n).combine_chunks()
     except Exception:   # noqa: BLE001 — not here, or not a bundle: nothing reused from it
         return None
-    got = dict(zip(ids, vecs))
+    got = _BundleVectors(ids, vecs)
     with _vectors_lock:                  # two bundles' readers evict at once
         while len(_vectors_cache) >= _VECTORS_KEEP:
             _vectors_cache.pop(next(iter(_vectors_cache)))

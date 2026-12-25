@@ -58,6 +58,9 @@ $L close                         # done, and the node is in a good state
 # vectors build, `dev carry --reconcile`): its OWN container, cap and supervisor, in a louise-… unit — never
 # `docker exec` in the worker, whose 24 GiB cap it would share (2026-11-08: pubmed9's
 # records build, OOM-killed there with the worker, 3,914 s lost; deploy/supervise-pass.sh)
+# `--network container:<worker>` is put on the worker's own Docker network by the supervisor,
+# so a restart of the worker does not cut the pass off (2026-12-22); a bare `docker run`
+# should name that network itself (`docker inspect -f '{{json .NetworkSettings.Networks}}' <worker>`)
 systemd-run --unit louise-pubmed9-records -p KillMode=mixed -p TimeoutStopSec=330 \
     /root/louise-rag/deploy/supervise-pass.sh pubmed9-records --memory 16g \
     --volumes-from ix-louise-rag-worker-1 --network container:ix-louise-rag-worker-1 \

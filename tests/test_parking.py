@@ -261,8 +261,9 @@ def test_without_the_patch_room_is_made_by_stopping_as_before(node):
 
 
 def test_a_model_that_parks_is_parked_and_counted_at_what_left_the_card(node):
-    """The oldest real use still goes first; it is parked, not stopped, and
-    what it frees is its weights — its process's residue stays."""
+    """A model that parks gives way first (a move before an unload,
+    docs/notes/room-order.md §4.3); it is parked, not stopped, and what it
+    frees is its weights — its process's residue stays."""
     r = node({"vega-bge-m3": 2_000, "omnivoice-cpp": 1_700, "louise-chat": 7_000}, extra_mib=20_000,
              parks=["vega-bge-m3"], floor=12 * GIB)
     _used(vega_bge_m3=30, omnivoice_cpp=2, louise_chat=0.1)
@@ -273,7 +274,7 @@ def test_a_model_that_parks_is_parked_and_counted_at_what_left_the_card(node):
     line = [t for t in node.said if t.startswith("card: parked")]
     # and how long the park took: what the engine's byte check costs is read here (2026-11-26)
     assert len(line) == 1 and "vega-bge-m3 (last used 30.0 h ago, 1,700 MiB to host memory in 0." in line[0]
-    assert " s) for vega-qwen3-4b" in line[0]
+    assert " s, ~0.4 s back parked, estimated) for vega-qwen3-4b" in line[0], "the move names its cost"
     assert "Do parking." in line[0] and not [t for t in node.said if t.startswith("card: unloaded")]
 
 
@@ -297,12 +298,14 @@ def test_an_encoder_whose_run_is_not_admitted_to_park_is_stopped_for_its_room(no
         return r, model_evict.make_room_for(S, "vega-qwen3-4b", horizon=time.time())
 
     r, out = room()
-    assert out.fits is True and out.unloaded == ("vega-bge-m3",) and out.parked == ()
-    assert _verbs(r, "park") == [] and "vega-bge-m3" not in r.models, "stopped: nothing of it was parked"
+    # omnivoice, admitted, parks first (a move before an unload); what it leaves short is bge-m3's, stopped
+    assert out.fits is True and out.unloaded == ("vega-bge-m3",) and out.parked == ("omnivoice-cpp",)
+    assert _verbs(r, "park") == ["omnivoice-cpp"] and "vega-bge-m3" not in r.models, \
+        "stopped: nothing of it was parked"
     line, = [t for t in node.said if t.startswith("card: unloaded")]
     assert ("vega-bge-m3 (last used 30.0 h ago, 2,000 MiB, its file says it parks and its run is not admitted to "
             "(not gated with its park cycles, not yet bound to this process, or a collection file not "
-            "read): stopped)") in line
+            "read): stopped, ~7.5 s back cold, estimated)") in line, "and its cost, as every unload says it"
     assert sorted(asked) == ["omnivoice-cpp", "vega-bge-m3"], "asked of each loaded model that says it parks, and of no other"
     # its cycles counted: parked, as LocalAI lists it
     verdict["vega-bge-m3"] = True
@@ -592,11 +595,15 @@ def test_a_settings_write_that_is_not_answered_is_not_sent_again_at_each_beat(no
 def test_the_host_under_its_floor_takes_its_memory_back_from_the_parked_model_used_longest_ago(node, monkeypatch):
     """LocalAI never stops a parked model by itself, and checks the floor
     only when it parks: the parse pool's room comes before a quick return.
-    One a beat; never while the host is above the floor; never a pinned one."""
+    One a beat; never while the host is above the floor; never a pinned one.
+    The parked models go in the room's order: "used longest ago" as
+    GreedyDual-Size's ageing — dar's use is older than L's rise, bge-m3's is not."""
+    from app.engines import room_order
     floor = platform_config.load().models.page_floor_gib * GIB
     r = node({"vega-bge-m3": 2_000, "vega-dar": 2_300, "louise-chat": 7_000}, parks=["vega-bge-m3", "vega-dar"])
     r.parked.update({"vega-bge-m3": 1_700, "vega-dar": 2_000})
     _used(vega_bge_m3=1, vega_dar=9)
+    monkeypatch.setattr(room_order, "inflation", lambda: [(time.time() - 5 * 3600, 100.0)])
     model_load.loaded_models(S, 0.0)
     monkeypatch.setattr(model_evict, "host_available", lambda: floor + GIB)
     assert model_evict.host_claims([S]) == [] and r.asked == []

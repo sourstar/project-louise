@@ -130,20 +130,18 @@ GPU_PROBE_URL = os.getenv("GPU_PROBE_URL", "").rstrip("/")
 # now") is a creation default, written into the Codex and the file by
 # `hold collection new` (app/hold/default_space.py, 02 §2.4).
 ENV_CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3.6-35b-a3b:latest")
-_MODELS_SEEN: tuple = (None, None)     # ((path, mtime_ns, size), ModelsConfig)
+_MODELS_SEEN: tuple = (None, None)     # ((path, sha256 of its bytes), ModelsConfig)
 
 
 def _file_models():
     """platform.toml's `[models]`, re-read only when the file changed (its
-    mtime and size): a translation reads TRANSLATE_MODEL several times a call.
+    content, `platform_config.identity`): a translation reads TRANSLATE_MODEL several times a call.
     A file that does not load gives no override — the environment's models,
     never a failed chat."""
     global _MODELS_SEEN
     from . import platform_config
     try:
-        p = platform_config.platform_path()
-        st = p.stat()
-        key = (str(p), st.st_mtime_ns, st.st_size)
+        key = platform_config.identity(platform_config.platform_path())
     except OSError:
         return None
     if _MODELS_SEEN[0] != key:
@@ -356,10 +354,27 @@ EMBED_STREAM_S = float(os.getenv("EMBED_STREAM_S", "120"))
 # 32 ms; a commit of 64 or 256 documents cost 9-34 ms in all, and each
 # one-document commit left a fragment that every later read scans.
 EMBED_BATCH_DOCS = int(os.getenv("EMBED_BATCH_DOCS", "128"))
+#: the widest candidate read of an embed stream crossing documents cut to
+#: nothing (docs/notes/settle-empty-ahead.md): a read three quarters empty
+#: doubles the next, up to this; any other read is a group again
+EMBED_SETTLE_READ_MAX = int(os.getenv("EMBED_SETTLE_READ_MAX", "4096"))
 EMBED_COMMIT_S = float(os.getenv("EMBED_COMMIT_S", "10"))
-# Rescan the corpus for new/changed books: always at worker startup, then every
-# N minutes while running (0 = only at startup / manual rescan).
+# Ask each origin what it has new (a fetch started): at worker startup, then
+# every N minutes while running (0 = only at startup / manual rescan).
 DISCOVER_INTERVAL_MIN = int(os.getenv("DISCOVER_INTERVAL_MIN", "360"))
+# THE CYCLE OF A MADE COLLECTION — the fetch from its source and the whole
+# corpus walk — is the collection's own `[fetch] refresh` (weekly | monthly |
+# off), its plugin's template's where its file states none: weekly for the
+# legal plugins, monthly for the rest (operator, 2026-12-22: "Run these scans
+# monthly, not every 6 hours"; "Weekly for legal, monthly for the rest. The
+# update frequency from source can be set by each peer, or not be set at all
+# relying on the p2p seeding"; app/acquire/fetch_settings.py `refresh_of`).
+# EUR-Lex's no-change walk of 933,268 units took 827 s inside the worker and
+# its embed stream fell from 7-30 to 1-5 chunks/s while it ran, every 6 h.
+# This override is for a test or a bench only: unset, each collection's own;
+# N > 0, every collection's cycle is N minutes; 0, every discovery walks.
+_scan_override = os.getenv("SCAN_INTERVAL_MIN", "").strip()
+SCAN_INTERVAL_MIN: int | None = int(_scan_override) if _scan_override else None
 # Per-collection pipeline threads: each collection's rdf/fts stages run on
 # their own thread (one per collection — never two writers on one tantivy
 # index), while the main loop keeps embed (GPU-serial across collections by
@@ -399,6 +414,13 @@ REINDEX_PROBE_TARGET_S = float(os.getenv("REINDEX_PROBE_TARGET_S", "0.1"))
 # finished — the next call carries on from the cursor. Measured live
 # before it existed: 105-153 s per call on pubmed, for nothing found.
 BACKFILL_WALK_BUDGET_S = float(os.getenv("BACKFILL_WALK_BUDGET_S", "1.0"))
+# How long an embed stream trusts its last read of the node's mode before it
+# reads node.sqlite again (worker._embedding_stands_down). The stream asks
+# before every document it submits; each read opened node.sqlite and ran its
+# schema (6 statements): wikidata's stream spent 4 of 10 py-spy samples there
+# (München, 2026-12-24 04:41Z). A pause or acquire-only set meanwhile is seen
+# within this long, and the main loop's own flags at once.
+STANDS_DOWN_READ_S = float(os.getenv("STANDS_DOWN_READ_S", "1.0"))
 #: the worker's PUBLISHER (app/node/worker.py `_publisher`; 07 §7.8 "all p2p"):
 #: how often it looks for finished led parts to bundle and announce, and
 #: how long one pass may run before it yields (resumable: the next pass
@@ -424,6 +446,27 @@ UPDATE_STOP_GRACE_S = float(os.getenv("UPDATE_STOP_GRACE_S", "300"))
 # how long the update keeper waits for room for its child in the worker's
 # budget (parallel.reserve) before it asks again after UPDATE_RECHECK_S
 UPDATE_ROOM_WAIT_S = float(os.getenv("UPDATE_ROOM_WAIT_S", "600"))
+#: parts whose figures containers a records build writes at once (app/pack/build.py
+#: `figure_writers`; München, 2026-12-24, the Louvre's update: one at a time, latency-bound)
+FIGURE_WRITERS = int(os.getenv("FIGURE_WRITERS", "2"))
+
+# ---- the figures keeper (app/node/worker_figures.py; docs/notes/figures-embed-stage.md)
+# THE WORKER EMBEDS A COLLECTION'S IMAGES as it embeds its text (operator,
+# 2026-12-24), one collection at a time, in a process of its own (`hold
+# figures embed`). How often it looks for a snapshot whose images no whole pass
+# embedded; how soon it asks again after a pass deferred (the encoder busy or
+# unreachable) or refused by a rule (a run not validated, a licence); how long
+# a stopped pass may take to end its request; what a pass is admitted at in
+# the worker's memory budget before one was measured, and how long it waits
+# for that room. Every one configurable (operator, 2026-12-23: "make any hard
+# coded timing configurable").
+FIGURES_KEEPER = os.getenv("FIGURES_KEEPER", "1") not in ("0", "false", "off")
+FIGURES_BEAT_S = float(os.getenv("FIGURES_BEAT_S", "600"))
+FIGURES_DEFER_S = float(os.getenv("FIGURES_DEFER_S", "300"))
+FIGURES_RULE_RECHECK_S = float(os.getenv("FIGURES_RULE_RECHECK_S", "3600"))
+FIGURES_STOP_GRACE_S = float(os.getenv("FIGURES_STOP_GRACE_S", "120"))
+FIGURES_CHILD_GUESS_BYTES = int(float(os.getenv("FIGURES_CHILD_GUESS_GIB", "2")) * 2 ** 30)
+FIGURES_ROOM_WAIT_S = float(os.getenv("FIGURES_ROOM_WAIT_S", "60"))
 
 # ---- model work by priority (app/rage/dispatch.py; docs/notes/scheduling.md §12)
 # How long a reading of the node's interactive claim is reused in-process.

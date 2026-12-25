@@ -4688,3 +4688,72 @@ collection>` — the new row "local-archive residuals (500 uids)" under its
 100 ms flag; the embed producer's share of selection in `louise dev
 schedule-report` before and after, if the collection has residuals at all.
 If none does, the change is a cost that was waiting, not one being paid.
+
+## 2026-12-23 — the scope index without the documents in error, and the pool learns what a part needs (live-index, pool-learns-memory)
+
+**What.** Two changes, chosen together by the operator ("A and B").
+
+- **A** (e08c0b00 and 43818262). `idx_documents_live`, the scope index
+  `WHERE error IS NULL`, is built once at a collection's start. 06f2825f's
+  rdf cursor is reverted: it missed a document reopened below it for up to
+  300 s, and A removes the cost the cursor existed to avoid.
+- **B** (docs/notes/pool-learns-memory.md). A pool child measures each row's
+  rise in VmHWM. Per (manifest path, kind), the pool reserves the largest
+  rise a row, rounded up to a MiB, after 8 parts. This replaces
+  UNDECLARED_PART_PEAK_BYTES where nothing per byte is declared.
+
+**BEFORE, measured.**
+
+- München's py-spy, 2026-12-23: 35 % of wikipedia's pipeline thread in
+  `_RDF_PENDING`, 0.48 s a call, reading 38,349 withdrawn pages first.
+- München, 09:46Z: wikipedia's metadata parts reserved 1.1 GiB each, about
+  two fitted the 2.9 GiB of room, and all 7 parse children sat idle. That is
+  ~150k pages/h with 4.6M waiting.
+- Here, on the family of test manifests (tools/sql_cost.py): 11 round
+  statements whose cost grew with the errors.
+
+**AFTER, here.**
+
+- 0 round statements whose cost grows with the errors. Ten times the errors
+  cost `_RDF_PENDING` the same reads.
+- A learned part of 2 rows reserves 2 MiB plus the read cache (258 MiB),
+  against 1.1 GiB.
+- The measurement costs 6.4 µs a row (0.6 µs without it).
+
+**Scenario owed with the AFTER on the node.** Wikipedia parsing metadata
+with its backlog, the node in embed mode, and what else parses at the same
+time.
+
+**AFTER owed** (München):
+
+- the one-time index build's line and seconds per collection at the first
+  start;
+- `python -m tools.sched_report --queries wikipedia` for `_RDF_PENDING` and
+  the round selections;
+- the "[parse pool] <collection>: a <kind> part now reserves …" lines, with
+  their figures;
+- the parse children busy against idle, and wikipedia's pages/h before and
+  after;
+- the cgroup's peak working set over the first hours, against the 24 GiB cap.
+
+## 2026-12-24 — an embed stream settles a stretch of empty documents in wide reads (settle-empty-ahead)
+
+**Scenario (BEFORE, München, 2026-12-24, live 962b571).** Embed mode, Nemotron the only encoder. The node was
+65.7 % busy at 17,986 tok/s over the hour (`--throughput`). wikipedia-nemo is crossing the dump layer's redirect
+stretch that wikipedia crossed on 10-30 and 11-01: in rowids 27,545,000–27,565,000, 14,530 empty rows were still
+waiting, against 0 for wikipedia, with 310 real articles pending. Its stream: slots 4, window 65, group 130.
+Its rounds take 6,000–23,000 documents and embed ~1,000–1,500 chunks.
+
+**Phases (measured).** The selection takes 0.000–0.002 s at LIMIT 130 and 0.012–0.013 s at 4,096. `held_chunks`
+takes 0.010–0.011 s for 130 ids and 0.125–0.129 s for 4,096. The mark (here, 300k rows) takes ~1.4 ms for 130
+and ~35 ms for 4,096. About 0.2 ms an empty row today, 0.04 ms in wide reads.
+
+**Change.** A read at least three quarters settled doubles the next one, up to `EMBED_SETTLE_READ_MAX` (4,096).
+Any other read is a group again. A wide read's real documents beyond a group go back to the selection.
+docs/notes/settle-empty-ahead.md.
+
+**Expected.** About 3 s → 0.6 s of the stream's thread for each 14.5k-row stretch: under 5 % of a 120 s round.
+Not the card's 34 % idle.
+
+**AFTER.** To be completed on the node: wikipedia-nemo's rounds (documents, chunks) in the redirect stretch, and
+its producer's py-spy.

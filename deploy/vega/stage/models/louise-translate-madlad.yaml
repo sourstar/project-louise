@@ -42,7 +42,7 @@
   },
   "flash_attention": "off",
   "gpu_layers": 999,
-  "mmap": true,
+  "mmap": false,
   "threads": 6,
   "known_usecases": ["completion"],
   "options": [

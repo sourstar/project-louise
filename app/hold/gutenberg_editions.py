@@ -592,7 +592,7 @@ def derive(root: Path, name: str, target: str, *, log=print, keep: bool = True) 
     log(f"[annotations] {NAME}: {len(books):,} records of {target} {snap.snapshot_id} ({len(paths)} part(s): "
         f"{len(paths) - held_memos} read, {held_memos} unchanged, from the part cache)")
     if keep:
-        _prune(store, set(memos))
+        _prune(store, set(memos), shared=cache.shared())
 
     # the wikidata tier
     res, inputs = resolutions(root, books, log=log)
@@ -712,11 +712,17 @@ def derive(root: Path, name: str, target: str, *, log=print, keep: bool = True) 
                       dict(shadowed), traces)
 
 
-def _prune(store: Path, current: set[str]) -> None:
+def _prune(store: Path, current: set[str], *, shared: bool = False) -> None:
     """The part cache's files of parts (or code) the current snapshot no
-    longer lists: removed, so the cache holds one file a part."""
+    longer lists: removed, so the cache holds one file a part. In a SHARED
+    directory (the sisters' one, on the fast drive: W5, app/ask/part_cache.py)
+    only the files of code the current one replaced: a part this snapshot no
+    longer lists may be a sister's current one. Each file is named by its
+    part's root, so it is never stale, only unused."""
+    versions = {Path(c).name.split("-", 1)[0] for c in current}
     try:
-        old = [p for p in Path(store).glob("v*.json") if str(p) not in current]
+        old = [p for p in Path(store).glob("v*.json")
+               if str(p) not in current and not (shared and p.name.split("-", 1)[0] in versions)]
     except OSError:
         return
     for p in old:

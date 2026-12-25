@@ -892,3 +892,35 @@ def test_the_question_asked_at_every_search_is_one_seek_and_a_bounded_read(tmp_p
                                                 (text_index.MARKED_PROBE,)))
     assert "idx_documents_scope (in_scope=? AND rdf_done=? AND fts_done=?)" in plan, plan
     assert "TEMP B-TREE" not in plan and "LIST SUBQUERY" not in plan and "SCAN documents" not in plan, plan
+
+
+def test_a_walk_goes_on_past_windows_it_cannot_copy_within_one_round(tmp_path, monkeypatch):
+    """München, 2026-12-23: wikipedia-nemo's 5.5M unmarked documents sat in a
+    tail the walk reached one window per round, a WORKER_IDLE_SLEEP apart."""
+    root, [(a, acon), (b, bcon)] = _discovered(tmp_path)
+    _share(root, ["alpha", "beta"], "alpha")
+    while (row := _pending(acon)) is not None:
+        worker._execute_step(acon, a, "fts", row)
+    text_index.walk_again(b)
+    assert worker._fts_copy_round(bcon, b) is True
+    last = bcon.execute("SELECT MAX(rowid) FROM documents").fetchone()[0]
+    bcon.execute("UPDATE documents SET fts_done=0 WHERE rowid=?", (last,))
+    bcon.commit()
+    monkeypatch.setattr(text_index, "WALK_WINDOW", 1)    # every window before the last copies nothing
+    text_index.reset_queues()
+    text_index.walk_again(b)
+    assert worker._fts_copy_round(bcon, b) is True, "one round reaches the last window"
+    assert bcon.execute("SELECT fts_done FROM documents WHERE rowid=?", (last,)).fetchone()[0] == 1
+    assert worker._fts_copy_round(bcon, b) is False
+
+
+def test_a_walk_with_nothing_copyable_stops_at_its_budget(tmp_path, monkeypatch):
+    root, [(a, acon), (b, bcon)] = _discovered(tmp_path)
+    _share(root, ["alpha", "beta"], "alpha")          # the writer has indexed nothing
+    monkeypatch.setattr(text_index, "WALK_WINDOW", 1)
+    monkeypatch.setattr(worker, "COPY_WALK_BUDGET_S", 0.0)
+    text_index.reset_queues()
+    text_index.walk_again(b)
+    assert worker._fts_copy_round(bcon, b) is False
+    q = text_index.queue_of(b.manifest_path)
+    assert q.walk_due and q.cursor == 1, "one window read at a zero budget: the round is bounded"

@@ -22,6 +22,14 @@ For each model, one at a time:
   per drm-client-id; LocalAI's `size_vram`; the tree's host RSS; the card's
   used memory as the driver reports it.
 
+WHICH MODELS, AND HOW EACH IS ASKED: by its served name's rule (`kind_of`),
+the one the app reads (app/engines/chat_group.py for a chat model), so a
+model added since needs no line here — the list of 2026-10-09 refused every
+model of December (München, 2026-12-21, after the B70's link went to
+32 GT/s x16). Unnamed, every model LocalAI lists whose kind the rule knows is
+profiled, the voice last: text to speech before speech to text, whose clip is
+the speech just synthesized (silence where none was).
+
 A `vega-` model refuses untagged input, so its inputs are tagged with
 app/vega/tag.py; no receipt is read — the vectors are thrown away.
 
@@ -43,6 +51,7 @@ from __future__ import annotations
 
 import argparse
 import inspect
+import io
 import json
 import os
 import re
@@ -52,6 +61,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
+import wave
 from pathlib import Path
 from typing import Any, Callable
 
@@ -60,19 +71,36 @@ PDEV = "0000:03:00.0"
 UNIT = {None: 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30}
 MEM = re.compile(r"drm-(total|resident)-([a-z0-9]+):\s*(\d+)(?:\s*([KMG])iB)?\s*$")
 
-#: What Louise asks of each model, and so how it is profiled.
-LOUISE_MODELS: dict[str, str] = {
-    "vega-qwen3-embedding-4b": "vega-embed",
-    "vega-bge-m3": "vega-embed",
-    "vega-granite": "vega-embed",
-    "vega-medcpt-query": "vega-embed",
-    "vega-medcpt-article": "vega-embed",
-    "vega-medcpt-article-ov": "vega-pairs",
-    "louise-rerank-bge": "rerank",
-    "louise-rerank-medcpt": "rerank",
-    "louise-translate-madlad": "translate",
-    "louise-chat-qwen3-8b": "chat",
-}
+#: What Louise asks of a model, by its served name — and so how it is profiled.
+KINDS_BY_PREFIX: tuple[tuple[str, str], ...] = (
+    ("louise-rerank-", "rerank"), ("louise-translate-", "translate"),
+    ("louise-speech-", "stt"), ("louise-tts-", "tts"), ("vega-", "vega-embed"))
+#: the one exception to the prefixes: MedCPT's article encoder on OpenVINO
+#: reads (title, abstract) pairs
+PAIRS = frozenset({"vega-medcpt-article-ov"})
+#: the order of a run: the encoders first, the voice last, text to speech
+#: before speech to text (whose clip is the speech just synthesized)
+ORDER = ("vega-embed", "vega-pairs", "rerank", "translate", "chat", "tts", "stt")
+
+
+def kind_of(model: str) -> str | None:
+    """How Louise asks `model`, from its served name; None: not a model the
+    rule knows (an operator's own, the voice activity model)."""
+    from app.engines import chat_group
+    if model in PAIRS:
+        return "vega-pairs"
+    if chat_group.is_chat(model):
+        return "chat"
+    return next((k for prefix, k in KINDS_BY_PREFIX if model.startswith(prefix)), None)
+
+
+def chosen(listed: list[str], asked: list[str]) -> dict[str, str | None]:
+    """model -> kind for this run: the models `asked`, in that order, else
+    every listed one whose kind the rule knows, in ORDER then by name."""
+    if asked:
+        return {m: kind_of(m) for m in asked}
+    known = [(m, kind_of(m)) for m in listed]
+    return dict(sorted(((m, k) for m, k in known if k), key=lambda mk: (ORDER.index(mk[1]), mk[0])))
 
 
 # ---- texts ---------------------------------------------------------------------
@@ -101,10 +129,47 @@ def _cut(text: str, n: int) -> str:
     return cut[:space] if space > n * 0.8 else cut
 
 
+RATE = 16_000
+
+
+def _wav(frames: bytes, rate: int = RATE, width: int = 2, channels: int = 1) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(width)
+        w.setframerate(rate)
+        w.writeframes(frames)
+    return buf.getvalue()
+
+
 class Texts:
-    def __init__(self) -> None:
+    def __init__(self, voice: str = "") -> None:
         self.pool = _texts()
         self.i = 0
+        #: the voice a synthesis is asked in ("": the model's own)
+        self.voice = voice
+        #: the last speech synthesized: (frames, rate, width, channels)
+        self.speech: tuple[bytes, int, int, int] | None = None
+
+    def keep_speech(self, wav_bytes: bytes) -> None:
+        """A synthesis' answer, kept as the clip speech to text is asked
+        with; an answer that is no PCM WAV is not kept."""
+        try:
+            with wave.open(io.BytesIO(wav_bytes)) as w:
+                frames = w.readframes(w.getnframes())
+                if frames:
+                    self.speech = (frames, w.getframerate(), w.getsampwidth(), w.getnchannels())
+        except (wave.Error, EOFError):
+            pass
+
+    def audio(self, seconds: float) -> tuple[bytes, str]:
+        """A WAV of `seconds`: the last speech synthesized, repeated to the
+        length, else silence at 16 kHz — and which it is."""
+        if self.speech is None:
+            return _wav(bytes(2 * int(RATE * seconds))), "silence"
+        frames, rate, width, channels = self.speech
+        n = int(rate * seconds) * width * channels
+        return _wav((frames * (n // len(frames) + 1))[:n], rate, width, channels), "synthesized speech"
 
     def take(self, count: int, chars: int) -> list[str]:
         got = []
@@ -120,10 +185,12 @@ class LocalAI:
     def __init__(self, base: str) -> None:
         self.base = base.rstrip("/")
 
-    def _req(self, method: str, path: str, body: Any = None, timeout: float = 600):
-        data = None if body is None else json.dumps(body).encode()
+    def _req(self, method: str, path: str, body: Any = None, timeout: float = 600,
+             raw: tuple[bytes, str] | None = None):
+        data, ctype = raw if raw is not None else (
+            None if body is None else json.dumps(body).encode(), "application/json")
         req = urllib.request.Request(self.base + path, data=data, method=method,
-                                     headers={"Content-Type": "application/json"})
+                                     headers={"Content-Type": ctype})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.status, r.read()
@@ -132,6 +199,12 @@ class LocalAI:
 
     def post(self, path: str, body: Any, timeout: float = 600) -> tuple[int, bytes]:
         return self._req("POST", path, body, timeout)
+
+    def post_form(self, path: str, fields: dict[str, str], file: tuple[str, bytes, str],
+                  timeout: float = 600) -> tuple[int, bytes]:
+        """A multipart/form-data POST (RFC 7578), as OpenAI's transcription
+        endpoint takes it: `fields`, then `file` as (filename, bytes, type)."""
+        return self._req("POST", path, timeout=timeout, raw=form_data(fields, file))
 
     def system(self) -> list[dict]:
         st, raw = self._req("GET", "/system", timeout=10)
@@ -158,6 +231,20 @@ class LocalAI:
 
 
 # ---- requests ----------------------------------------------------------------------
+
+def form_data(fields: dict[str, str], file: tuple[str, bytes, str]) -> tuple[bytes, str]:
+    """RFC 7578's body and its Content-Type: the standard library has no
+    encoder for it (its `email` package writes MIME with line folding a server
+    may misread), and one file and two fields need none."""
+    boundary = "louise-profile-" + uuid.uuid4().hex
+    parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+             for k, v in fields.items()]
+    name, data, ctype = file
+    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+                 f'filename="{name}"\r\nContent-Type: {ctype}\r\n\r\n'.encode() + data + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode())
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
 
 def _tagged(items: list) -> list[str]:
     from app.vega import client as vclient
@@ -194,14 +281,30 @@ def call(api: LocalAI, kind: str, model: str, size: dict, texts: Texts) -> dict:
             "model": model, "max_tokens": size["max_tokens"], "temperature": 0,
             "messages": [{"role": "user", "content": prompt}],
             "chat_template_kwargs": {"enable_thinking": False}}
+    elif kind == "tts":
+        path, body = "/v1/audio/speech", {"model": model, "response_format": "wav",
+                                          "input": texts.take(1, size["chars"])[0]}
+        if texts.voice:
+            body["voice"] = texts.voice
+    elif kind == "stt":
+        clip, heard = texts.audio(size["seconds"])
+        t = time.monotonic()
+        status, raw = api.post_form("/v1/audio/transcriptions", {"model": model},
+                                    ("clip.wav", clip, "audio/wav"))
+        return _answered(kind, status, raw, time.monotonic() - t, texts) | {"audio": heard}
     else:
         raise ValueError(kind)
     t = time.monotonic()
     status, raw = api.post(path, body)
-    elapsed = time.monotonic() - t
+    return _answered(kind, status, raw, time.monotonic() - t, texts)
+
+
+def _answered(kind: str, status: int, raw: bytes, elapsed: float, texts: Texts) -> dict:
     out: dict[str, Any] = {"status": status, "s": round(elapsed, 4)}
     if status != 200:
         out["error"] = raw[:300].decode("utf-8", "replace")
+    elif kind == "tts":
+        texts.keep_speech(raw)
     elif kind == "chat":
         usage = json.loads(raw).get("usage") or {}
         out["completion_tokens"] = usage.get("completion_tokens")
@@ -215,6 +318,8 @@ MINIMAL = {
     "rerank": {"docs": 1, "chars": 20},
     "translate": {"items": 1, "chars": 20},
     "chat": {"max_tokens": 1},
+    "tts": {"chars": 20},
+    "stt": {"seconds": 1},
 }
 
 WARM = {
@@ -223,6 +328,8 @@ WARM = {
     "rerank": [{"docs": n, "chars": c} for c in (300, 3000) for n in (10, 50)],
     "translate": [{"items": 1, "chars": 200}, {"items": 10, "chars": 200}],
     "chat": [{"max_tokens": 1}, {"max_tokens": 100}],
+    "tts": [{"chars": 60}, {"chars": 300}],
+    "stt": [{"seconds": 5}, {"seconds": 30}],
 }
 
 
@@ -462,6 +569,8 @@ def profile(api: LocalAI, cgroup: str, model: str, kind: str, texts: Texts,
         if kind == "chat" and ok:
             row["completion_tokens"] = ok[-1].get("completion_tokens")
             row["prompt_tokens"] = ok[-1].get("prompt_tokens")
+        if kind == "stt" and ok:
+            row["audio"] = ok[-1].get("audio")
         out["warm"].append(row)
         log(f"  warm {size}: {row.get('median')} s (min {row.get('min')}, max {row.get('max')})"
             + (f" ERR {row['errors'][0][:120]}" if row.get("errors") else ""))
@@ -481,6 +590,9 @@ EARLIER_FIRST_LOADS_S: dict[str, float] = {
     "vega-qwen3-embedding-4b": 33.7, "louise-rerank-bge": 8.1,
     "louise-rerank-medcpt": 4.7, "louise-translate-madlad": 25.0,
     "louise-chat-qwen3-8b": 9.4, "qwen3.8-2b-q4": 46.0,
+    # the node, 2026-11-25 15:58Z: the 35B's load at the first switch to query
+    # mode (one reading, in no profile; app/model_loads.json kept it by hand)
+    "louise-chat-qwen3.6-35b-a3b": 99.2,
 }
 #: A load bound: this many times the slowest load measured, never under the
 #: floor, rounded up to 5 s. A load beside the card's other work (the worker
@@ -489,38 +601,60 @@ BOUND_FACTOR = 3.0
 BOUND_FLOOR_S = 30.0
 
 
-def bounds(profile: dict, source: str) -> dict:
+def bounds(profile: dict, source: str, previous: dict | None = None, *,
+           earlier: bool = True) -> dict:
     """app/model_loads.json from a profile: per model the slowest cold start
     measured (this profile's, or the earlier first load from disk) and the
-    load bound app/engines/model_load.py gives it."""
+    load bound app/engines/model_load.py gives it. A model of the `previous`
+    file this profile did not measure keeps its row, naming the file it came
+    from: a profile of some models never drops the others' bounds.
+
+    `earlier=False` (`--today`): a model this profile measured is bounded by
+    this profile alone — its first cold start, made after a cold boot, is
+    the load from disk on today's machine (München, 2026-12-21: the B70's
+    link went to 32 GT/s x16 and the operator asked for the timings again;
+    the earlier first loads were read on the link before)."""
     out: dict[str, Any] = {
         "source": source,
         "rule": (f"load_timeout_s = max({BOUND_FLOOR_S:g}, {BOUND_FACTOR:g} x cold_max_s), "
-                 f"rounded up to 5 s; cold_max_s = the slowest of this profile's cold starts "
-                 f"and the first load from disk in docs/notes/vega.md §11-§12"),
+                 f"rounded up to 5 s; cold_max_s = the slowest of this profile's cold starts"
+                 + (" and the first load from disk in docs/notes/vega.md §11-§12" if earlier else
+                    " (its first one after a cold boot: the load from disk)")
+                 + ("; a model it did not measure keeps the previous file's row" if previous
+                    else "")),
         "models": {}}
     for model, row in sorted((profile.get("models") or {}).items()):
         colds = [c["s"] for c in row.get("cold", []) if c.get("status") == 200]
-        earlier = EARLIER_FIRST_LOADS_S.get(model)
-        slowest = max(colds + ([earlier] if earlier else []), default=None)
+        first = EARLIER_FIRST_LOADS_S.get(model) if earlier else None
+        slowest = max(colds + ([first] if first else []), default=None)
         if slowest is None:
             continue
         bound = max(BOUND_FLOOR_S, BOUND_FACTOR * slowest)
         out["models"][model] = {"cold_max_s": round(slowest, 1),
                                 "load_timeout_s": int(5 * -(-bound // 5))}
+    for model, row in sorted(((previous or {}).get("models") or {}).items()):
+        if model not in out["models"]:
+            out["models"][model] = {**row, "source": row.get("source") or previous.get("source")}
+    out["models"] = dict(sorted(out["models"].items()))
     return out
 
 
 def main(argv: list[str] | None = None) -> int:
     if argv is None and len(sys.argv) > 1 and sys.argv[1] == "bounds":
-        # tools/profile_models.py bounds PROFILE.json OUT.json
-        _, _, src, dst = sys.argv
-        Path(dst).write_text(json.dumps(bounds(json.loads(Path(src).read_text()), src),
-                                        indent=1) + "\n", encoding="utf-8")
+        # tools/profile_models.py bounds PROFILE.json OUT.json [PREVIOUS.json] [--today]
+        rest = [a for a in sys.argv[2:] if a != "--today"]
+        src, dst, *prev = rest
+        previous = json.loads(Path(prev[0]).read_text()) if prev else None
+        Path(dst).write_text(json.dumps(bounds(json.loads(Path(src).read_text()), src, previous,
+                                               earlier="--today" not in sys.argv),
+                                        indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         return 0
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base", default="http://127.0.0.1:30286")
-    ap.add_argument("--models", default=",".join(LOUISE_MODELS))
+    ap.add_argument("--models", default="",
+                    help="comma list; unset: every listed model whose kind the name rule knows")
+    ap.add_argument("--tts-voice", default="",
+                    help="the voice a synthesis is asked in; unset: the model's own")
     ap.add_argument("--localagi-model", default="",
                     help="LocalAGI's model; profiled as a chat model if LocalAI lists it")
     ap.add_argument("--cold-reps", type=int, default=3)
@@ -538,7 +672,10 @@ def main(argv: list[str] | None = None) -> int:
     api = LocalAI(args.base)
     cgroup = localai_cgroup()
     listed = set(api.models())
-    models = {m: LOUISE_MODELS[m] for m in args.models.split(",") if m}
+    models = chosen(sorted(listed), [m for m in args.models.split(",") if m])
+    unknown = sorted(m for m, k in models.items() if k is None)
+    if unknown:
+        raise SystemExit(f"{', '.join(unknown)}: no kind by the name rule (kind_of)")
     if args.localagi_model:
         if args.localagi_model not in listed:
             raise SystemExit(f"{args.localagi_model}: not in LocalAI's model list")
@@ -558,7 +695,7 @@ def main(argv: list[str] | None = None) -> int:
     def save() -> None:
         out_path.write_text(json.dumps(result, indent=1))
 
-    texts = Texts()
+    texts = Texts(args.tts_voice)
     try:
         for m in [m for m in args.unload_first.split(",") if m]:
             if m in api.loaded():
@@ -589,7 +726,7 @@ def main(argv: list[str] | None = None) -> int:
                     log(f"restore: {m} not shut down: {e}")
         for m in sorted(before, key=lambda m: m not in keep):   # pinned first
             if m not in api.loaded():
-                kind = LOUISE_MODELS.get(m) or ("chat" if m == args.localagi_model else None)
+                kind = kind_of(m) or ("chat" if m == args.localagi_model else None)
                 if kind is None:
                     log(f"restore: {m} — unknown kind, not reloaded")
                     continue

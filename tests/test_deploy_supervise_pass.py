@@ -569,3 +569,28 @@ def test_a_pass_that_ended_with_its_cli_is_judged_as_before(tmp_path):
     env = _fake_docker(tmp_path, [1, 0])
     p, calls = _run(tmp_path, dict(env, FAST_FAIL_S="0"), "--memory=8g", "img")
     assert p.returncode == 0 and len(calls) == 2 and "followed" not in p.stdout, p.stdout
+
+
+def test_a_pass_joins_the_workers_network_not_its_namespace(tmp_path):
+    """München, 2026-12-22: a gate run `--network container:<worker>` lost
+    its network when the worker restarted. The pass is put on the worker's
+    own Docker network, in both spellings; a container on no named network
+    keeps the argument."""
+    env = _fake_docker(tmp_path, [0, 0, 0])
+    (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+if [ "$1" = inspect ]; then
+    case "$*" in *Networks*worker*) echo "ix-louise-rag_default "; exit 0 ;; *Networks*hostbound*) echo "host "; exit 0 ;; esac
+    exit 1
+fi
+echo "$*" >> {tmp_path}/calls
+code=$(head -1 {tmp_path}/codes); sed -i 1d {tmp_path}/codes
+exit $code
+""")
+    p, calls = _run(tmp_path, env, "--memory=8g", "--network", "container:worker", "img")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "--network ix-louise-rag_default img" in calls[-1] and "container:" not in calls[-1]
+    assert "is ix-louise-rag_default, worker's network" in p.stdout
+    p, calls = _run(tmp_path, env, "--memory=8g", "--network=container:worker", "img")
+    assert "--network=ix-louise-rag_default img" in calls[-1]
+    p, calls = _run(tmp_path, env, "--memory=8g", "--network", "container:hostbound", "img")
+    assert "--network container:hostbound img" in calls[-1] and "kept" in p.stdout

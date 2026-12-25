@@ -63,6 +63,7 @@ from enum import IntEnum
 import httpx
 
 from ..store import config
+from ..engines import room_timings
 
 
 class Level(IntEnum):
@@ -801,7 +802,7 @@ def question_quiet_s() -> float:
         return 0.0
     if not rows:
         return math.inf
-    return max(0.0, time.time() - (max(rows) - QUESTION_LINGER_S))
+    return max(0.0, time.time() - (max(rows) - room_timings.get("question_linger_s")))
 
 
 @contextmanager
@@ -824,7 +825,7 @@ def searching():
     # outside the board's lock: a store slow to write never delays another
     # call's claim; two searches' writes crossing differ by their moments, ms
     if not _harness:
-        _write_search_hold(time.time() + QUESTION_LINGER_S)
+        _write_search_hold(time.time() + room_timings.get("question_linger_s"))
     try:
         yield
     finally:
@@ -833,7 +834,15 @@ def searching():
             if _searches["live"] == 0:
                 _searches["ended"] = time.monotonic()
         if not _harness:
-            _write_search_hold(time.time() + QUESTION_LINGER_S)
+            _write_search_hold(time.time() + room_timings.get("question_linger_s"))
+
+
+def searching_now() -> bool:
+    """Whether a person's SEARCH runs in this process now (`searching`): not
+    a sentence read aloud, which holds a question too (`question(voice=True)`).
+    A reading yields to it (app/ask/speech.py `pinned`, `yields`)."""
+    with _board.lock:
+        return _searches["live"] > 0
 
 
 def asking_here() -> bool:
@@ -946,11 +955,11 @@ def question(linger: float | None = None, *, voice: bool = False):
     try:
         yield
     finally:
-        _board.leave(linger=QUESTION_LINGER_S if linger is None else linger)
+        _board.leave(linger=room_timings.get("question_linger_s") if linger is None else linger)
         if linger is None:
             # when a person last asked, node-wide (`question_quiet_s`): outside
             # the board's lock, after the answer — never on its path
-            _write_search_hold(time.time() + QUESTION_LINGER_S)
+            _write_search_hold(time.time() + room_timings.get("question_linger_s"))
 
 
 #: called once by the first corpus request that stands aside for a claim
@@ -1085,7 +1094,7 @@ def ahead(handle: Ahead | None = None):
 PERSON_QUIET_S = 5.0
 
 
-def person_busy(quiet: float = PERSON_QUIET_S) -> str | None:
+def person_busy(quiet: float | None = None) -> str | None:
     """WHAT HOLDS THE CARD FOR A PERSON NOW, in words, or None: a search or a
     step of a question in this process within `quiet` seconds (`quiet_s`), a
     reading in progress or within `quiet` of its last sentence
@@ -1094,6 +1103,7 @@ def person_busy(quiet: float = PERSON_QUIET_S) -> str | None:
     a wait (app/ask/fillers.py), a suggested follow-up's pre-run
     (app/ask/followups.py) — starts only while this is None."""
     from app.ask import speech
+    quiet = room_timings.get("person_quiet_s") if quiet is None else quiet
     if quiet_s() < quiet:
         return "a search or a step of a question runs in this process"
     if speech.reading_quiet_s() < quiet:

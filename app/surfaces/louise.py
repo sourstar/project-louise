@@ -3558,6 +3558,14 @@ def cmd_node_pause(a) -> int:
     pause releases no lock — the worker keeps every collection's writer while
     paused — so it has nothing to wait for and `--wait` is not read there."""
     from app.store import node_state
+    if a.collection and getattr(a, "lease", None) is not None:
+        names = node_state.lease_pause(a.collection, a.holder or node_state.invoker() or "unnamed", a.lease,
+                                       by=f"louise node pause {a.collection} --lease ({node_state.invoker()})")
+        wait_s = PAUSE_WAIT_S if a.wait is None else a.wait
+        if wait_s <= 0:
+            _print({"paused": sorted(names)})
+            return 0
+        return _pause_applied(a.collection, names, wait_s)
     if a.collection:
         names = node_state.set_paused(a.collection, True,
                                       by=f"louise node pause {a.collection} ({node_state.invoker()})")
@@ -3699,6 +3707,36 @@ def cmd_dev_embed_first(a) -> int:
         got = embed_first.queue(con, uids)
         waiting = con.execute("SELECT COUNT(*) FROM embed_queue").fetchone()[0]
     print(json.dumps({"collection": c.name, "read": read[0], **got.as_dict(), "queue_now": waiting}, indent=2))
+    return 0
+
+
+def cmd_dev_feed_record(a) -> int:
+    """`louise dev feed-record <collection> --minutes N [--out FILE]` (operator,
+    2026-12-21; app/engines/feed_record.py, docs/notes/measuring.md §15): the
+    collection's embedding requests recorded as they are sent, for a replay
+    of the very same feed alone (`python -m tools.measure.feed_replay`). It
+    writes the control file the worker's embed stream reads within one
+    rollover; `--stop` ends a recording at the next. Measurement is a writer:
+    the file is capped (`--max-mb`)."""
+    from datetime import datetime, timezone
+    from app.engines import collections as _cm, feed_record
+    c = _cm.by_name(a.collection)
+    if c is None:
+        raise CodexError(f"{a.collection}: not a collection this node holds")
+    state = Path(c.manifest_path).parent
+    if a.stop:
+        (state / feed_record.CONTROL).unlink(missing_ok=True)
+        print(json.dumps({"collection": c.name, "feed_record": "stopped at the stream's next rollover"}))
+        return 0
+    root = Path(a.root) if a.root else node_create._default_root()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    out = Path(a.out) if a.out else root / "measure" / "feed" / f"{c.name}-{stamp}.jsonl"
+    if out.exists():
+        raise CodexError(f"{out}: exists; a recording never appends to another")
+    spec = feed_record.write_control(state, out, a.minutes, int(a.max_mb) << 20)
+    print(json.dumps({"collection": c.name, **spec,
+                      "starts": "at the embed stream's next start or rollover (about two minutes)",
+                      "next": f"python -m tools.measure.feed_replay {out}"}, indent=2))
     return 0
 
 
@@ -4859,6 +4897,11 @@ def cmd_node_stop(a) -> int:
 
 def cmd_node_resume(a) -> int:
     from app.store import node_state
+    if a.collection and getattr(a, "holder", None):
+        names = node_state.release_pause_lease(a.collection, a.holder,
+                                               by=f"louise node resume {a.collection} --holder ({node_state.invoker()})")
+        _print({"paused": sorted(names)})
+        return 0
     if a.collection:
         names = node_state.set_paused(a.collection, False,
                                       by=f"louise node resume {a.collection} ({node_state.invoker()})")
@@ -6646,6 +6689,73 @@ def cmd_vectors_source_hashes(a) -> int:
     return 0
 
 
+def cmd_sisters_migrate(a) -> int:
+    """`hold sisters migrate [--apply --confirm-bytes N]` (operator,
+    2026-12-20, choice A; app/hold/sisters_migrate.py): what sisters hold
+    twice held once — SHARD parts and figures stored once under their pieces
+    root, each tree a symlink (B1), and a reading sister's chunk texts read
+    from her writer's table (B2). A dry run by default: the bytes it frees and
+    the peak extra. `--apply` runs it, the node stopped (each collection's
+    write lock is taken; exit 2 while the worker holds one), and only with
+    `--confirm-bytes` equal to the dry run's `freed_bytes`: a deletion is the
+    operator's yes with its size (CLAUDE.md RULE 1). Journaled and resumable:
+    run it again after a stop."""
+    from app.hold import sisters_migrate
+    root = Path(a.root) if a.root else node_create._default_root()
+    names = [n for n in (a.collections or "").split(",") if n] or None
+    more = f" --collections {a.collections}" if a.collections else ""
+    if getattr(a, "prepare", False):
+        log = lambda m: print(m, file=sys.stderr)       # noqa: E731
+        _print(sisters_migrate.prepare(root, names=names, log=log,
+                                       lock=lambda n: _take_write_lock(root, n, "hold sisters migrate --prepare",
+                                                                       exit_code=2)))
+        return 0
+    if not a.apply:
+        out = sisters_migrate.plan(root, names=names)
+        nxt = (f"louise hold sisters migrate --prepare{more}  (adds source_hash to "
+               f"{', '.join(sorted(out['unsized']))}; deletes nothing), then this dry run again"
+               if out["unsized"] else f"louise hold sisters migrate --apply --confirm-bytes {out['freed_bytes']}{more}")
+        _print({**out, "dry_run": True, "next": nxt})
+        return 0
+    if a.confirm_bytes is None:
+        print("louise: `--apply` needs `--confirm-bytes`, the dry run's freed_bytes: a deletion is the "
+              "operator's yes with its size", file=sys.stderr)
+        return 2
+    log = lambda m: print(m, file=sys.stderr)       # noqa: E731
+    try:
+        out = sisters_migrate.apply(root, confirm_bytes=a.confirm_bytes, names=names, log=log,
+                                    lock=lambda n: _take_write_lock(root, n, "hold sisters migrate",
+                                                                    exit_code=2))
+    except sisters_migrate.Refused as e:
+        print(f"louise: {e}", file=sys.stderr)
+        return 2
+    _print(out)
+    return 0
+
+
+def cmd_sisters_unreferenced(a) -> int:
+    """`hold sisters unreferenced [--delete --confirm-bytes N]`: the stored
+    parts no SHARD tree names any more (a forget leaves them), with their
+    size; deleted only with `--delete` and the size the listing gave
+    (CLAUDE.md RULE 1)."""
+    from app.hold import part_store
+    root = Path(a.root) if a.root else node_create._default_root()
+    if not a.delete:
+        found = part_store.unreferenced(root)
+        total = sum(f["bytes"] for f in found)
+        _print({"unreferenced": found, "bytes": total,
+                "next": f"louise hold sisters unreferenced --delete --confirm-bytes {total}" if found else None})
+        return 0
+    found = part_store.unreferenced(root)
+    total = sum(f["bytes"] for f in found)
+    if a.confirm_bytes != total:
+        print(f"louise: the unreferenced parts are {total} bytes now, not {a.confirm_bytes}: list them "
+              f"again and confirm that number; nothing deleted", file=sys.stderr)
+        return 2
+    _print(part_store.delete_unreferenced(root, yes=True))
+    return 0
+
+
 def cmd_vectors_reembed(a) -> int:
     """`hold vectors reembed <collection>`: every vector of the collection
     made again by the encoder that serves it now — for vectors a run made
@@ -6861,6 +6971,23 @@ def cmd_figures_embed(a) -> int:
         land as landing, read_run, records as rec, runs as hold_runs, shard as shard_mod
 
     name, codex = col.resolve(a.root, a.collection, exact=True)
+    if getattr(a, "release_oom", None):
+        if not (a.text or "").strip():
+            print(f"{name}: --release-oom says it in words (--text)", file=sys.stderr)
+            return 2
+        got = fe.release_memory_hold(Path(a.root), name, **{a.release_oom: a.text.strip()})
+        if got is None:
+            print(f"{name}: no memory hold on its figures pass")
+            return 2
+        print(f"{name}: the figures pass's memory hold released ({a.release_oom}: {a.text.strip()}); "
+              f"kept in its state/oom-holds.log")
+        return 0
+    held = fe.memory_hold(Path(a.root), name) if not a.dry_run else None
+    if held is not None:
+        # AN OOM KILL IS NOT RELAUNCHED UNTIL ITS CAUSE IS KNOWN (CLAUDE.md):
+        # not by the keeper, not by hand, not by supervise-pass.sh
+        print(f"louise: {name}: {held.get('says') or 'held for memory'}", file=sys.stderr)
+        return 2
     if getattr(codex.space, "figures", None) is None and a.dry_run:
         return _figures_count_only(a, name, codex)
     fe.rule_of(codex)                   # a space with no figures side: refused before anything
@@ -6872,14 +6999,18 @@ def cmd_figures_embed(a) -> int:
     # beside the worker (a fetch goes on), while every other writer still
     # excludes it (app/hold/lock.py `FIGURES_LOCK`; München, 2026-12-17)
     local = rec.local_collection(a.root, name, codex)
-    # EMBED OFF EMBEDS NO IMAGE (db.model_work_off: the one rule for every
-    # model path of a collection; operator, 2026-12-18)
+    # THE EMBED MODE, THEN THE IMAGES BOX (fe.figures_work_off: the mode rules
+    # every kind of embedding, 2026-12-18; `embed_figures`, operator, 2026-12-24)
     from app.store import db as db_mod
-    off = db_mod.model_work_off(local) if not a.dry_run else None
+    off = fe.figures_work_off(local) if not a.dry_run else None
     if off:
         print(f"louise: {off} — its images are not embedded", file=sys.stderr)
         return 3 if db_mod.MODE_UNREAD in off else 2      # a lock waits (07 §7.7: deferred)
     _take_figures_lease(a.root, name)
+    # first in line for the OOM killer when the worker's figures keeper asked
+    # it (`update.run_child`): a memory kill takes the pass, never the worker
+    from app.hold import update as update_mod
+    update_mod.raise_oom_score()
     # embedding a figure is a USE of it (invariant 9)
     licensing.require_ack(local, use="this collection's figures are embedded")
     copy_state.require_in_use(a.root, name, codex, local, use="embedding its figures")
@@ -6896,14 +7027,20 @@ def cmd_figures_embed(a) -> int:
     else:
         parts = sorted(snapshot.shards, key=lambda s: (s.slice, s.n))
     d = col.shard_dir_of(Path(a.root), name)
-    renditions, _sliced = read_run._hooks(PLUGIN_REGISTRY.get(getattr(codex, "plugin", None)))
+    plugin = PLUGIN_REGISTRY.get(getattr(codex, "plugin", None))
+    renditions, _sliced = read_run._hooks(plugin)
+    # the Met's and the Louvre's types embed their main picture only (fe.main_only)
+    main = fe.main_only(plugin)
+    drop_left = getattr(a, "drop_left_out", None)
+    if drop_left is not None and not main:
+        raise CodexError(f"{name}: --drop-left-out: its plugin embeds every picture; none is left out")
 
     place = fe.placer(local)
 
     def figures_for(s, held):
         records = landing.records_for(a.root, name, snapshot, f"{s.slice}/{s.n:05d}", None)
         return fe.figures_of(records, d / shard_mod.figures_path(s.slice, s.n),
-                             renditions=renditions, place=place, held=held)
+                             renditions=renditions, place=place, held=held, main=main)
 
     holder = _lease_holder("hold figures embed")
     stop = _ModeStop(local) if not a.dry_run else threading.Event()
@@ -6944,15 +7081,46 @@ def cmd_figures_embed(a) -> int:
     cores = cpu_limit.current().cores           # None: no limit; 0: paused (one thread)
     # the cores this process may use, not the host's (config.available_cpus)
     threads = config.available_cpus() if cores is None else max(1, int(cores))
+    # THE PART CURSOR (fe.read_cursor; operator, 2026-12-24: "Implement a
+    # cursor ... anyway a rescan can be manually triggered": `--rescan`)
+    held_now = fe.HeldDigest(fv.held(local))
+    rule_id = fe.rule_identity(codex, main=main)
+    row_bytes = int(codex.space.dim) * (2 if str(codex.space.dtype) == "f16" else 4)
+    if drop_left is not None and not a.dry_run:
+        # A DELETION IS THE OPERATOR'S, WITH ITS SIZE (CLAUDE.md RULE 1): the rows are
+        # counted now, by a dry run over every part, and dropped only if that count is
+        # the one he confirmed
+        counted = fe.build(codex, parts=parts, figures_for=figures_for, held=fe.HeldDigest(fv.held(local)),
+                           embed=lambda images: [], write=lambda rows, replace: None,
+                           drop=lambda ids: None, faults=dict(faults), dry_run=True,
+                           log=lambda m: print(m, file=sys.stderr))
+        if counted.left_out != int(drop_left):
+            _release_lease(holder)
+            print(f"louise: {name}: --drop-left-out {drop_left}: the table holds {counted.left_out} "
+                  f"row(s) of pictures past the main one now (~{counted.left_out * row_bytes / 1e6:.1f} MB "
+                  f"of vectors) — nothing dropped; confirm that count", file=sys.stderr)
+            return 2
+        print(f"  left out    {counted.left_out} row(s) of pictures past the main one: dropped as "
+              f"confirmed (~{counted.left_out * row_bytes / 1e6:.1f} MB of vectors)", file=sys.stderr)
+    if getattr(a, "rescan", False) or drop_left is not None:
+        done, why = {}, ("--rescan" if getattr(a, "rescan", False) else "--drop-left-out") + ": every part is read"
+    else:
+        done, why = fe.read_cursor(a.root, name, rule=rule_id, held=held_now.digest())
+    if why:
+        print(f"  cursor      {why}", file=sys.stderr)
+
+    def checkpoint() -> None:
+        fe.write_cursor(a.root, name, rule=rule_id, held=held_now.digest(), parts=done)
     try:
         out = fe.build(
-            codex, parts=parts, figures_for=figures_for, held=fv.held(local), embed=embed,
+            codex, parts=parts, figures_for=figures_for, held=held_now, embed=embed,
             write=lambda rows, replace: fv.write(local, rows, dim=codex.space.dim,
                                                  dtype=codex.space.dtype, replace=replace),
             drop=lambda ids: fv.drop(local, ids), kept=lambda ids: fv.vectors_of(local, ids),
             faults=faults, before_write=before_write,
             threads=threads, lanes=recipe.concurrency if recipe is not None else 1, stop=stop,
-            log=lambda m: print(m, file=sys.stderr), dry_run=a.dry_run)
+            log=lambda m: print(m, file=sys.stderr), dry_run=a.dry_run,
+            done=done, on_checkpoint=checkpoint, drop_left_out=drop_left is not None)
     except emb.GateDeferred as e:
         print(f"louise: deferred: {e}", file=sys.stderr)
         return 3
@@ -6968,17 +7136,30 @@ def cmd_figures_embed(a) -> int:
         fe.write_progress(a.root, name, target=out.seen,
                           faulted=len(faults) if not a.dry_run else out.faulted + out.skipped_faults,
                           at=_time.time())
-    if not a.dry_run and (out.written or out.dropped or out.moved) and not out.interrupted:
+        if not a.dry_run:
+            # what the worker's figures keeper asks before another pass (fe.due)
+            fe.write_passed(a.root, name, snapshot_id=snapshot.snapshot_id, at=_time.time())
+    if not a.dry_run and (out.written or out.dropped or out.moved or out.left_out_dropped) \
+            and not out.interrupted:
         print(f"  compacted   {fv.compact(local)}")
     what = "would embed" if a.dry_run else "embedded"
     print(f"{out.would_embed if a.dry_run else out.written} figure(s) {what} over {out.parts} part(s)"
           + (f", {out.replaced} replaced" if out.replaced else ""))
     print(f"  carried     {out.seen} figure(s) the parts name; the table holds {fv.count(local)}")
+    if out.from_cursor:
+        print(f"  cursor      {out.from_cursor} part(s) done by an earlier pass, unchanged: not read "
+              f"(--rescan reads every part)")
     if out.moved:
         print(f"  moved       {out.moved} row(s) whose record changed and figure did not: "
               f"placed again, the vector kept")
     if out.dropped:
         print(f"  dropped     {out.dropped} row(s) no record names any more")
+    if out.left_out_dropped:
+        print(f"  left out    {out.left_out_dropped} row(s) of pictures past the main one dropped")
+    elif out.left_out:
+        print(f"  left out    {out.left_out} row(s) of pictures past the main one, kept "
+              f"(~{out.left_out * row_bytes / 1e6:.1f} MB of vectors): only the main picture is "
+              f"embedded; `--drop-left-out {out.left_out}` deletes them")
     if out.faulted or out.skipped_faults:
         print(f"  faults      {out.faulted} new, {out.skipped_faults} kept from before "
               f"({fe.faults_path(a.root, name)})")
@@ -6997,9 +7178,9 @@ def cmd_figures_embed(a) -> int:
 
 
 class _ModeStop:
-    """`hold figures embed`'s stop: a signal, or the collection's embed mode
-    turned "off" during the pass (`db.model_work_off`, asked at most every
-    MODE_EVERY_S) — the pass then stops between requests, what was answered
+    """`hold figures embed`'s stop: a signal, or the collection's images box
+    unchecked during the pass (`figure_embed.figures_work_off`, asked at most
+    every MODE_EVERY_S) — the pass then stops between requests, what was answered
     committed (invariant 2)."""
 
     MODE_EVERY_S = 30.0
@@ -7021,8 +7202,8 @@ class _ModeStop:
         now = _time.monotonic()
         if now - self._asked >= self.MODE_EVERY_S:
             self._asked = now
-            from app.store import db as db_mod
-            off = db_mod.model_work_off(self._collection, unread_is_off=False)
+            from app.hold import figure_embed as fe
+            off = fe.figures_work_off(self._collection, unread_is_off=False)
             if off:
                 self.off = off
                 self._event.set()
@@ -7892,9 +8073,10 @@ def cmd_embedder_check(a) -> int:
     held, so a hand gate of a paused collection sorted after it never got
     through). The worker gates what it holds itself — its settle asks every
     held version-3 collection after a run change. The collection NAMED on
-    the command line is never skipped: held, the call exits 3 as before,
-    naming the holder (`node pause <collection>` releases it). Nothing left
-    to check: 3.
+    the command line is never skipped: held, it PASSES where the worker has
+    gated the run answering now (`_gated_by_worker`, read only), and exits 3
+    otherwise as before, naming the holder (`node pause <collection>`
+    releases it). Nothing left to check: 3.
     """
     # a CANDIDATE model (`--model`, `--query-model`) is gated for the one
     # collection named: no held collection is on it yet
@@ -7914,7 +8096,14 @@ def cmd_embedder_check(a) -> int:
             rc = _embedder_check_one(a, name, codex, served=checked > 0, roles=roles)
         except lock_mod.Held as e:
             if len(members) == 1 or name == named or e.holder.get("what") != lock_mod.WORKER:
-                raise
+                gated = _gated_by_worker(a, name, codex, roles) if e.holder.get("what") == lock_mod.WORKER \
+                    else None
+                if gated is None:
+                    raise
+                print(f"PASS  {name} is held by the worker, which has gated the run answering now: "
+                      + ", ".join(f"{role} run {run[:12]}" for role, run in gated))
+                checked += 1
+                continue
             print(f"  skipped     the worker holds {name}: it gates it itself after a run change "
                   f"(`node pause {name}` to gate it here)")
             skipped.append(name)
@@ -7931,6 +8120,42 @@ def cmd_embedder_check(a) -> int:
                  f"skipped, held by the worker: {', '.join(skipped)}" if skipped else
                  f"{len(members)} collection(s) on the embedder, one gate of its run"))
     return worst
+
+
+def _gated_by_worker(a, name: str, codex, only_roles: list[str] | None) -> list[tuple[str, str]] | None:
+    """[(role, run id)] where THIS collection keeps a passing statement of the
+    run answering now on every side the call asks, None otherwise. Read only:
+    the collection is the worker's, so nothing is written (no borrow, no
+    re-check, no set-aside) — the worker gates what it holds itself.
+
+    München, 2026-12-22: a chain's gate of a collection the worker held
+    deferred for ever ("is held by the node"), exit 3 each try, while the
+    worker had gated the same run itself. A run it has not gated still exits
+    3, naming the holder (`node pause <collection>` to gate it here)."""
+    from app.engines import embeddings, run_check
+    from app.hold import runs as hold_runs
+    if not hold_runs.applies(codex) or getattr(a, "model", None) or getattr(a, "query_model", None) \
+            or getattr(a, "remeasure", False):
+        return None
+    roles = (["document"] + (["query"] if codex.space.query.encoder is not None else [])
+             + (["figures"] if getattr(codex.space, "figures", None) is not None else []))
+    if only_roles is not None:
+        roles = [r for r in roles if r in only_roles]
+    try:
+        recipe = _recipe_for(codex, name)
+        who = run_check.signer()
+        out = []
+        for role in roles:
+            side = embeddings.figures_side(recipe) if role == "figures" else recipe
+            run_id = run_check.answering_run(side, query=role == "query",
+                                             probe_item=run_check.probe_for(codex, role))
+            body = hold_runs.statements(a.root, name, codex, role, signer=who).get(run_id)
+            if body is None or not hold_runs.passing(body, codex):
+                return None
+            out.append((role, run_id))
+        return out or None
+    except Exception:                       # noqa: BLE001 — nothing known: the refusal stands
+        return None
 
 
 def _named_collection(root, arg: str) -> str | None:
@@ -9241,6 +9466,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--wait", type=float, default=None, metavar="SECONDS",
                    help=f"one collection's pause: wait at most this long for the worker to let go of its "
                         f"write lock (default {PAUSE_WAIT_S:g}; 0: do not wait); exit 3 past it")
+    p.add_argument("--lease", type=float, default=None, metavar="SECONDS",
+                   help="one collection, for a tool: paused while --holder renews within SECONDS (the same "
+                        "command again), running again by itself once it stops; a chain that dies frees it")
+    p.add_argument("--holder", default=None, help="who holds the lease (default: the invoking program)")
     p.set_defaults(fn=cmd_node_pause)
     p = nverbs.add_parser("ask-hold", help="Ask's questions wait, every page stays up (a gate measuring an "
                                           "engine): for at most MINUTES, or --off")
@@ -9262,6 +9491,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_node_release_oom)
     p = nverbs.add_parser("resume", help="the node — back to what its mode runs — or one collection")
     p.add_argument("collection", nargs="?", default=None)
+    p.add_argument("--holder", default=None, help="end only this holder's lease on the collection; "
+                                                  "an operator's pause and other leases stay")
     p.set_defaults(fn=cmd_node_resume)
     p = nverbs.add_parser("mode", help="the node's mode of use, read or switched: embed (heavy embedding: "
                                       "the small chat model, everything runs) or chat (the large chat "
@@ -10189,6 +10420,27 @@ def build_parser() -> argparse.ArgumentParser:
                    help="replace an existing baseline (plan a re-embed)")
     p.set_defaults(fn=cmd_embedder_rebaseline)
 
+    sis = nouns.add_parser("sisters", help="what sister collections hold once (02 §2.7): the migration of "
+                                           "what they hold twice, and the stored parts no tree names")
+    sverbs = sis.add_subparsers(dest="verb", required=True)
+    p = sverbs.add_parser("migrate", help="SHARD parts stored once (symlinks) and a reader's chunk texts "
+                                          "read from her writer: a dry run unless --apply")
+    root_arg(p)
+    p.add_argument("--collections", default=None, help="comma-separated (default: every held collection)")
+    p.add_argument("--apply", action="store_true", help="run it (the node stopped)")
+    p.add_argument("--prepare", action="store_true",
+                   help="first, where the dry run names tables it cannot size: source_hash added "
+                        "(deletes nothing; the node stopped)")
+    p.add_argument("--confirm-bytes", type=int, default=None, dest="confirm_bytes",
+                   help="the dry run's freed_bytes: the operator's yes with its size")
+    p.set_defaults(fn=cmd_sisters_migrate)
+    p = sverbs.add_parser("unreferenced", help="stored parts no SHARD tree names, with their size; "
+                                               "--delete with --confirm-bytes")
+    root_arg(p)
+    p.add_argument("--delete", action="store_true")
+    p.add_argument("--confirm-bytes", type=int, default=None, dest="confirm_bytes")
+    p.set_defaults(fn=cmd_sisters_unreferenced)
+
     vecs = nouns.add_parser("vectors", help="this peer's vectors, and the bundles that carry them")
     vverbs = vecs.add_subparsers(dest="verb", required=True)
     p = vverbs.add_parser("build",
@@ -10218,6 +10470,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--slice", nargs="*", help="whole slices, by their value")
     p.add_argument("--dry-run", action="store_true",
                    help="count what would be embedded and exit 0 without asking the encoder")
+    p.add_argument("--release-oom", choices=("cause", "diagnostic"),
+                   help="lift the hold a memory kill put on its figures passes, saying its cause or "
+                        "the diagnostic added (--text); deploy/release-oom.sh asks this")
+    p.add_argument("--text", help="with --release-oom: the cause, or the diagnostic, in words")
+    p.add_argument("--rescan", action="store_true",
+                   help="read every part, whatever the part cursor shows done "
+                        "(state/figure-cursor.json), and write the cursor anew")
+    p.add_argument("--drop-left-out", type=int, metavar="ROWS", default=None,
+                   help="delete the held vectors of pictures past the main one (a plugin that embeds "
+                        "its main picture only: the Met, the Louvre), if ROWS is the count a dry run "
+                        "over every part finds now; every part is read")
     p.set_defaults(fn=cmd_figures_embed)
 
     p = vverbs.add_parser("export",
@@ -10486,6 +10749,14 @@ def build_parser() -> argparse.ArgumentParser:
                                                            "1000000000:1000099999)")
     p.add_argument("--ids", metavar="FILE", help="a file of uids or native ids, one a line")
     p.set_defaults(fn=cmd_dev_embed_first)
+    p = dverbs.add_parser("feed-record", help="the collection's embedding requests recorded as sent, for a "
+                                              "stand-alone replay of the same feed (measuring.md §15)")
+    root_arg(p); p.add_argument("collection")
+    p.add_argument("--minutes", type=float, default=30.0, help="how long it records (default 30)")
+    p.add_argument("--out", default=None, help="the file (default <root>/measure/feed/<collection>-<time>.jsonl)")
+    p.add_argument("--max-mb", type=int, default=2048, dest="max_mb", help="its cap (default 2048 MB)")
+    p.add_argument("--stop", action="store_true", help="end a recording at the next rollover")
+    p.set_defaults(fn=cmd_dev_feed_record)
     p = dverbs.add_parser("fetch-first", help="these Met objects fetched before the rest by the next "
                                               "acquisition pass, through its own unit fetch (writes the list)")
     root_arg(p); p.add_argument("collection")

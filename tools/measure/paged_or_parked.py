@@ -12,6 +12,13 @@ process took back on the card (median). Nothing is asked of the node: the
 files are read as they are.
 
     python3 -I tools/measure/paged_or_parked.py [TRACES_DIR] [--since YYYY-MM-DD] [--json]
+    python3 -I tools/measure/paged_or_parked.py [TRACES_DIR] [--since ...] --write [app/model_costs.json]
+
+`--write` keeps, per model, the median time to the first output once met
+paged, parked or cold — the costs the room's order reads
+(app/engines/room_order.py `bring_back`; docs/notes/room-order.md §4.2), as
+`app/model_loads.json` is written from the profile. A state with fewer than
+MIN_TIMED timed uses is left out: the order estimates it, and says so.
 """
 from __future__ import annotations
 
@@ -82,17 +89,46 @@ def summary(entries: list[dict]) -> list[dict]:
     return rows
 
 
+#: the fewest timed uses a cost is written from
+MIN_TIMED = 3
+#: the states a model is brought back from (a resident use costs no bring-back)
+BROUGHT_BACK = ("paged", "parked", "cold")
+
+
+def write(rows: list[dict], path: Path, *, source: str) -> dict:
+    """The costs file from `summary`'s rows: model -> state -> {ms, n}."""
+    models: dict[str, dict[str, dict]] = {}
+    for r in rows:
+        if r["state"] in BROUGHT_BACK and r["timed"] >= MIN_TIMED and r["first_output_ms_median"] is not None:
+            models.setdefault(r["model"], {})[r["state"]] = {"ms": r["first_output_ms_median"], "n": r["timed"]}
+    body = {"source": source,
+            "rule": (f"per model and state met (paged, parked, cold): the median time from the ask to the "
+                     f"model's first useful output, from at least {MIN_TIMED} timed uses "
+                     f"(tools/measure/paged_or_parked.py --write)"),
+            "models": dict(sorted(models.items()))}
+    path.write_text(json.dumps(body, indent=1, sort_keys=False) + "\n", encoding="utf-8")
+    return body
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("traces", nargs="?", default="/data/state/query-traces",
                     help="the traces directory: <LOUISE_ROOT>/state/query-traces (app/ask/query_trace.py trace_dir)")
     ap.add_argument("--since", help="the first UTC day read (YYYY-MM-DD)")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--write", nargs="?", const="app/model_costs.json", metavar="PATH",
+                    help="write the costs the room's order reads (default app/model_costs.json)")
     a = ap.parse_args(argv)
     files = sorted(Path(a.traces).glob("*.jsonl"))
     if a.since:
         files = [f for f in files if f.stem >= a.since]
     rows = summary(uses(files))
+    if a.write:
+        days = f"{files[0].stem}..{files[-1].stem}" if files else "none"
+        body = write(rows, Path(a.write), source=f"{a.traces}, {len(files)} day(s) of traces ({days})")
+        print(f"{a.write}: {sum(len(v) for v in body['models'].values())} cost(s) for "
+              f"{len(body['models'])} model(s)")
+        return 0
     if a.json:
         print(json.dumps(rows, indent=1))
         return 0

@@ -18,6 +18,7 @@ from app.engines import collections as collections_mod, parallel, model_pins
 from app.store import config, db, node_state
 from app.node import sizing
 from app.hold import text_index
+from app.engines import room_timings
 
 
 _stop = threading.Event()
@@ -203,6 +204,26 @@ def _reads_shared(collection) -> bool:
         return False
 
 
+def _scanned_rows(collection) -> None:
+    """A scan added or changed documents: a sister that copies the parse walks
+    her pending parse again, so what no sister holds in that version is found
+    as hers to parse (`text_index.parse_split`; a sister pushes only what she
+    parses herself). A walk is windowed: bounded per round."""
+    try:
+        if text_index.copies_parse(collection):
+            text_index.walk_parse_again(collection)
+    except Exception:   # noqa: BLE001 — a push lost is a walk at the next start
+        pass
+
+
+def _copies_parse(collection) -> bool:
+    """A sister whose rdf stage copies her writer's parse
+    (`text_index.copies_parse`): never selected for rdf here."""
+    if collection is None:
+        return False
+    return text_index.copies_parse(collection)
+
+
 #: how long a collection's embed stage stays idle before its encoder's pin
 #: is restored (app/engines/model_pins.py): the idle boundary of the stage (two
 #: settle beats, as long as an idle on-demand embedder stayed loaded before
@@ -221,7 +242,7 @@ def _release_idle_pins(now: float | None = None) -> list[str]:
     gone: list[str] = []
     with _pins_lock:
         for holder, (n, last) in list(_pins.items()):
-            if n == 0 and now - last >= PIN_IDLE_S:
+            if n == 0 and now - last >= room_timings.get("embed_pin_idle_s"):
                 del _pins[holder]
                 model_pins.release(holder)
                 gone.append(holder)

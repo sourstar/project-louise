@@ -459,6 +459,16 @@ are the ones that have drifted; prefer to add a test when you touch them.
   (tests/test_reliability_rule.py: every claim and every step-sister method
   names its author, no page shows a maker's confidence) + review (a new
   machine producer).*
+- **SISTERS SHARE EVERYTHING THEY CAN, AND ANY WORK IS DONE ONCE**
+  (operator, 2026-12-20, non-negotiable: "le sorelle condividono tutto il
+  materiale che possono condividere, e se ci sono lavori in corso da fare,
+  questo viene fatto una sola volta … per l'RDF come per qualunque altra
+  funzione"). On one node, no stage, pass or derived artefact is computed
+  twice for sisters where its result is a function of what they share. One
+  sister computes it; the others take it by `same_record` under the share's
+  identity, and make only what is their own (02 §2.7). A new stage states
+  SHARED or OWN-with-reason in docs/notes/sisters-share-the-work.md.
+  *Enforced: test (tests/test_sisters_share_the_work.py).*
 - **"Fix it after" is NEVER an option** (docs/01, promise 8). A known
   defect is fixed before anything else proceeds — before the feature it
   blocks, before the run already queued, before the deploy that is

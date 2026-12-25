@@ -205,3 +205,42 @@ def test_the_container_is_written_from_the_kept_plates_and_they_go(tmp_path, rea
 
 def test_met_asks_for_its_plates_kept():
     assert SOURCE.PLATE_CACHE is True and SOURCE.PLATE_READERS > 1
+
+
+def test_the_readers_hash_and_compress_and_the_container_is_the_serial_ones_bytes(tmp_path):
+    """München, 2026-12-24 (the Louvre's update): the plates were read in eight
+    threads but hashed and compressed on one, 0.15 of a core. Now each reader
+    verifies and compresses its own plate (`figures.frame_of`); the container
+    is byte for byte the serial path's."""
+    from app.hold import figures as fig_mod
+    data, plates = _plates()
+    on = set()
+
+    real = fig_mod.frame_of
+
+    def frame_of(key, plate):
+        on.add(threading.current_thread().name)
+        return real(key, plate)
+    threaded = _Plates(data)
+    import unittest.mock as um
+    with um.patch.object(fig_mod, "frame_of", frame_of):
+        pack_build._write_figures(threaded, tmp_path / "t", "all", 1, plates, lambda *_: None)
+    assert on and all(n.startswith("plate-read") for n in on), on
+    serial = _Plates(data)
+    serial.PLATE_READERS = 1
+    pack_build._write_figures(serial, tmp_path / "s", "all", 1, plates, lambda *_: None)
+    assert fig_mod.path_for(tmp_path / "t", "all", 1).read_bytes() == \
+        fig_mod.path_for(tmp_path / "s", "all", 1).read_bytes()
+
+
+def test_a_reader_refuses_a_plate_that_is_not_the_one_named(tmp_path):
+    from app.hold import figures as fig_mod
+    with pytest.raises(fig_mod.FigureError, match="disagree"):
+        fig_mod.frame_of("0" * 64, b"not it")
+
+
+def test_two_parts_write_their_containers_at_once_by_default(monkeypatch):
+    from app.store import config
+    assert pack_build.figure_writers() == 2
+    monkeypatch.setattr(config, "FIGURE_WRITERS", 0)
+    assert pack_build.figure_writers() == 1

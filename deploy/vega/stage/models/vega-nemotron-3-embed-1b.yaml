@@ -9,7 +9,7 @@
   },
   "flash_attention": "on",
   "gpu_layers": 999,
-  "mmap": true,
+  "mmap": false,
   "name": "vega-nemotron-3-embed-1b",
   "options": [
     "fit:off",

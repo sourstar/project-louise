@@ -98,3 +98,49 @@ def test_a_server_that_counts_nothing_is_said_so():
     assert said == ("before the request 30.6 s (the model's load 30.5, the gate 0.1); first token 1.2 s after it; "
                     "the server counted nothing")
     assert llm.timings_said(None) == ""
+
+
+def test_a_streamed_answer_asks_for_the_servers_count_and_reads_it_from_the_trailer(monkeypatch):
+    """LocalAI v5.x, as OpenAI: a streamed answer's `usage` comes in a trailer
+    with no choices, and only when `stream_options.include_usage` asks for it.
+    Not asked, no trace of 12-11..20 carried a token count (München, 2026-12-20)."""
+    sent = {}
+    lines = ["data: " + json.dumps({"choices": [{"delta": {"content": "Ciao"}}]}),
+             "data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+             "data: " + json.dumps({"choices": [], "object": "chat.completion.chunk",
+                                    "usage": {"prompt_tokens": 900, "completion_tokens": 120,
+                                              "timing_prompt_processing": 800.0,
+                                              "timing_token_generation": 4000.0}}),
+             "data: [DONE]"]
+
+    class Client:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def stream(self, method, url, json=None, headers=None):
+            sent["body"] = json
+            return _Stream(lines)
+    monkeypatch.setattr(config, "CHAT_API", "openai")
+    monkeypatch.setattr(config, "CHAT_URL", "http://localai:8080")
+    monkeypatch.setattr(llm, "warm", lambda level=None: None)
+    monkeypatch.setattr(model_load, "speaks_localai", lambda server: True)
+    monkeypatch.setattr(httpx, "Client", Client)
+    monkeypatch.setattr(llm, "refuse_on_error", lambda r: None)
+    it = llm.chat_stream([{"role": "user", "content": "x"}])
+    try:
+        while True:
+            next(it)
+    except StopIteration as s:
+        end = s.value
+    assert sent["body"]["stream_options"] == {"include_usage": True}
+    t = end.timings
+    assert (t["prompt_tokens"], t["out_tokens"], t["out_ms"]) == (900, 120, 4000.0), "decode: 30 tokens/s"
+    url, body = llm._request([{"role": "user", "content": "x"}], stream=False, temperature=0.0, max_tokens=1,
+                             num_ctx=0)
+    assert "stream_options" not in body, "only a streamed request takes it (OpenAI rejects it otherwise)"

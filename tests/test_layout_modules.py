@@ -369,8 +369,20 @@ def test_nothing_in_the_tree_says_an_old_name_and_every_import_of_app_resolves()
 #: string is not an import: the move re-words it on sight, and on 2026-12-19 seven of them were a
 #: method of the TrueNAS middleware and two the web server's target. One more here is a decision —
 #: what reads the string? — taken by whoever adds it.
+#: room_timings.TIMINGS and NOT_THE_ROOMS name the module whose constant is a `[room]` key's default
+ROOM_DEFAULT = ("importlib.import_module: room_timings.default reads the constant there; "
+                "tests/test_room_timings.py imports every one")
 SAID_IN_A_STRING = {
     ("app/format/memory_trace.py", "app.engines.parallel"): "sys.modules: the pool's module, if this process has it",
+    ("app/engines/room_timings.py", "app.ask.question_card"): ROOM_DEFAULT,
+    ("app/engines/room_timings.py", "app.ask.question_chain"): ROOM_DEFAULT,
+    ("app/engines/room_timings.py", "app.engines.gate_twin"): ROOM_DEFAULT,
+    ("app/engines/room_timings.py", "app.engines.model_evict"): ROOM_DEFAULT,
+    ("app/engines/room_timings.py", "app.engines.model_load"): ROOM_DEFAULT,
+    ("app/engines/room_timings.py", "app.engines.resident"): ROOM_DEFAULT,
+    ("app/engines/room_timings.py", "app.engines.run_check"): ROOM_DEFAULT,
+    ("app/engines/room_timings.py", "app.node.worker_models"): ROOM_DEFAULT,
+    ("app/engines/room_timings.py", "app.node.worker_shared"): ROOM_DEFAULT,
 }
 
 

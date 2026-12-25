@@ -5,10 +5,11 @@ answers checked against a validated run before any write (invariant 1),
 vectors and the manifest's marks committed together (invariant 2)."""
 from __future__ import annotations
 
+import contextlib
 import threading
 from collections import Counter
 import time
-from app.engines import collections as collections_mod, parallel, embeddings, encoder_timeouts, model_pins
+from app.engines import collections as collections_mod, parallel, embeddings, encoder_gate, encoder_timeouts, feed_record, model_pins
 from app.store import config, db, stats
 from app.format import layers as layers_mod
 from app.node import origin_missing, sizing, stage_progress
@@ -21,6 +22,13 @@ from app.node import worker_deferrals
 
 
 def _load_chunks(row, collection):
+    # W2, THE CUT ONCE (app/hold/chunk_text.py `take`): a document her writing
+    # sister's table holds whole for this very record is taken from there —
+    # no record read, no parse, no chunking — and its texts stay there (B2)
+    from app.hold import chunk_text
+    taken = chunk_text.take(collection, [row]).get(row["uid"])
+    if taken is not None:
+        return taken
     plugin = collection.plugin_instance()
     # ONE PARSE (docs/notes/one-parse.md): the fresh record where there is one
     from app.engines import parse_journal
@@ -823,7 +831,17 @@ def _next_book(con, scope, embed_allowed=True, collection=None):
             _FTS_BACKLOG, (config.MAX_RETRIES, want)).fetchone()[0]
         if ready >= want:
             return "fts", fts_row
-    r = con.execute(worker_shared._RDF_PENDING, (config.MAX_RETRIES,)).fetchone()
+    # A SISTER THAT COPIES HER WRITER'S PARSE selects no rdf work either
+    # (`worker_rdf.copy_round`; operator, 2026-12-20: one parse per corpus)
+    # — but for what NO sister holds in the same version, hers to parse once
+    # (`text_index.parse_split`: sisters are not aligned)
+    if worker_shared._copies_parse(collection):
+        from app.hold import text_index
+        own = text_index.own_parse_rows(con, collection, 1, config.MAX_RETRIES)
+        text_index.own_parse_unget(collection, own)     # a selection only: parsed, it leaves by itself
+        r = own[0] if own else None
+    else:
+        r = con.execute(worker_shared._RDF_PENDING, (config.MAX_RETRIES,)).fetchone()
     if r:
         return "rdf", r
     # rdf is exhausted, so drain whatever the tail holds even if it is short
@@ -904,6 +922,9 @@ def _embed_candidates(con, scope, limit: int, collection=None):
 #: the embed stage cuts a candidate in the parse pool when the manifest says
 #: it has at most this many chunks (`_embed_parallel`'s `prepared`)
 EMBED_PREPARE_MAX_CHUNKS = 64
+#: a candidate read at least this share empty (settled by `settle_empty`)
+#: doubles the next read, up to EMBED_SETTLE_READ_MAX (settle-empty-ahead.md)
+SETTLE_WIDEN_SHARE = 0.75
 #: documents a producer keeps submitted at once when its requests are filled
 #: across documents (`embeddings.Coalescer`): enough for `slots` requests of
 #: the gated batch at one chunk a document (wikidata: 4 × 16), no more
@@ -1040,9 +1061,15 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         by its own thread as before (the encoder is its cost, and a group of
         books would sit in memory), and so is one the pool could not cut,
         whose failure stays the document's own."""
-        short = [r for r in group_rows if 0 < (r["chunks"] or 0) <= EMBED_PREPARE_MAX_CHUNKS]
+        # W2 (app/hold/chunk_text.py `take`): what her writing sister's table
+        # holds whole for the same record, in one read for the group, taken
+        # from there and cut by no one — short or long
+        from app.hold import chunk_text
+        taken = chunk_text.take(collection, group_rows)
+        short = [r for r in group_rows if 0 < (r["chunks"] or 0) <= EMBED_PREPARE_MAX_CHUNKS
+                 and r["uid"] not in taken]
         if not short:
-            return {}
+            return taken
         try:
             # ASKED WITHOUT WAITING (2026-12-03, live 17:21Z): what the pool
             # cannot take at once, each thread cuts itself, as before the pool
@@ -1050,8 +1077,8 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             # wikidata documents sat ~5 min behind the pool's room
             got = parallel.chunks_for_rows(collection, short, wait_for_room=False)
         except Exception:   # noqa: BLE001 — each thread cuts its own, as before
-            return {}
-        return {r["uid"]: v for r, (ok, v) in zip(short, got) if ok}
+            return taken
+        return {**{r["uid"]: v for r, (ok, v) in zip(short, got) if ok}, **taken}
 
     # A LONG DOCUMENT THAT DECLARES ITS PEAK IS CUT UNDER THE ADMISSION
     # (2026-12-03, the fourth worker hold: the kernel killed the MAIN process
@@ -1078,12 +1105,16 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         if worker_shared._stop.is_set():
             return (row, None, "stopped", False)
         counts = None
+        # a document a backend died under is asked ALONE: outside the
+        # coalescer, nothing else in flight to the encoder (R5)
+        lone = encoder_timeouts.lone_needed(place, row["uid"])
         try:
             # a pool thread starts with an empty context: its requests
             # declare themselves here, or they would reach the gate at the
             # process default
             with dispatch.working_as(Level.CORPUS, collection.name), \
-                    embeddings.coalescing(co):
+                    embeddings.coalescing(None if lone else co), \
+                    (encoder_gate.alone() if lone else contextlib.nullcontext()):
                 if cut is None and heavy(row):
                     ok, got = parallel.chunks_for_rows(collection, [row])[0]
                     if not ok:
@@ -1156,6 +1187,17 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             why_deferred("stopped between two slices of it")
             return (row, None, worker_deferrals.DEFERRED, False)
         except Exception as e:  # noqa: BLE001 — isolated per document
+            dead = worker_deferrals.endpoint_died(e)
+            if dead is not None:
+                # the backend died under its request: evidence, never yet an
+                # error; asked alone next, blamed only for deaths of its own
+                n = encoder_timeouts.died(endpoint, place, row["uid"], alone=lone)
+                if n >= encoder_timeouts.KILLS_TO_BLAME:
+                    return (row, None, worker_deferrals._died_blame(dead, n), False)
+                unanswered.append(dead)
+                why_deferred(f"the backend died under it: asked alone next "
+                             f"({n} of {encoder_timeouts.KILLS_TO_BLAME} lone deaths)")
+                return (row, None, worker_deferrals.DEFERRED, False)
             timeout = worker_deferrals.endpoint_timed_out(e)
             if timeout is not None:
                 if counts is not None and counts.embedded:
@@ -1182,6 +1224,8 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                     wrong_endpoint.append(e)    # the pause is made on this thread's caller
                 if worker_deferrals.resources_exhausted(e):
                     exhausted.append(e)         # said on this thread's caller, with the census
+                if worker_deferrals.endpoint_unavailable(e):
+                    unanswered.append(e)        # its silence kept on this thread's caller
                 why_deferred(f"{type(e).__name__}: {e}")
                 return (row, None, worker_deferrals.DEFERRED, False)
             return (row, None, f"{type(e).__name__}: {e}"[:400], False)
@@ -1255,6 +1299,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     timed_out: list[BaseException] = []        # read timeouts: the endpoint held as busy
     exhausted: list[BaseException] = []        # out of files or space: said with the census
     answered_here: list[bool] = []             # a document the encoder answered
+    unanswered: list[BaseException] = []       # the encoder away or refusing (`encoder_silence`)
     platform_waits: list[BaseException] = []   # documents waiting for a platform file (work)
     endpoint = encoder_timeouts.endpoint_of(recipe)
     place = str(collection.manifest_path)
@@ -1438,8 +1483,12 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         gone = set(uids)
         return [r for r in group_rows if r["uid"] not in gone]
 
+    # how many candidates the next read asks for: a group, wider while the
+    # reads come back mostly empty (docs/notes/settle-empty-ahead.md)
+    reading = group
+
     def refill(pool) -> None:
-        nonlocal queue
+        nonlocal queue, reading
         while len(in_flight) < window and not worker_shared._stop.is_set() \
                 and not ending and (keep_going is None or keep_going()):
             if not queue:
@@ -1451,14 +1500,25 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                 # many unmarked documents as the call holds, so it is handed
                 # the next group and not the same one again (2026-12-08)
                 unmarked = len(in_flight) + len(awaiting) + len(writing_uids)
-                fresh = [r for r in _embed_candidates(con, scope, group + unmarked, collection)
-                         if r["uid"] not in seen][:group]
+                fresh = [r for r in _embed_candidates(con, scope, reading + unmarked, collection)
+                         if r["uid"] not in seen][:reading]
                 if not fresh:
                     stats.recorder().set_backlog(collection.name, False)
                     return
                 seen.update(r["uid"] for r in fresh)
                 held = read_held(fresh)
+                read = len(fresh)
                 fresh = settle_empty(fresh, held)
+                # SLOW START over empty documents (RFC 5681 §3.1's doubling):
+                # a read three quarters settled doubles the next, any other
+                # is a group again
+                widen = read - len(fresh) >= SETTLE_WIDEN_SHARE * read
+                reading = min(max(group, config.EMBED_SETTLE_READ_MAX), reading * 2) if widen else group
+                if len(fresh) > group:
+                    # a wide read's real documents beyond a group go back to
+                    # the selection: read again at the next refill, never held
+                    seen.difference_update(r["uid"] for r in fresh[group:])
+                    fresh = fresh[:group]
                 if not fresh:
                     # every one was cut to nothing and is marked: the next group
                     # (wikipedia's redirects, ~85 % of a stream: the node,
@@ -1499,6 +1559,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             tally = embeddings.EmbedCounts()
         started = time.monotonic()
         deadline = time.time() + getattr(config, "EMBED_STREAM_S", 120.0)
+        feed_record.watch(collection)      # a feed record asked or ended (measuring.md §15)
         # what is marked is out of the selection by itself; `seen` keeps only
         # what is not yet, so it never grows with the stream's length
         seen.intersection_update(set(in_flight.values()) | set(awaiting.values()) | writing_uids
@@ -1508,6 +1569,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     left = {r["uid"] for r in settle_empty([q[0] for q in queue], first_held)}
     queue = [q for q in queue if q[0]["uid"] in left]
     pin = _pin_begin(collection, recipe)
+    feed_record.watch(collection)
     try:
         if coalesce:
             co = embeddings.Coalescer(recipe, size=size, lanes=slots, name=collection.name)
@@ -1563,6 +1625,9 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         # timed out and answered nobody: a hung backend is sent nothing more
         # for a while (an answer to anyone else releases it)
         worker_deferrals._hold_busy(con, collection, endpoint, timed_out[-1])
+    if (timed_out or unanswered) and not answered_here:
+        # answered nobody: its silence, said on the card past the alarm
+        worker_deferrals._endpoint_silent(con, collection, endpoint, (unanswered or timed_out)[-1])
     if done:
         say_embedded()
     if platform_waits:

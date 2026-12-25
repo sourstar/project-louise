@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from app.engines import collections as collections_mod
 from app.ask import api, figures as F
-from app.hold import collection as col, figures as fig, snapshot as sn
+from app.hold import collection as col, figures as fig, shard as shard_mod, snapshot as sn
 from app.hold.codex import Chunker, Layer, License
 from app.pack import records as pack_records
 from tests.deposit.test_deposit_identity import node  # noqa: F401
@@ -52,8 +52,8 @@ def _record(native: str, figures=FIGURES, text=TEXT) -> dict:
             "extra": {}, "origin": f"{native}.xml", "content_hash": "ab" * 16, "origin_hash": "cd" * 16}
 
 
-def _shard(slice_: str, n: int, first: str, last: str) -> sn.Shard:
-    return sn.Shard(slice=slice_, n=n, root="sha256:" + "11" * 32, records_root="sha256:" + "22" * 32,
+def _shard(slice_: str, n: int, first: str, last: str, root: str = "sha256:" + "11" * 32) -> sn.Shard:
+    return sn.Shard(slice=slice_, n=n, root=root, records_root="sha256:" + "22" * 32,
                     first_id=first, last_id=last, records=1, chunks=1, chunks_root="sha256:" + "33" * 32,
                     tokens=1, bytes=1)
 
@@ -70,7 +70,9 @@ def an_illustrated_copy(node, *, cls="green"):  # noqa: F811
     pack_records.write_shard(d / "records/year=2023/00002.jsonl.zst", [_record("10")], record_line=2)
     fig.write_container(fig.path_for(d, "year=2023", 2), {H_A: PLATE_A})
     snap = sn.Snapshot(collection_id=codex.collection_id, snapshot_id="2026-08", previous=None,
-                       shards=(_shard("year=2023", 1, "1", "9"), _shard("year=2023", 2, "10", "20")),
+                       # the parts' own roots: a placement is built only from the bytes of its root (W5)
+                       shards=(_shard("year=2023", 1, "1", "9", shard_mod.pieces_root_of(d / "records/year=2023/00001.jsonl.zst")),
+                               _shard("year=2023", 2, "10", "20", shard_mod.pieces_root_of(d / "records/year=2023/00002.jsonl.zst"))),
                        delta=sn.Delta((), (), ()), files={})
     (d / "snapshots").mkdir(exist_ok=True)
     (d / "snapshots/2026-08.json").write_bytes(snap.canonical())
@@ -214,7 +216,7 @@ def test_a_parts_placement_is_built_once_then_looked_up(node, monkeypatch):  # n
     F.place(collection, codex, d, snap, first)
     F.CACHE.queue.join()
     files = sorted(p.name for p in F.CACHE.store(d).glob("v*.json"))
-    assert [f.split("-1111")[0] for f in files] == [f"v{F.PLACEMENT_VERSION}-year=2023-00001",
+    assert [f.rsplit("-", 1)[0] for f in files] == [f"v{F.PLACEMENT_VERSION}-year=2023-00001",
                                                      f"v{F.PLACEMENT_VERSION}-year=2023-00002"], files
     F.CACHE.clear()
 

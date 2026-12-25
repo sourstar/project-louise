@@ -51,6 +51,7 @@ the part that prevents the seventh.
 | `scheduled-checks` | `scheduled_checks.loop` | the checks the scheduler owes, one at a time, each a child process |
 | `share-fetch` | `transport.loop` | what peers offer, fetched within the budget |
 | `update-keeper` | `_update_keeper` | a collection's update by its cadence, in the node's night |
+| `figures-keeper` | `_figures_keeper` | every collection's images embedded as its text is, one collection at a time, when its latest snapshot has images no whole pass embedded (docs/notes/figures-embed-stage.md) |
 | `claim-index` | `_claim_index_keeper` | the derived state of the annotations collections |
 | `history-requests` | `_history_server` | the fetches a question asks for, each on a thread of its own |
 | `settle-runs` | `_settle_runs_for_search` | the re-check of a kept run statement before the vector leg relies on it |

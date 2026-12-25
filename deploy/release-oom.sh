@@ -24,8 +24,13 @@ if [ ! -e "$OOM_HOLD" ]; then
     # (app/hold/update.py MEMORY_HOLD; 2026-12-10 04:08Z): lifted inside the
     # worker's container, which holds the collection's state
     WORKER=${WORKER_CONTAINER:-ix-louise-rag-worker-1}
+    # THE WORKER'S FIGURES KEEPER holds its pass in figure-progress.json
+    # (app/hold/figure_embed.py MEMORY_HOLD; 2026-12-24): asked when the update
+    # pass holds nothing
     if command -v docker >/dev/null 2>&1 && docker inspect "$WORKER" >/dev/null 2>&1; then
-        exec docker exec "$WORKER" python -m app.louise hold collection update "$NAME" \
+        docker exec "$WORKER" python -m app.louise hold collection update "$NAME" \
+            --release-oom "${KIND#--}" --text "$TEXT" && exit 0
+        exec docker exec "$WORKER" python -m app.louise hold figures embed "$NAME" \
             --release-oom "${KIND#--}" --text "$TEXT"
     fi
     echo "release-oom: no memory hold for $NAME ($OOM_HOLD), and no worker container $WORKER to ask"

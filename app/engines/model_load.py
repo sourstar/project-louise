@@ -53,6 +53,7 @@ import httpx
 
 from .. import APP_DIR
 from . import httpc
+from . import room_timings
 
 #: how long one `/system` answer is trusted by the worker's hot path
 SYSTEM_TTL_S = 2.0
@@ -196,7 +197,7 @@ _anchor: dict[tuple[str, str], tuple[int | None, int, float, float]] = {}
 #: AS ITS LOAD LEFT IT (2026-11-25). (server, model) -> the backend pid of a
 #: load THIS PROCESS SAW BEGIN — the reading before showed the model absent, or
 #: under another pid — and (server, model) -> (pid, bytes): what that process
-#: held the first time it was STEADY (the same bytes for LOAD_REST_S) after it.
+#: held the first time it was STEADY (the same bytes for `[room] at_rest_s`) after it.
 #: The one reading of a model that keeps its context which is known to be the
 #: model whole and at rest: the fewest reading (`_rest`) is not — on the node
 #: in query mode the 35B, 21,449 MiB loaded, was read at 13,275 while the
@@ -207,8 +208,8 @@ _load_seen: dict[tuple[str, str], int] = {}
 _load_rest: dict[tuple[str, str], tuple[int, int]] = {}
 #: how long a new load's bytes must stay the same to be "as its load left it":
 #: past the parts of a load (weights 0.2–0.8 s, the warm-up 1.5–3.5 s; the
-#: 35B's 99 s load changes at every reading), = app/engines/resident.py AT_REST_S
-LOAD_REST_S = 10.0
+#: 35B's 99 s load changes at every reading) — `[room] at_rest_s`, the figure
+#: app/engines/resident.py AT_REST_S holds (app/engines/room_timings.py)
 #: the clock the readings are timed on (a test's own)
 _rest_clock = time.monotonic
 #: = app/engines/resident.py REST_FLOOR (that module's reasons; kept here, where the
@@ -280,6 +281,7 @@ def reset() -> None:
         _cpu.clear()
         _backends.clear()
         _configured.clear()
+        _room_classes.clear()
         _rest.clear()
         _anchor.clear()
         _load_seen.clear()
@@ -394,7 +396,7 @@ def _fetch_system(server: str) -> frozenset[str] | None:
                     _load_rest.pop(k, None)
                 a = _anchor[k]
                 if (_load_seen.get(k) == pid and _load_rest.get(k, (None, 0))[0] != pid
-                        and a[3] - a[2] >= LOAD_REST_S):
+                        and a[3] - a[2] >= room_timings.get("at_rest_s")):
                     _load_rest[k] = (pid, v)
     return frozenset(m["id"] for m in held)
 
@@ -669,6 +671,106 @@ def backend_of(url: str, model: str | None, max_age_s: float | None = None) -> s
 CONFIG_TTL_S = 30.0
 #: (server, model) -> (monotonic time read, the backend its config names or None)
 _configured: dict[tuple[str, str], tuple[float, str | None]] = {}
+#: (server, model) -> (monotonic time read, its room class, or None: not known)
+_room_classes: dict[tuple[str, str], tuple[float, str | None]] = {}
+
+#: THE ROOM CLASSES (operator, 2026-12-23: every model "must be either parkable
+#: or pageable", and one that is neither is used only with his permission,
+#: `[models] permitted_unpageable`):
+#:   pageable — the driver moves its idle memory to the host and back on use;
+#:   parkable — its file says `park: true` and its weights are a parkable pool
+#:              (engine 0014/0023), committed physical memory that needs real
+#:              free VRAM and that LocalAI parks;
+#:   neither  — any other.
+PAGEABLE, PARKABLE, NEITHER = "pageable", "parkable", "neither"
+#: the backends whose memory the driver is known to page: OUR llama.cpp SYCL
+#: builds (engine 0019: the VRAM check off and 2 GiB buffers by default;
+#: measured 2026-11-25, about 45 GiB of models on the 32 GiB card, 13.3–14.9 GiB
+#: in the driver's gtt), named `louise-sycl-…`, and VeGa's wrappers of them.
+#: LocalAI's stock `llama-cpp` is not one: upstream keeps the VRAM check on.
+#: OUR CPU builds are pageable by design, not by the prefix they share: their
+#: weights are host memory, which the kernel pages (`louise-cpu-llama-cpp-*`,
+#: VeGa's `vega-louise-llama-cpp-cpu`; the Nemotron twin the gates' CPU
+#: reference uses, München 2026-12-23). Another backend is added here only
+#: with its measurement
+PAGEABLE_BACKENDS = ("louise-sycl-", "vega-louise-llama-cpp-cpu", "louise-cpu-llama-cpp-",
+                     "vega-louise-llama-cpp", "vega-llama-cpp")
+
+
+def _truthy(v: object) -> bool:
+    return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_of(cfg: dict) -> dict[str, str]:
+    """A model file's `env` as LocalAI's config API gives it: a mapping, or a
+    list of `NAME=value` strings."""
+    env = cfg.get("env")
+    if isinstance(env, dict):
+        return {str(k): str(v) for k, v in env.items()}
+    if isinstance(env, list):
+        return dict(str(x).split("=", 1) for x in env if isinstance(x, str) and "=" in x)
+    return {}
+
+
+def classify(cfg: dict) -> str | None:
+    """A MODEL'S ROOM CLASS FROM ITS OWN FILE (`PAGEABLE`, `PARKABLE`,
+    `NEITHER`; None where the file names no backend). Pure. The case that made it (2026-12-23, 19:53:24Z, query mode):
+    louise-speech-b70, a parkable pool, was let over the card as if it paged;
+    "the device refused memory for a parkable buffer (0 of 1310 MiB committed)"
+    and the mic failed."""
+    env = _env_of(cfg)
+    if _truthy(env.get("GGML_SYCL_PARKABLE", "0")):
+        return PARKABLE if cfg.get("park") is True else NEITHER
+    backend = str(cfg.get("backend") or "").strip()
+    if not backend:
+        return None                  # the file names no backend: LocalAI picks one at the load, not known
+    check = env.get("GGML_SYCL_BMG_VRAM_CHECK")
+    if backend.startswith(PAGEABLE_BACKENDS) and (check is None or check.strip() == "0"):
+        return PAGEABLE
+    return NEITHER
+
+
+def room_class(url: str, model: str | None, max_age_s: float | None = None) -> str | None:
+    """`model`'s room class (`classify`), read from LocalAI's model-config API
+    WITHOUT LOADING IT, as `configured_backend` reads its backend; None when the
+    runner cannot say (bounded: PROBE_TIMEOUT_S), and the caller keeps today's rule."""
+    if not model:
+        return None
+    server = server_of(url)
+    limit = CONFIG_TTL_S if max_age_s is None else max_age_s
+    with _lock:
+        got = _room_classes.get((server, model))
+    if got is not None and time.monotonic() - got[0] < limit:
+        return got[1]
+    out: str | None = None
+    try:
+        r = httpc.get(f"{server}/api/models/config-json/{model}", timeout=PROBE_TIMEOUT_S)
+        if r.status_code == 200 and isinstance(r.json(), dict):
+            out = classify(r.json())
+    except Exception:   # noqa: BLE001 — unreachable, not LocalAI's: not known
+        out = None
+    with _lock:
+        _room_classes[(server, model)] = (time.monotonic(), out)
+    return out
+
+
+def unpermitted(url: str, model: str | None) -> LoadRefused | None:
+    """THE OPERATOR'S PERMISSION (2026-12-23): the refusal of a model that is
+    neither pageable nor parkable and that `[models] permitted_unpageable` does
+    not name; None for any other, and where its class cannot be read."""
+    if room_class(url, model) != NEITHER:
+        return None
+    from app.store import platform_config
+    try:
+        permitted = platform_config.load().models.permitted_unpageable
+    except Exception:   # noqa: BLE001 — a file that does not load permits nothing
+        permitted = ()
+    if model in permitted:
+        return None
+    return LoadRefused(
+        f"{model}: not loaded — its file makes it neither pageable nor parkable, and a model used "
+        f"on this node must be one or the other unless the operator permits it "
+        f"([models] permitted_unpageable in platform.toml)", model=str(model))
 
 
 def configured_backend(url: str, model: str | None, max_age_s: float | None = None) -> str | None:
@@ -1116,6 +1218,14 @@ def _ensure_loaded(url: str, model: str | None, warm: Callable[[float], object],
         if isinstance(flight.error, (LoadTimeout, LoadRefused)):
             raise flight.error
         return time.monotonic() - t0
+    refused = unpermitted(server, model)
+    if refused is not None:
+        flight.error = refused
+        _record(ColdStart(time.time(), server, model, caller, 0.0, bound, f"refused: {_ends(str(refused))}"))
+        with _lock:
+            _flights.pop(key, None)
+        flight.done.set()
+        raise refused
     deferred = _make_room(server, model)
     if deferred is not None:
         # the load waits for the work beside it: never sent, and every caller
@@ -1193,7 +1303,7 @@ def _make_room(server: str, model: str) -> LoadDeferred | None:
     if got is not None and got.deferred:
         # dropped at once (a question's step with a fallback, the host short): nothing was waited for
         return LoadDeferred(f"{model}: not loaded now — {got.why}", model=model,
-                            bound_s=0.0 if got.dropped else model_evict.WORK_WAIT_S
+                            bound_s=0.0 if got.dropped else room_timings.get("work_wait_s")
                             + (model_evict.late_s() if got.question else 0.0))
     return None
 
@@ -1229,7 +1339,7 @@ def warm_behind(url: str, model: str | None, warm: Callable[[float], object], *,
         got = _behind.get(key)
         if got is not None and got[0].is_alive():
             return False
-        if got is not None and got[1] is not None and time.monotonic() - got[1] < BEHIND_GRACE_S:
+        if got is not None and got[1] is not None and time.monotonic() - got[1] < room_timings.get("behind_grace_s"):
             return True
         # the admin's question it loads for, its ask noted as made ahead (app/ask/query_trace.py)
         from app.ask import query_trace

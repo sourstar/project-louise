@@ -517,12 +517,13 @@ def test_the_large_chat_model_has_its_measured_bound_not_the_nodes_default():
     switch to query mode, against the node's default bound of 120 s — it was
     in no profile, so a load one fifth slower (a cold page cache) would have
     ended as a timeout at the switch and again at his first question. By the
-    file's own rule its bound is three times its slowest cold start."""
+    file's own rule its bound is three times its slowest cold start (the
+    profile of 2026-12-21, on the link at 32 GT/s x16: 37.4 s from disk)."""
     raw = jsonlib.loads(model_load.BOUNDS_FILE.read_text(encoding="utf-8"))
     m = raw["models"]["louise-chat-qwen3.6-35b-a3b"]
     assert m["load_timeout_s"] >= 3 * m["cold_max_s"] and m["load_timeout_s"] % 5 == 0
     model_load.reset()
-    assert model_load.load_timeout_s("louise-chat-qwen3.6-35b-a3b") == m["load_timeout_s"] == 300
+    assert model_load.load_timeout_s("louise-chat-qwen3.6-35b-a3b") == m["load_timeout_s"]
 
 
 def test_a_cold_start_is_published_by_another_thread(monkeypatch):

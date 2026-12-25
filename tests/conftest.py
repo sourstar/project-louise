@@ -40,6 +40,38 @@ def the_process_default_viewer_is_restored():
     viewing._default = saved
 
 
+#: what a test waits for a run check's look it started (`run_check.GATE_WAIT_S`,
+#: 20 s on the node): a look over a test's fake encoder takes 4-7 s here, and
+#: a node staging run beside its own work took longer than 20 s for seven of
+#: them (München, 2026-12-24, ae3ba3d: the query side's gate still running at
+#: the assert). The wait ends when the look does, so a quick look costs no more
+GATE_WAIT_IN_TESTS_S = 180.0
+
+
+@pytest.fixture(autouse=True)
+def a_test_waits_for_the_look_it_started(monkeypatch):
+    """A test that asks `embed_allowed` for a verdict gets the look's verdict,
+    not the answer given beside a look still running because the machine was
+    busy. A test of that answer sets GATE_WAIT_S itself (tests/test_gate_pass.py)."""
+    from app.engines import run_check
+    monkeypatch.setattr(run_check, "GATE_WAIT_S", GATE_WAIT_IN_TESTS_S)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def the_room_reads_no_measured_costs(monkeypatch, tmp_path_factory):
+    """`app/model_costs.json` is the node's measurement (München, 2026-12-23),
+    shipped with the code. The room's rules are tested on the costs a test
+    states, never on what the node measured: the shipped file named
+    vega-bge-m3 9.8 s back parked, where three tests' estimates read 0.4 s.
+    A test that wants costs points COSTS_FILE at its own file."""
+    from app.engines import room_order
+    monkeypatch.setattr(room_order, "COSTS_FILE", tmp_path_factory.getbasetemp() / "no-model-costs.json")
+    room_order._costs[0] = None
+    yield
+    room_order._costs[0] = None
+
+
 @pytest.fixture(autouse=True)
 def the_process_makes_manifests_again():
     """The web's entry point (app/surfaces/web_main.py) makes this process one that
@@ -101,7 +133,7 @@ def fresh_worker_state():
     completed walk must not decide the next test's selection (that leak
     is exactly the bug the re-index cursor's key had in production)."""
     from app.store import cpu_limit
-    from app.engines import encoder_timeouts, parallel, sched, translate
+    from app.engines import encoder_gate, encoder_timeouts, parallel, sched, translate
     from app.ask import language_plan
     from app.node import sizing, worker
     from app.node import worker_publish
@@ -114,6 +146,7 @@ def fresh_worker_state():
     from app.rage import dispatch
     dispatch.reset()
     encoder_timeouts.reset()
+    encoder_gate.reset()
     language_plan.reset()
     translate.reset()
     sched.scheduler().reset()
@@ -135,6 +168,12 @@ def fresh_worker_state():
     parallel.forget_deferred()
     # nor the rows that did not come back alone from a process of their own
     parallel.forget_gone_alone()
+    # nor what a part's rows were seen to need (pool-learns-memory.md), nor
+    # a test's in-process `_child_init`, which turns the measuring of rows on:
+    # a later test's own VmHWM reading must stay this process's own
+    parallel.forget_learned()
+    parallel._measures = False
+    parallel._life_peak = 0
     # nor a journal of what this process parses, nor a suspect of one before it
     from app.engines import parse_journal
     parse_journal.reset()
@@ -145,6 +184,8 @@ def fresh_worker_state():
     # the node profile's cached limit and each collection's watch of it
     cpu_limit.reset()
     worker._cpu_watches.clear()
+    # nor the node's mode as a stream last read it (`_embedding_stands_down`)
+    worker._stands_down_read = None
     # the beat reaches `_log_shares` now; its 600 s throttle must not carry
     # one test's log into the next
     worker_publish._last_shares_log = 0.0

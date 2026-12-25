@@ -35,7 +35,7 @@
   "threads": 6,
   "gpu_layers": 999,
   "flash_attention": "on",
-  "mmap": true,
+  "mmap": false,
   "parameters": {
     "model": "weights/bge-m3/bge-m3-FP16.gguf",
     "batch": 8192,

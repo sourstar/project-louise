@@ -24,7 +24,7 @@ meanwhile, and stay unused if it fails.
 | gutenberg (with plates, record line 2) | yes, `figures` from the EPUBs | 739,771 plates, 47.8 GB | `alt`, 53 %, as `[Illustration: …]` in the text |
 | EUR-Lex5 (parser 6, line 3) | yes, Formex TIFF/JPEG/PNG/GIF and page scans | 335,166 (+ 4,711 scans) | none from Formex |
 | met (line 3) | yes, every image of an object | ~517k originals + ~262k small | none |
-| louvre (line 3) | yes, admitted pictures, origin-only | ~520k (demo 1,329) | none |
+| louvre (line 3) | yes, admitted pictures, origin-only | ~520k objects, about 1.9 pictures each (demo: 1,329 pictures in 710 notices; corrected 2026-12-24, figures-embed-stage.md §7) | none |
 | wikipedia | **no**: wikitext names Commons files (`extra.images`) | — | — |
 | neuris | parser ≤ 5: inside the manifestation zips, listed in `extra.members` only; parser 6 (step 8): `figures` where the text places an `<img>` | owed from the node | `alt`, where written |
 | legi, normattiva | no (dropped by JORF's open data; annexes not read) | — | — |
@@ -62,6 +62,18 @@ describer's rule (`prepare`, unchanged) at `figures.input`, sent as
 collections have none, the fourth's is already in its text, and one form keeps
 the function the same everywhere. A figure that is not carried on this node is
 not embedded here (a slice a node may hold or not, embed or not: invariant 11).
+
+*Amended 2026-12-24* (the operator: "The met and the louvre collection types: when images are
+embedded only the main one is. Delete the embeddings of the other ones."): a plugin that declares
+`FIGURES_EMBEDDED = "main"` (the Met, the Louvre; `figure_embed.main_only`) embeds one figure per
+record, its MAIN picture: the record's first figure that is not a smaller rendition of another (the
+Met's primaryImage where it served one, the Louvre's picture of lowest `position`), where this node
+carries it, never another in its place. Every picture stays held and shown (invariant 11); only
+the embedding chooses. The rule is in the part cursor's rule identity, so the first pass under it
+reads every part. A held vector of another picture is counted and kept, never dropped as stale: a
+deletion is the operator's with its size (CLAUDE.md RULE 1), so `hold figures embed <name>
+--drop-left-out ROWS` deletes them only when ROWS is the count a dry run over every part finds at
+that moment, and prints their size. The Louvre held 36,635 vectors for 15,244 records before it.
 
 **D3 — where the vectors rest.** A second LanceDB table, `figures`, beside
 `chunks` in the space's database: `id`, `book_id` (the uid), `seq`, `figure`

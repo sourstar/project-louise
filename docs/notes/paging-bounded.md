@@ -246,7 +246,7 @@ was always whole.
     uses again later. After the last stage, "the next" is the chain's first model.
 
     Every other model of the chain gives way when a load needs its room:
-    - **Order:** `next_use` (Belady's MIN in `eligible`). A finished model goes before any model still needed; among those,
+    - **Order:** `next_use` (Belady's MIN, now a tie-break in `room_order`; Amended 2026-12-23: the order in which models give their room is docs/notes/room-order.md (R1); where this says otherwise, that note stands.). A finished model goes before any model still needed; among those,
       the one needed furthest ahead goes first.
     - **How:** the way `make_room` already gives a question's room. A model is parked where its run is admitted; otherwise it is
       paged, where the mode pages. It is stopped only where the host's floor refuses the page, or where the mode unloads.

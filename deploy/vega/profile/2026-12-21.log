@@ -1,0 +1,118 @@
+16:47:19 vega-nemotron-3-embed-1b (vega-embed)
+16:47:29   cold 1: 9.35 s (HTTP 200) phases {'process_spawned': 0.433, 'vram_first': 2.602, 'vram_95pct': 6.097, 'listed_by_system': 9.356, 'answered': 9.35}
+16:47:33   cold 2: 3.936 s (HTTP 200) phases {'process_spawned': 0.216, 'vram_first': 0.433, 'vram_95pct': 0.87, 'listed_by_system': 3.914, 'answered': 3.936}
+16:47:38   cold 3: 3.97 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.431, 'vram_95pct': 0.868, 'listed_by_system': 4.125, 'answered': 3.97}
+16:47:38   memory after load: vram 3872.4 MiB, size_vram 3872.4, rss 995.6
+16:47:38   warm {'inputs': 1, 'chars': 300}: 0.011 s (min 0.009, max 0.018)
+16:47:38   warm {'inputs': 8, 'chars': 300}: 0.078 s (min 0.074, max 0.078)
+16:47:40   warm {'inputs': 32, 'chars': 300}: 0.298 s (min 0.291, max 0.298)
+16:47:40   warm {'inputs': 1, 'chars': 1000}: 0.017 s (min 0.015, max 0.028)
+16:47:40   warm {'inputs': 8, 'chars': 1000}: 0.144 s (min 0.141, max 0.162)
+16:47:42   warm {'inputs': 32, 'chars': 1000}: 0.545 s (min 0.513, max 0.567)
+16:47:42   memory after warm: vram 3883.5 MiB, rss 1076.8
+16:47:43 louise-rerank-nemotron-1b (rerank)
+16:47:50   cold 1: 6.74 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.864, 'vram_95pct': 2.389, 'listed_by_system': 6.74, 'answered': 6.74}
+16:47:55   cold 2: 4.834 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.215, 'vram_95pct': 0.867, 'listed_by_system': 4.99, 'answered': 4.834}
+16:48:01   cold 3: 4.839 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.215, 'vram_95pct': 0.868, 'listed_by_system': 4.992, 'answered': 4.839}
+16:48:01   memory after load: vram 3182.1 MiB, size_vram 3182.1, rss 443.9
+16:48:01   warm {'docs': 10, 'chars': 300}: 0.083 s (min 0.08, max 0.092)
+16:48:03   warm {'docs': 50, 'chars': 300}: 0.408 s (min 0.399, max 0.421)
+16:48:04   warm {'docs': 10, 'chars': 3000}: 0.438 s (min 0.418, max 0.446)
+16:48:13   warm {'docs': 50, 'chars': 3000}: 2.192 s (min 2.151, max 2.217)
+16:48:13   memory after warm: vram 3216.5 MiB, rss 465.8
+16:48:13 louise-rerank-nemotron-1b-q8 (rerank)
+16:48:19   cold 1: 4.952 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.215, 'vram_95pct': 1.085, 'listed_by_system': 4.997, 'answered': 4.952}
+16:48:24   cold 2: 4.535 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.215, 'vram_95pct': 0.65, 'listed_by_system': 4.567, 'answered': 4.535}
+16:48:29   cold 3: 4.435 s (HTTP 200) phases {'process_spawned': 0.216, 'vram_first': 0.216, 'vram_95pct': 0.651, 'listed_by_system': 4.559, 'answered': 4.435}
+16:48:29   memory after load: vram 2147.5 MiB, size_vram 2147.5, rss 480.7
+16:48:29   warm {'docs': 10, 'chars': 300}: 0.097 s (min 0.091, max 0.115)
+16:48:31   warm {'docs': 50, 'chars': 300}: 0.482 s (min 0.461, max 0.526)
+16:48:33   warm {'docs': 10, 'chars': 3000}: 0.495 s (min 0.492, max 0.507)
+16:48:43   warm {'docs': 50, 'chars': 3000}: 2.475 s (min 2.472, max 2.516)
+16:48:43   memory after warm: vram 2166.3 MiB, rss 499.4
+16:48:43 louise-chat-qwen3.5-9b-q4-p0 (chat)
+16:48:55   cold 1: 11.768 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.431, 'vram_95pct': 8.478, 'listed_by_system': 11.731, 'answered': 11.768}
+16:49:00   cold 2: 4.45 s (HTTP 200) phases {'process_spawned': 0.216, 'vram_first': 0.433, 'vram_95pct': 1.526, 'listed_by_system': 4.569, 'answered': 4.45}
+16:49:05   cold 3: 4.345 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.215, 'vram_95pct': 1.526, 'listed_by_system': 4.351, 'answered': 4.345}
+16:49:05   memory after load: vram 9796.0 MiB, size_vram 9796.0, rss 1238.5
+16:49:06   warm {'max_tokens': 1}: 0.024 s (min 0.024, max 0.024)
+16:49:10   warm {'max_tokens': 100}: 1.194 s (min 1.193, max 1.196)
+16:49:10   memory after warm: vram 9831.8 MiB, rss 1254.8
+16:49:11 louise-chat-qwen3.6-35b-a3b (chat)
+16:49:48   cold 1: 37.416 s (HTTP 200) phases {'process_spawned': 0.214, 'vram_first': 0.43, 'vram_95pct': 32.605, 'listed_by_system': 37.383, 'answered': 37.416}
+16:49:58   cold 2: 9.242 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.646, 'vram_95pct': 5.005, 'listed_by_system': 9.142, 'answered': 9.242}
+16:50:07   cold 3: 8.023 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.432, 'vram_95pct': 3.709, 'listed_by_system': 8.048, 'answered': 8.023}
+16:50:07   memory after load: vram 24151.8 MiB, size_vram 24151.8, rss 1251.6
+16:50:07   warm {'max_tokens': 1}: 0.036 s (min 0.036, max 0.036)
+16:50:11   warm {'max_tokens': 100}: 0.833 s (min 0.833, max 0.835)
+16:50:11   memory after warm: vram 24162.9 MiB, rss 1300.1
+16:50:11 vega-bge-m3 (vega-embed)
+16:50:19   cold 1: 7.53 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.433, 'vram_95pct': 2.388, 'listed_by_system': 7.6, 'answered': 7.53}
+16:50:25   cold 2: 5.705 s (HTTP 200) phases {'process_spawned': 0.216, 'vram_first': 0.435, 'vram_95pct': 0.868, 'listed_by_system': 5.853, 'answered': 5.705}
+16:50:31   cold 3: 5.706 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.43, 'vram_95pct': 0.863, 'listed_by_system': 5.881, 'answered': 5.706}
+16:50:31   memory after load: vram 1319.9 MiB, size_vram 1319.9, rss 1168.0
+16:50:32   warm {'inputs': 1, 'chars': 300}: 0.009 s (min 0.009, max 0.01)
+16:50:32   warm {'inputs': 8, 'chars': 300}: 0.058 s (min 0.058, max 0.066)
+16:50:33   warm {'inputs': 32, 'chars': 300}: 0.228 s (min 0.227, max 0.228)
+16:50:33   warm {'inputs': 1, 'chars': 1000}: 0.018 s (min 0.016, max 0.024)
+16:50:33   warm {'inputs': 8, 'chars': 1000}: 0.116 s (min 0.113, max 0.123)
+16:50:35   warm {'inputs': 32, 'chars': 1000}: 0.466 s (min 0.462, max 0.476)
+16:50:35   memory after warm: vram 1324.3 MiB, rss 1189.9
+16:50:35 vega-medcpt-query (vega-embed)
+16:50:39   cold 1: 3.577 s (HTTP 200) phases {'process_spawned': 0.216, 'vram_first': 0.433, 'vram_95pct': 0.867, 'listed_by_system': 3.7, 'answered': 3.577}
+16:50:43   cold 2: 3.156 s (HTTP 200) phases {'process_spawned': 0.217, 'vram_first': 0.434, 'vram_95pct': 0.434, 'listed_by_system': 3.259, 'answered': 3.156}
+16:50:47   cold 3: 2.949 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.215, 'vram_95pct': 0.438, 'listed_by_system': 3.039, 'answered': 2.949}
+16:50:47   memory after load: vram 482.0 MiB, size_vram 482.0, rss 436.5
+16:50:47   warm {'inputs': 1, 'chars': 300}: 0.008 s (min 0.008, max 0.008)
+16:50:47   warm {'inputs': 8, 'chars': 300}: 0.049 s (min 0.048, max 0.067)
+16:50:48   warm {'inputs': 32, 'chars': 300}: 0.187 s (min 0.186, max 0.197)
+16:50:48   warm {'inputs': 1, 'chars': 1000}: 0.009 s (min 0.008, max 0.045)
+16:50:48   warm {'inputs': 8, 'chars': 1000}: 0.068 s (min 0.067, max 0.07) ERR {"error":{"code":500,"message":"rpc error: code = Internal desc = input (606 tokens) is too large to process. increase t
+16:50:49   warm {'inputs': 32, 'chars': 1000}: 0.252 s (min 0.251, max 0.253) ERR {"error":{"code":500,"message":"rpc error: code = Internal desc = input (606 tokens) is too large to process. increase t
+16:50:49   memory after warm: vram 484.6 MiB, rss 474.5
+16:50:49 vega-qwen3-embedding-4b (vega-embed)
+16:50:55   cold 1: 5.927 s (HTTP 200) phases {'process_spawned': 0.217, 'vram_first': 0.217, 'vram_95pct': 3.921, 'listed_by_system': 5.874, 'answered': 5.927}
+16:50:59   cold 2: 2.71 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.215, 'vram_95pct': 0.649, 'listed_by_system': 2.817, 'answered': 2.71}
+16:51:02   cold 3: 2.907 s (HTTP 200) phases {'process_spawned': 0.216, 'vram_first': 0.216, 'vram_95pct': 0.65, 'listed_by_system': 2.833, 'answered': 2.907}
+16:51:02   memory after load: vram 4362.6 MiB, size_vram 4362.6, rss 846.1
+16:51:02   warm {'inputs': 1, 'chars': 300}: 0.027 s (min 0.026, max 0.031)
+16:51:03   warm {'inputs': 8, 'chars': 300}: 0.216 s (min 0.207, max 0.269)
+16:51:07   warm {'inputs': 32, 'chars': 300}: 0.878 s (min 0.876, max 0.999)
+16:51:07   warm {'inputs': 1, 'chars': 1000}: 0.07 s (min 0.068, max 0.077)
+16:51:09   warm {'inputs': 8, 'chars': 1000}: 0.555 s (min 0.528, max 0.561)
+16:51:18   warm {'inputs': 32, 'chars': 1000}: 2.25 s (min 2.237, max 2.262)
+16:51:18   memory after warm: vram 4369.1 MiB, rss 873.9
+16:51:19 louise-rerank-medcpt (rerank)
+16:51:47   cold 1: 27.794 s (HTTP 200) phases {'process_spawned': 0.216, 'vram_first': 1.298, 'vram_95pct': 2.165, 'listed_by_system': 27.88, 'answered': 27.794}
+16:51:50   cold 2: 2.706 s (HTTP 200) phases {'process_spawned': 0.219, 'vram_first': 0.443, 'vram_95pct': 0.662, 'listed_by_system': 2.628, 'answered': 2.706}
+16:51:53   cold 3: 2.684 s (HTTP 200) phases {'process_spawned': 0.217, 'vram_first': 0.439, 'vram_95pct': 0.657, 'listed_by_system': 2.613, 'answered': 2.684}
+16:51:53   memory after load: vram 423.1 MiB, size_vram 423.1, rss 313.1
+16:51:54   warm {'docs': 10, 'chars': 300}: 0.026 s (min 0.026, max 0.027)
+16:51:54   warm {'docs': 50, 'chars': 300}: 0.096 s (min 0.096, max 0.097)
+16:51:54   warm {'docs': 10, 'chars': 3000}: 0.029 s (min 0.029, max 0.029)
+16:51:55   warm {'docs': 50, 'chars': 3000}: 0.108 s (min 0.107, max 0.109)
+16:51:55   memory after warm: vram 423.1 MiB, rss 324.8
+16:51:55 louise-translate-madlad (translate)
+16:52:07   cold 1: 12.404 s (HTTP 200) phases {'process_spawned': 0.217, 'vram_first': 0.217, 'vram_95pct': 2.401, 'listed_by_system': 5.674, 'answered': 12.404}
+16:52:19   cold 2: 11.176 s (HTTP 200) phases {'process_spawned': 0.216, 'vram_first': 0.216, 'vram_95pct': 1.313, 'listed_by_system': 4.36, 'answered': 11.176}
+16:52:32   cold 3: 11.643 s (HTTP 200) phases {'process_spawned': 0.216, 'vram_first': 0.216, 'vram_95pct': 1.311, 'listed_by_system': 4.801, 'answered': 11.643}
+16:52:32   memory after load: vram 4916.3 MiB, size_vram 4916.3, rss 645.3
+16:52:50   warm {'items': 1, 'chars': 200}: 2.808 s (min 1.213, max 6.975)
+16:53:33   warm {'items': 10, 'chars': 200}: 10.185 s (min 10.14, max 10.534)
+16:53:33   memory after warm: vram 4876.0 MiB, rss 659.7
+16:53:33 louise-tts-omnivoice (tts)
+16:53:40   cold 1: 6.545 s (HTTP 200) phases {'process_spawned': 0.216, 'vram_first': 0.216, 'vram_95pct': 4.788, 'listed_by_system': 4.57, 'answered': 6.545}
+16:53:46   cold 2: 5.765 s (HTTP 200) phases {'process_spawned': 0.216, 'vram_first': 0.216, 'vram_95pct': 4.134, 'listed_by_system': 3.916, 'answered': 5.765}
+16:53:52   cold 3: 5.636 s (HTTP 200) phases {'process_spawned': 0.216, 'vram_first': 0.216, 'vram_95pct': 3.921, 'listed_by_system': 3.921, 'answered': 5.636}
+16:53:52   memory after load: vram 1850.1 MiB, size_vram 1850.1, rss 591.4
+16:53:55   warm {'chars': 60}: 0.603 s (min 0.577, max 0.714)
+16:54:06   warm {'chars': 300}: 2.837 s (min 2.66, max 3.051)
+16:54:06   memory after warm: vram 2528.2 MiB, rss 680.1
+16:54:06 louise-speech-b70 (stt)
+16:54:16   cold 1: 9.668 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.432, 'vram_95pct': 4.557, 'listed_by_system': 4.774, 'answered': 9.668}
+16:54:22   cold 2: 5.156 s (HTTP 200) phases {'process_spawned': 0.216, 'vram_first': 0.216, 'vram_95pct': 3.254, 'listed_by_system': 3.254, 'answered': 5.156}
+16:54:28   cold 3: 5.116 s (HTTP 200) phases {'process_spawned': 0.215, 'vram_first': 0.215, 'vram_95pct': 3.251, 'listed_by_system': 3.251, 'answered': 5.116}
+16:54:28   memory after load: vram 1734.6 MiB, size_vram 1734.6, rss 423.3
+16:54:33   warm {'seconds': 5}: 0.277 s (min 0.253, max 0.3)
+16:54:35   warm {'seconds': 30}: 0.388 s (min 0.388, max 0.391)
+16:54:35   memory after warm: vram 1992.5 MiB, rss 480.2

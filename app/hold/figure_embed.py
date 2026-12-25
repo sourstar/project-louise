@@ -48,6 +48,7 @@ request in flight, writes what was answered, exits 130 (invariant 2, 07 §7.7).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections import OrderedDict, deque
@@ -69,6 +70,8 @@ def _container_fault(fault: dict) -> bool:
 
 #: figures a commit carries (the unit an interruption can lose to a kill)
 COMMIT = 256
+#: a wait before a write this long is said, with its time (the gate on a busy card)
+GATE_SAY_S = 5.0
 #: containers whose index is kept (a part's figures are read in a row)
 INDEX_KEEP = 4
 FAULTS_FILE = "figure-faults.json"
@@ -76,6 +79,37 @@ FAULTS_FILE = "figure-faults.json"
 
 class FigureEmbedRefused(CodexError):
     """A rule stood in the way before anything was done (exit 2)."""
+
+
+def figures_work_off(collection, *, unread_is_off: bool = True) -> str | None:
+    """Why this node embeds none of the collection's images NOW, in words, or
+    None. The embed mode first — it rules every kind of embedding (operator,
+    2026-12-24; `db.model_work_off`, 2026-12-18) — then the grow profile's
+    Images box (07 §7.8 `embed_figures`, `collections.figures_embed_of`), read
+    from the collection's file as it is now: `hold figures embed` asks again
+    every 30 s and the worker's figures keeper at each poll, so a box
+    unchecked stops a pass between requests. A file that cannot be read FAILS
+    CLOSED, as the mode does (`unread_is_off=False`: no change)."""
+    import tomllib
+    from app.engines import collections as collections_mod
+    from app.store import db
+    off = db.model_work_off(collection) if unread_is_off else db.model_work_off(collection, unread_is_off=False)
+    if off:
+        return off
+    name = getattr(collection, "name", "?")
+    stated = getattr(collection, "embed_figures", None)
+    try:
+        path = collections_mod.config_toml_path(name)
+        if path.is_file():
+            got = tomllib.loads(path.read_text(encoding="utf-8")).get("embed_figures")
+            stated = got if isinstance(got, bool) else None
+    except Exception as e:   # noqa: BLE001 — fail closed
+        if not unread_is_off:
+            return None
+        return f"{name}: {db.MODE_UNREAD} ({type(e).__name__}: {e}): no image is embedded until it reads"
+    if stated is False:
+        return f"{name}: its images are not embedded (the grow profile's Images box: embed_figures = false)"
+    return None
 
 
 @dataclass(frozen=True)
@@ -98,15 +132,19 @@ class Built:
     replaced: int = 0        # held with another figure, embedded again
     moved: int = 0           # the same figure, its record changed: placed again, its vector kept
     dropped: int = 0         # held, and no record names them any more
+    left_out: int = 0        # held, of a figure the plugin's rule does not embed (`main_only`)
+    left_out_dropped: int = 0  # of those, dropped (`drop_left_out`)
     faulted: int = 0         # could not be prepared (new this pass)
     skipped_faults: int = 0  # faulted before, bytes unchanged
     would_embed: int = 0     # a dry run's count of what a real pass would ask the encoder
+    from_cursor: int = 0     # parts the cursor showed done, not read (`Cursor`)
     interrupted: bool = False
     faults: list[str] = field(default_factory=list)
 
     @property
     def nothing_to_do(self) -> bool:
-        return self.written == 0 and self.dropped == 0 and self.moved == 0 and not self.interrupted
+        return (self.written == 0 and self.dropped == 0 and self.moved == 0
+                and self.left_out_dropped == 0 and not self.interrupted)
 
 
 def rule_of(codex) -> dict[str, Any]:
@@ -137,28 +175,55 @@ def current(held_row, fig: "Figure") -> bool:
             and held_row[1] == source_hex(fig.source))
 
 
+class Selected(tuple):
+    """`figures_of`'s answer: (figures, book ids), and `left_out` — the ids of
+    carried figures the plugin's rule does not embed (`MAIN_ONLY`)."""
+    left_out: frozenset = frozenset()
+
+
+def main_only(plugin) -> bool:
+    """THE MAIN PICTURE ONLY (operator, 2026-12-24: "The met and the louvre
+    collection types: when images are embedded only the main one is"): the
+    plugin's `FIGURES_EMBEDDED = "main"`. Its main picture is the record's
+    first figure that is not a smaller rendition of another — the Met's
+    primaryImage where it served one, the Louvre's picture of lowest
+    `position` — embedded where this node carries it."""
+    return getattr(plugin, "FIGURES_EMBEDDED", "all") == "main"
+
+
 def figures_of(records: Iterable[dict], container: Path, *,
                renditions: Callable[[dict], set] | None = None,
                place: Callable[[dict], tuple[dict[int, str], str]] | None = None,
-               held: dict | None = None) -> tuple[list[Figure], set[int]]:
+               held: dict | None = None, main: bool = False) -> Selected:
     """The carried figures of `records` (D2) and the book ids of every record
     read, figures or none (a record that lost its figures drops its rows).
     `place(record)` -> ({index in its `figures`: chunk id}, its first chunk
-    id), asked only of a record with a figure `held` does not hold as it is."""
+    id), asked only of a record with a figure `held` does not hold as it is.
+    `main`: the record's main figure only (`main_only`); the ids of the other
+    carried ones are the answer's `left_out`."""
     from app.store import figure_vectors as fv
     out: list[Figure] = []
     books: set[int] = set()
+    left: set[str] = set()
     for rec in records:
         book = int(rec.get("native_id", 0))
         books.add(book)
         smaller = renditions(rec) if renditions is not None else set()
         seen: set[str] = set()
         mine: list[tuple[int, Figure]] = []
+        first = True
         for index, f in enumerate(rec.get("figures") or []):
+            if f.get("seq") in smaller:
+                continue
+            if main and not first:
+                if f.get("carried"):
+                    left.add(fv.figure_id(rec["uid"], int(f["seq"])))
+                continue
+            first = False
             if not f.get("carried"):
                 continue
             sha = figs_mod.bare(f["hash"])
-            if sha in seen or f.get("seq") in smaller:
+            if sha in seen:
                 continue
             seen.add(sha)
             mine.append((index, Figure(fv.figure_id(rec["uid"], int(f["seq"])), book, int(f["seq"]),
@@ -168,7 +233,9 @@ def figures_of(records: Iterable[dict], container: Path, *,
             at, first = place(rec)
             mine = [(i, _with_chunk(f, at.get(i) or first)) for i, f in mine]
         out.extend(f for _, f in mine)
-    return out, books
+    got = Selected((out, books))
+    got.left_out = frozenset(left)
+    return got
 
 
 def _with_chunk(f: Figure, chunk: str) -> Figure:
@@ -227,6 +294,149 @@ def write_faults(root: Path, name: str, faults: dict[str, dict[str, str]]) -> No
 
 
 PROGRESS_FILE = "figure-progress.json"
+CURSOR_FILE = "figure-cursor.json"
+CURSOR_VERSION = 1
+#: parts a cursor gathers before it is written, where nothing is pending
+CURSOR_EVERY = 64
+_MOD = 1 << 256
+
+
+# ---- THE PART CURSOR (operator, 2026-12-24: "Implement a cursor: avoid
+# repetitive operations if the cost is small (i.e. implementing a cursor),
+# anyway a rescan can be manually triggered") ----------------------------------
+#
+# A part whose content is the one a pass already finished, and whose figures
+# the table holds as that pass left them, has nothing to embed, move or drop:
+# it is not read again. What "the same" means, by content only (CLAUDE.md, a
+# file's change is judged by its content):
+#   - the part: its snapshot entry's `records_root` (09 §9.4: over its
+#     records' content hashes, which name every figure's sha256 and the record's
+#     source hash) and `root` (the stored file's BitTorrent v2 pieces root);
+#   - the rule: the space's figure input rule and its figures side's calibration;
+#   - the table: a digest of everything it holds (`HeldDigest`), compared with
+#     the one the cursor was written beside. Anything else that changed the
+#     table — a carry, a re-creation, a hand — discards the whole cursor, and
+#     the pass walks every part, as before the cursor.
+# A part is entered in the cursor only once what it wrote is committed (after
+# the flush; invariant 2), and only when nothing of it is to be asked again:
+# a fault kept for a missing container is asked again, so its part is not done.
+# `hold figures embed <name> --rescan` walks every part whatever the cursor says
+# (and writes it anew).
+#
+# STANDARD: the table's digest is an incremental multiset hash, AdHash
+# (Bellare & Micciancio, "A New Paradigm for Collision-free Hashing", 1997):
+# the sum mod 2^256 of each entry's SHA-256, so a write changes it by its
+# entries alone and the pass never hashes the table twice. Not taken: Lance's
+# own table version, which a compaction bumps and a re-created table restarts.
+
+
+def _entry(i: str, value) -> int:
+    fig, src = value[0], value[1]
+    return int.from_bytes(hashlib.sha256(f"{i}\0{fig}\0{src or ''}".encode()).digest(), "big")
+
+
+class HeldDigest(dict):
+    """`held` ({id: (figure sha256, source hex)}) that keeps the AdHash of
+    what it holds as it changes, and its ids by book: a part's stale rows are
+    found among its own books' ids, never by a walk of the whole table (a
+    per-part cost of the corpus' size, CLAUDE.md)."""
+
+    def __init__(self, items=()) -> None:
+        super().__init__(items)
+        self.sum = sum(_entry(i, v) for i, v in self.items()) % _MOD
+        self.books: dict[int, set[str]] = {}
+        for i in self:
+            self._book(i).add(i)
+
+    def _book(self, key: str) -> set[str]:
+        try:
+            b = book_of(key)
+        except (ValueError, IndexError):
+            b = -1
+        return self.books.setdefault(b, set())
+
+    def of_books(self, books) -> list[str]:
+        return [i for b in books for i in self.books.get(b, ())]
+
+    def __setitem__(self, key, value) -> None:
+        if key in self:
+            self.sum = (self.sum - _entry(key, dict.__getitem__(self, key))) % _MOD
+        else:
+            self._book(key).add(key)
+        super().__setitem__(key, value)
+        self.sum = (self.sum + _entry(key, value)) % _MOD
+
+    def __delitem__(self, key) -> None:
+        self.sum = (self.sum - _entry(key, dict.__getitem__(self, key))) % _MOD
+        self._book(key).discard(key)
+        super().__delitem__(key)
+
+    _absent = object()
+
+    def pop(self, key, default=_absent):
+        if key in self:
+            v = dict.__getitem__(self, key)
+            del self[key]
+            return v
+        if default is HeldDigest._absent:
+            raise KeyError(key)
+        return default
+
+    def digest(self) -> str:
+        return f"{self.sum:064x}"
+
+
+def part_key(part) -> str:
+    return f"{getattr(part, 'slice', '')}/{int(getattr(part, 'n', 0)):05d}"
+
+
+def part_identity(part) -> str | None:
+    """What a part's content is (its snapshot entry's two roots); None where
+    the entry states neither, so a cursor never stands for it."""
+    a, b = getattr(part, "records_root", None), getattr(part, "root", None)
+    return f"{a}:{b}" if a and b else None
+
+
+def rule_identity(codex, *, main: bool = False) -> str:
+    fi = codex.space.figures
+    body = {"input": rule_of(codex), "calibration": getattr(fi, "calibration", None)}
+    if main:                     # the main picture only: another selection, every part read again
+        body["figures"] = "main"
+    return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def cursor_path(root: Path, name: str) -> Path:
+    from app.store import collection_files as cf
+    return cf.at(Path(root) / name, f"state/{CURSOR_FILE}")
+
+
+def read_cursor(root: Path, name: str, *, rule: str, held: str) -> tuple[dict[str, dict], str | None]:
+    """The parts done ({key: {id, figures, faults}}) and None, or {} and why the
+    cursor stands for nothing (none yet, another rule, the table changed)."""
+    p = cursor_path(root, name)
+    try:
+        got = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}, "no cursor yet"
+    except (OSError, ValueError) as e:
+        return {}, f"its cursor is unreadable ({type(e).__name__}): every part is read"
+    if not isinstance(got, dict) or got.get("version") != CURSOR_VERSION:
+        return {}, "its cursor is of another version: every part is read"
+    if got.get("rule") != rule:
+        return {}, "the figure rule changed since its cursor: every part is read"
+    if got.get("held") != held:
+        return {}, "the figures table changed since its cursor was written: every part is read"
+    parts = got.get("parts")
+    return (dict(parts), None) if isinstance(parts, dict) else ({}, "its cursor names no parts")
+
+
+def write_cursor(root: Path, name: str, *, rule: str, held: str, parts: dict[str, dict]) -> None:
+    p = cursor_path(root, name)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"version": CURSOR_VERSION, "rule": rule, "held": held,
+                               "parts": parts}, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, p)
 
 
 def progress_path(root: Path, name: str) -> Path:
@@ -241,6 +451,113 @@ def write_progress(root: Path, name: str, *, target: int, faulted: int, at: floa
     the live side — the vectors held — is read when the card is drawn."""
     _merge_progress(root, name, {"target": int(target), "faulted": int(faulted),
                                  "counted_at": float(at)})
+
+
+def write_passed(root: Path, name: str, *, snapshot_id: str, at: float) -> None:
+    """The snapshot the last WHOLE pass embedded — every part read, nothing
+    interrupted, not a dry run — and when: what the worker's figures keeper
+    asks before it starts another (`due`)."""
+    _merge_progress(root, name, {"passed": {"snapshot_id": str(snapshot_id), "at": float(at)}})
+
+
+def due(root: Path, name: str, latest_snapshot_id: str | None) -> str | None:
+    """Why a pass over the collection's figures has work now, in words, or
+    None (docs/notes/figures-embed-stage.md §3). A pass walks every part of
+    the latest snapshot, a cost of the corpus' size, so the keeper starts one
+    only when the latest snapshot is not the one the last whole pass embedded:
+    a collection whose images are all embedded costs one read of this small
+    file a beat. No snapshot: nothing to embed."""
+    if not latest_snapshot_id:
+        return None
+    try:
+        got = json.loads(progress_path(root, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        got = None
+    passed = got.get("passed") if isinstance(got, dict) else None
+    was = passed.get("snapshot_id") if isinstance(passed, dict) else None
+    if was is None:
+        return f"no whole pass has embedded its images yet (snapshot {latest_snapshot_id})"
+    if was != latest_snapshot_id:
+        return f"snapshot {latest_snapshot_id} is newer than the last whole pass's ({was})"
+    return None
+
+
+#: the progress file's MEMORY HOLD (CLAUDE.md, "An OOM kill is not relaunched
+#: until its cause is known"): a pass a memory kill ended is not started again
+#: — by the worker's figures keeper, by `hold figures embed`, or by a chain —
+#: until `deploy/release-oom.sh <name>` releases it (`release_memory_hold`)
+MEMORY_HOLD = "held_for_memory"
+
+
+def memory_hold(root: Path, name: str) -> dict[str, Any] | None:
+    try:
+        got = json.loads(progress_path(root, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    held = got.get(MEMORY_HOLD) if isinstance(got, dict) else None
+    return held if isinstance(held, dict) else None
+
+
+def hold_for_memory(root: Path, name: str, *, code: int, peak: int, how: str, at: str,
+                    samples: list[str] | None = None) -> str:
+    """Hold the collection's figures passes after a memory kill; returns what
+    is said of it."""
+    said = (f"held for memory: its figures pass ended ({how}), its process tree at "
+            f"{peak / 2 ** 30:.2f} GiB anon at most; not run again until "
+            f"`deploy/release-oom.sh {name} --cause TEXT | --diagnostic TEXT`")
+    _merge_progress(root, name, {MEMORY_HOLD: {"code": int(code), "peak": int(peak), "at": at,
+                                               "says": said, "samples": list(samples or [])}})
+    return said
+
+
+def release_memory_hold(root: Path, name: str, *, cause: str | None = None,
+                        diagnostic: str | None = None) -> dict[str, Any] | None:
+    """The hold lifted, kept with its release in the collection's
+    `state/oom-holds.log` (as `update.release_memory_hold` keeps its own).
+    None: none held."""
+    import time as _time
+    if not (cause or diagnostic):
+        raise ValueError("a release says its cause or the diagnostic added")
+    held = memory_hold(root, name)
+    if held is None:
+        return None
+    entry = {**held, "pass": "figures", "released": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
+             **({"cause": cause} if cause else {}), **({"diagnostic": diagnostic} if diagnostic else {})}
+    from app.store import collection_files as cf
+    log = cf.at(Path(root) / name, "state/oom-holds.log")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, sort_keys=True) + "\n")
+    p = progress_path(root, name)
+    got = json.loads(p.read_text(encoding="utf-8"))
+    got.pop(MEMORY_HOLD, None)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(got, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, p)
+    return entry
+
+
+def note_peak(root: Path, name: str, peak: int) -> None:
+    """The largest a figures pass's process tree reached, kept: what the next
+    pass is admitted at (`child_expected`)."""
+    try:
+        got = json.loads(progress_path(root, name).read_text(encoding="utf-8"))
+        was = int((got or {}).get("child_peak") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        was = 0
+    if peak > was:
+        _merge_progress(root, name, {"child_peak": int(peak)})
+
+
+def child_expected(root: Path, name: str, guess: int) -> int:
+    """What a figures pass is admitted at: the largest one measured, else
+    `guess` (config.FIGURES_CHILD_GUESS_BYTES)."""
+    try:
+        got = json.loads(progress_path(root, name).read_text(encoding="utf-8"))
+        peak = int((got or {}).get("child_peak") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        peak = 0
+    return peak or int(guess)
 
 
 def write_held(root: Path, name: str, *, plates: int, snapshot_id: str, at: float) -> None:
@@ -322,7 +639,10 @@ def build(codex, *, parts: Sequence[Any],
           faults: dict[str, dict[str, str]] | None = None,
           before_write: Callable[[], None] | None = None,
           commit: int = COMMIT, threads: int = 1, lanes: int = 1, stop=None,
-          log: Callable[[str], None] | None = None, dry_run: bool = False) -> Built:
+          log: Callable[[str], None] | None = None, dry_run: bool = False,
+          done: dict[str, dict] | None = None,
+          on_checkpoint: Callable[[], None] | None = None,
+          drop_left_out: bool = False) -> Built:
     """Embed what is missing, part by part (see the module's docstring).
 
     Everything about this node arrives as a callable, as in
@@ -334,7 +654,18 @@ def build(codex, *, parts: Sequence[Any],
     names; `kept(ids)` the vectors the table holds for them (a moved row);
     `faults` {id: {figure, why}}, updated in place. `lanes` groups are asked
     at once (the figure side's `concurrency`); their answers are written in
-    the order the groups were made, each after `before_write`."""
+    the order the groups were made, each after `before_write`.
+
+    `done` the cursor's parts ({key: {id, figures, faults}}, `read_cursor`):
+    a part it shows done is not read; a part that finishes is added to it once
+    what it wrote is committed, and `on_checkpoint()` then writes it (never in
+    a dry run, which reads the cursor and writes nothing).
+
+    A held row of a figure the plugin's rule leaves out (`figures_for`'s
+    `left_out`) is counted, never dropped as stale: a deletion is the
+    operator's, with its size (CLAUDE.md RULE 1). `drop_left_out` drops them
+    — the CLI asks it only once the count it was confirmed with is the count
+    a dry run finds now."""
     from app.engines import embeddings
     from app.vega import tag as vtag
     say = log or (lambda *_a: None)
@@ -345,6 +676,40 @@ def build(codex, *, parts: Sequence[Any],
     pending_rows: list[dict] = []
     pending_replace: list[str] = []
     pending_new = 0                                  # rows of the buffer that were embedded
+    pending_done: dict[str, dict] = {}               # parts finished, their rows not yet committed
+    # THE PASS'S MILESTONES, each with its time (München, 2026-12-24: "have the pass print a
+    # line at the gate's verdict and at its first request"): the walk to the first request,
+    # and every wait on the gate before a write that took longer than GATE_SAY_S
+    import time as _time
+    started = _time.monotonic()
+    marks = {"asked": False}
+
+    def stamp(what: str) -> None:
+        say(f"{_time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime())} {what} "
+            f"({_time.monotonic() - started:.1f} s into the pass)")
+
+    def checkpoint(force: bool = False) -> None:
+        """The finished parts into the cursor, where nothing is pending."""
+        if done is None or dry_run or not pending_done or pending_rows or pending_replace:
+            return
+        if not force and len(pending_done) < CURSOR_EVERY:
+            return
+        done.update(pending_done)
+        pending_done.clear()
+        if on_checkpoint is not None:
+            on_checkpoint()
+
+    def finished(part, figs: list[Figure]) -> None:
+        if done is None or dry_run:
+            return
+        ident = part_identity(part)
+        if ident is None:
+            return
+        kept_faults = [faults[f.id] for f in figs if f.id in faults]
+        if any(_container_fault(x) for x in kept_faults):
+            return                                   # asked again next pass: not done
+        pending_done[part_key(part)] = {"id": ident, "figures": len(figs), "faults": len(kept_faults)}
+        checkpoint()
 
     def prepared(fig: Figure):
         try:
@@ -360,6 +725,7 @@ def build(codex, *, parts: Sequence[Any],
         write(pending_rows, pending_replace)
         out.written += pending_new
         pending_rows, pending_replace, pending_new = [], [], 0
+        checkpoint(force=True)
 
     pool = ThreadPoolExecutor(max_workers=max(1, int(threads)), thread_name_prefix="figure-prepare")
     asker = ThreadPoolExecutor(max_workers=max(1, int(lanes)), thread_name_prefix="figure-ask")
@@ -369,7 +735,10 @@ def build(codex, *, parts: Sequence[Any],
         nonlocal pending_new
         vectors = answer.result()
         if before_write is not None:
+            t = _time.monotonic()
             before_write()
+            if _time.monotonic() - t >= GATE_SAY_S:
+                stamp(f"the run validated for this write (the gate took {_time.monotonic() - t:.1f} s)")
         for f, v in zip(figs_ok, vectors):
             if f.id in held:
                 pending_replace.append(f.id)
@@ -386,10 +755,29 @@ def build(codex, *, parts: Sequence[Any],
                 out.interrupted = True
                 break
             out.parts += 1
-            figs, books = figures_for(part, held)
+            if done is not None:
+                was = done.get(part_key(part))
+                ident = part_identity(part)
+                if ident is not None and isinstance(was, dict) and was.get("id") == ident:
+                    out.seen += int(was.get("figures", 0))
+                    out.skipped_faults += int(was.get("faults", 0))
+                    out.from_cursor += 1
+                    continue
+            got = figures_for(part, held)
+            figs, books = got
+            left_out = getattr(got, "left_out", frozenset())
             out.seen += len(figs)
             named = {f.id for f in figs}
-            stale = [i for i in held if book_of(i) in books and i not in named]
+            among = held.of_books(books) if isinstance(held, HeldDigest) else held
+            stale = [i for i in among if i not in named and book_of(i) in books]
+            left = [i for i in stale if i in left_out]
+            stale = [i for i in stale if i not in left_out]
+            out.left_out += len(left)
+            if left and drop_left_out and not dry_run:
+                drop(left)
+                for i in left:
+                    held.pop(i, None)
+                out.left_out_dropped += len(left)
             todo: list[Figure] = []
             moves: list[Figure] = []
             for f in figs:
@@ -443,6 +831,7 @@ def build(codex, *, parts: Sequence[Any],
                 if len(pending_rows) >= commit:
                     flush()
             if not todo:
+                finished(part, figs)
                 continue
             say(f"{getattr(part, 'slice', '')}/{getattr(part, 'n', 0):05d}: "
                 f"{len(todo)} figure(s) to embed")
@@ -474,6 +863,10 @@ def build(codex, *, parts: Sequence[Any],
                     figs_ok.append(f)
                 if not images:
                     continue
+                if not marks["asked"]:
+                    marks["asked"] = True
+                    stamp(f"first figure request, after {out.parts} part(s) walked "
+                          f"({out.from_cursor} from the cursor)")
                 inflight.append((figs_ok, asker.submit(embed, images)))
                 while len(inflight) >= max(1, int(lanes)):
                     take(*inflight.popleft())
@@ -481,7 +874,9 @@ def build(codex, *, parts: Sequence[Any],
                 take(*inflight.popleft())
             if out.interrupted:
                 break
+            finished(part, figs)
         flush()
+        checkpoint(force=True)
     finally:
         asker.shutdown(wait=True, cancel_futures=True)
         pool.shutdown(wait=True)

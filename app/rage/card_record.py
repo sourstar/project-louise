@@ -157,6 +157,8 @@ class CardRecorder:
         self._since: float | None = None
         self._pruned_day: str | None = None
         self.probe_error: str | None = None
+        #: the ticking thread and the flushing one share `_pending`
+        self._pending_lock = threading.Lock()
 
     # ---------------------------------------------------------- the worker's side
 
@@ -216,8 +218,9 @@ class CardRecorder:
         row = {"t": sec, "q": query, "gates": gates, "feed": feed, "done": done}
         if chars:
             row["chars"] = chars
-        was = self._pending.get(sec)
-        self._pending[sec] = row if was is None else _merge(was, row)
+        with self._pending_lock:
+            was = self._pending.get(sec)
+            self._pending[sec] = row if was is None else _merge(was, row)
 
     # ---------------------------------------------------------- the card's side
 
@@ -243,12 +246,15 @@ class CardRecorder:
         now = self._wall()
         self._take_cards(now)
         newest = max(self._cards, default=None)
-        ready = sorted(sec for sec in self._pending
-                       if final or (newest is not None and sec <= newest)
-                       or now - sec > LATE_S)
+        with self._pending_lock:
+            ready = sorted(sec for sec in self._pending
+                           if final or (newest is not None and sec <= newest)
+                           or now - sec > LATE_S)
+            taken = [self._pending.pop(sec) for sec in ready]
+            oldest_pending = min(self._pending, default=int(now))
         lines: dict[str, list[str]] = {}
-        for sec in ready:
-            row = self._pending.pop(sec)
+        for row in taken:
+            sec = row["t"]
             cards = self._cards.get(sec)
             out = {"t": row["t"], "q": row["q"], "cards": cards}
             if row["gates"]:
@@ -260,7 +266,7 @@ class CardRecorder:
             if row.get("chars"):
                 out["chars"] = row["chars"]
             lines.setdefault(_day(sec), []).append(json.dumps(out, separators=(",", ":")))
-        oldest_kept = min(self._pending, default=int(now)) - int(LATE_S) - 1
+        oldest_kept = oldest_pending - int(LATE_S) - 1
         for sec in [s for s in self._cards if s < oldest_kept]:
             del self._cards[sec]
         if lines:
@@ -289,17 +295,30 @@ class CardRecorder:
                 except OSError:
                     pass
 
+    def _flushing(self, stop: threading.Event) -> None:
+        while not stop.wait(FLUSH_S):
+            try:
+                self.flush()
+            except Exception:   # noqa: BLE001 — telemetry never ends the worker
+                pass
+
     def run(self, stop: threading.Event) -> None:
-        """Tick every TICK_S on a fixed beat, flush every FLUSH_S, and once
-        more on the way out."""
+        """Tick every TICK_S on a fixed beat; flush every FLUSH_S on a thread
+        of its own, and once more on the way out.
+
+        THE FLUSH IS NOT ON THE TICK'S THREAD (2026-12-24): it asks the GPU
+        probe over HTTP and appends to the file, and while it did, the beat
+        stood still. A late tick skips the seconds it missed, so 04:20-04:30Z
+        on the node kept 265 of 600 seconds, with 41 gaps over 5 s, about one
+        a flush (München). The throughput report then left out 10 of its
+        10 minutes as "short"."""
+        flusher = threading.Thread(target=self._flushing, args=(stop,),
+                                   name="card-record-flush", daemon=True)
+        flusher.start()
         next_t = time.monotonic()
-        last_flush = next_t
         while not stop.is_set():
             try:
                 self.tick()
-                if time.monotonic() - last_flush >= FLUSH_S:
-                    last_flush = time.monotonic()
-                    self.flush()
             except Exception:   # noqa: BLE001 — telemetry never ends the worker
                 pass
             next_t += TICK_S
@@ -307,6 +326,7 @@ class CardRecorder:
             if next_t <= now:
                 next_t = now + TICK_S
             stop.wait(next_t - now)
+        flusher.join(timeout=FLUSH_S + 30.0)
         try:
             self.flush(final=True)
         except Exception:   # noqa: BLE001

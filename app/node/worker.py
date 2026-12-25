@@ -74,6 +74,7 @@ from app.node import worker_rdf
 from app.node import worker_fts
 from app.node import worker_embed
 from app.node import worker_models
+from app.node import worker_figures
 from app.node import worker_acquire
 from app.node import worker_scan
 from app.node import worker_maintain
@@ -276,6 +277,11 @@ def _parse_stop():
     return worker_shared._AnyStop(worker_shared._stop, worker_shared._parse_held)
 
 
+#: how long one copy round walks on through windows that copy nothing
+#: (`_fts_copy_round`): a window is one rowid-range read, milliseconds
+COPY_WALK_BUDGET_S = 1.0
+
+
 def _fts_copy_round(con, collection) -> bool:
     """A reader's index stage: the writer's marks and tags copied onto this
     collection's documents where the writer holds the same record indexed
@@ -286,11 +292,21 @@ def _fts_copy_round(con, collection) -> bool:
     role = text_index.role(collection)
     if not role.reader or role.withheld:
         return False                # withheld: her placement no longer holds (the boot said why)
-    rows, walked = text_index.pending_rows(con, collection, fts_version=config.FTS_VERSION,
-                                           entity_version=config.ENTITY_VERSION)
-    if not rows:
-        return False
+    # A WALK GOES ON PAST WHAT IT CANNOT COPY, within COPY_WALK_BUDGET_S
+    # (München, 2026-12-23: wikipedia-nemo 5,504,173 documents unmarked, a
+    # contiguous tail at rowids 97M-103M, 176 of 177 sampled copyable): each
+    # window that copied nothing ended the round, and the thread slept
+    # WORKER_IDLE_SLEEP before the next one, so a walk of ~2,000 windows to
+    # the tail took hours and a restart began it again
     t0 = time.monotonic()
+    end = t0 + COPY_WALK_BUDGET_S
+    while True:
+        rows, walked = text_index.pending_rows(con, collection, fts_version=config.FTS_VERSION,
+                                               entity_version=config.ENTITY_VERSION)
+        if rows:
+            break
+        if not walked or time.monotonic() >= end:
+            return False
 
     def _after(copied):
         bundle_genesis.announce(collection, [r["uid"] for r in copied])
@@ -300,7 +316,14 @@ def _fts_copy_round(con, collection) -> bool:
             db.log_event(con, "info", "genesis",
                          f"fts crossed the range of final shard(s) {', '.join(reopened)}: "
                          f"reopened for one more pass")
-    copied = text_index.copy_marks(con, collection, role, rows, after=_after)
+    while True:
+        copied = text_index.copy_marks(con, collection, role, rows, after=_after)
+        if copied or not walked or time.monotonic() >= end:
+            break
+        rows, walked = text_index.pending_rows(con, collection, fts_version=config.FTS_VERSION,
+                                               entity_version=config.ENTITY_VERSION)
+        if not rows and not walked:
+            break
     if not copied:
         return False
     took = time.monotonic() - t0
@@ -465,6 +488,21 @@ def _execute_step(con, collection, stage, row) -> bool:
         return noted.did
 
 
+def _blame(con, uid: str, error: str) -> None:
+    """The error is the document's own: written on it, one more retry."""
+    con.execute("UPDATE documents SET retries=retries+1, error=?, updated_at=? WHERE uid=?",
+                (error[:500], int(time.time()), uid))
+
+
+def _lone_step(collection, stage, row):
+    """A document a backend died under is embedded ALONE (app/engines/encoder_gate.py, R5)."""
+    import contextlib
+    if stage == "embed" and encoder_timeouts.lone_needed(str(collection.manifest_path), row["uid"]):
+        from ..engines import encoder_gate
+        return encoder_gate.alone()
+    return contextlib.nullcontext()
+
+
 def _run_step(con, collection, stage, row) -> bool:
     """One document's stage, transactional, errors recorded on the row —
     shared verbatim by the main loop and the per-collection pipeline
@@ -511,7 +549,8 @@ def _run_step(con, collection, stage, row) -> bool:
         # stop and its mode at the next part boundary (`parallel.controlled`);
         # a direct caller of a stage (a deposit indexing its document) is not
         # one of the rounds, and its parse runs to its end as before
-        with parallel.controlled(stop=_parse_stop() if stage in ("rdf", "fts") else None):
+        with parallel.controlled(stop=_parse_stop() if stage in ("rdf", "fts") else None), \
+                _lone_step(collection, stage, row):
             STAGES[stage](con, row, collection)
         if stage == "embed":
             con.execute("DELETE FROM embed_queue WHERE uid=?", (row["uid"],))
@@ -599,6 +638,25 @@ def _run_step(con, collection, stage, row) -> bool:
                          f"{stage} deferred — {e}; the document is untouched "
                          f"and will be retried")
             return False
+        dead = worker_deferrals.endpoint_died(e) if stage == "embed" else None
+        if dead is not None:
+            # the backend died under its request (R5): marked, asked alone
+            # next (`_lone_step`), blamed only for deaths of its own
+            endpoint = encoder_timeouts.endpoint_of(worker_shared._recipe_or_none(collection))
+            place = str(collection.manifest_path)
+            # its mark was there before this attempt: it was sent alone (`_lone_step`)
+            alone = encoder_timeouts.lone_needed(place, row["uid"])
+            n = encoder_timeouts.died(endpoint, place, row["uid"], alone=alone)
+            if n < encoder_timeouts.KILLS_TO_BLAME:
+                worker_deferrals._endpoint_silent(con, collection, endpoint, dead)
+                db.log_event(con, "warn", stage,
+                             f"{stage} deferred — {dead}; asked alone next "
+                             f"({n} of {encoder_timeouts.KILLS_TO_BLAME} lone deaths)", row["uid"])
+                return False
+            blame = worker_deferrals._died_blame(dead, n)
+            _blame(con, row["uid"], f"{stage}: {blame}")
+            db.log_event(con, "error", stage, blame, row["uid"])
+            return True
         timeout = worker_deferrals.endpoint_timed_out(e) if stage == "embed" else None
         if timeout is not None:
             # The encoder did not answer in time: the endpoint's, by default
@@ -610,13 +668,12 @@ def _run_step(con, collection, stage, row) -> bool:
                                            row["uid"])
             if n < encoder_timeouts.BLAME_AFTER:
                 worker_deferrals._hold_busy(con, collection, endpoint, timeout)
+                worker_deferrals._endpoint_silent(con, collection, endpoint, timeout)
                 db.log_event(con, "warn", stage,
                              f"{stage} deferred — {timeout}", row["uid"])
                 return False
             blame = worker_deferrals._timeout_blame(timeout, n)
-            con.execute(
-                "UPDATE documents SET retries=retries+1, error=?, updated_at=? WHERE uid=?",
-                (f"{stage}: {blame}"[:500], int(time.time()), row["uid"]))
+            _blame(con, row["uid"], f"{stage}: {blame}")
             db.log_event(con, "error", stage, blame, row["uid"])
             return True
         if worker_deferrals.endpoint_misconfigured(e):
@@ -636,6 +693,9 @@ def _run_step(con, collection, stage, row) -> bool:
             from ..engines import run_check
             person = run_check.for_a_person(e)
             why = "waits for a person's question" if person else "encoder unreachable"
+            if stage == "embed":
+                worker_deferrals._endpoint_silent(
+                    con, collection, encoder_timeouts.endpoint_of(worker_shared._recipe_or_none(collection)), e)
             db.log_event(con, "info" if person else "warn", stage,
                          f"{stage} deferred — {why} ({e}); "
                          f"the document is untouched and will be retried")
@@ -694,10 +754,7 @@ def _run_step(con, collection, stage, row) -> bool:
                          f"not indexable: {e}", failed)
             return True
         missing = origin_missing.path_of(e)
-        con.execute(
-            "UPDATE documents SET retries=retries+1, error=?, updated_at=? WHERE uid=?",
-            (f"{stage}: {origin_missing.message(missing) if missing else e}"[:500],
-             int(time.time()), failed))
+        _blame(con, failed, f"{stage}: {origin_missing.message(missing) if missing else e}")
         if missing:
             worker_deferrals._say_origin_missing(con, collection, stage, missing)
         db.log_event(con, "error", stage, f"{type(e).__name__}: {e}", failed)
@@ -718,6 +775,9 @@ def _run_step(con, collection, stage, row) -> bool:
     try:
         if stage == "rdf" and worker_shared._committed.rdf:
             text_index.parsed(collection, worker_shared._committed.rdf)
+            # a writer's parse: each sister reading her index copies it
+            # (text_index.copies_parse, worker_rdf.copy_round)
+            text_index.parsed_by_writer(collection, worker_shared._committed.rdf)
         elif stage == "fts" and worker_shared._committed.fts:
             text_index.indexed(collection, worker_shared._committed.fts)
     except Exception:   # noqa: BLE001 — a push lost is a walk at the next start, never a failure
@@ -777,6 +837,8 @@ def _run_one_step(con, collection, last_idle_log: dict,
         if stage == "embed" and not _embedding_allowed(con, collection):
             return False        # rdf/fts continue on the pipeline thread, or the profile's pause ends
     else:
+        if worker_rdf.copy_round(con, collection):
+            return True             # a reader's rdf stage: her writer's parse, copied
         if _fts_copy_round(con, collection):
             return True             # a reader's index stage (app/hold/text_index.py)
         stage, row = worker_embed._next_book(con, scope, collection=collection)
@@ -1061,6 +1123,7 @@ def _pipeline_worker(collection, gone: threading.Event) -> None:
     # a reader of a shared text index walks its pending rows once: the
     # pushes of its writer's commits are in memory, and a stop loses them
     text_index.walk_again(collection)
+    text_index.walk_parse_again(collection)
     last_idle = 0.0
     try:
         while not worker_shared._stop.is_set() and not gone.is_set():
@@ -1151,6 +1214,8 @@ def _pipeline_worker(collection, gone: threading.Event) -> None:
                     continue
                 # a sister reading a shared text index: its writer's marks
                 # copied, as its index stage (app/hold/text_index.py)
+                if worker_rdf.copy_round(con, collection):
+                    continue
                 if _fts_copy_round(con, collection):
                     continue
                 scope = db.get_scope(con)
@@ -1236,9 +1301,16 @@ def _sync_pipeline_threads(all_collections) -> None:
 # held-rows read, the commit. Bundles and archives run on the pipeline
 # thread. It stays at nice 0 while indexing and parsing sit below it.
 _embed_producers: dict[str, tuple[threading.Thread, threading.Event]] = {}
+#: the figures keeper's thread, started with the worker (`run_forever`)
+_figures_keeper_thread: threading.Thread | None = None
 
 
-def _embedding_stands_down() -> bool:
+#: the node's mode as an embed stream last read it: (monotonic when, stands down)
+_stands_down_read: tuple[float, bool] | None = None
+_stands_down_lock = threading.Lock()
+
+
+def _embedding_stands_down(now: float | None = None) -> bool:
     """THE NODE'S MODE, READ BY THE PRODUCER ITSELF (München, 2026-12-02:
     the node paused, wikidata's producer selected 130 documents and deferred
     65 every 6 s, 73+ times, "0 texts in 0 request(s)"). `_paused` and
@@ -1246,12 +1318,25 @@ def _embedding_stands_down() -> bool:
     holds back; the producer asks the one table every gate asks
     (node_state.runs: the run mode, the network choice, the profile).
     Unreadable: it stands down, as everywhere."""
+    global _stands_down_read
     if worker_shared._paused.is_set() or worker_shared._acquire_only.is_set():
         return True
-    try:
-        return not node_state.runs(node_state.worker_state(), node_state.EMBED)
-    except Exception:   # noqa: BLE001 — an unreadable state runs nothing
-        return True
+    # read at most every STANDS_DOWN_READ_S, by every stream of the process
+    # (a TTL cache): the stream asks before each document it submits
+    now = time.monotonic() if now is None else now
+    got = _stands_down_read
+    if got is not None and 0 <= now - got[0] < config.STANDS_DOWN_READ_S:
+        return got[1]
+    with _stands_down_lock:
+        got = _stands_down_read
+        if got is not None and 0 <= now - got[0] < config.STANDS_DOWN_READ_S:
+            return got[1]
+        try:
+            down = not node_state.runs(node_state.worker_state(), node_state.EMBED)
+        except Exception:   # noqa: BLE001 — an unreadable state runs nothing
+            down = True
+        _stands_down_read = (now, down)
+        return down
 
 
 def _producer_step(con, collection) -> bool:
@@ -1261,6 +1346,13 @@ def _producer_step(con, collection) -> bool:
     scope = db.get_scope(con)
     if scope["embed_mode"] not in collections_mod.EMBEDDING_MODES:
         return worker_shared._idle(f"embedding is off for it (embed_mode {scope['embed_mode']!r})", repeat=False)
+    # THE GROW PROFILE'S TEXT BOX (07 §7.8 `embed_text`; operator, 2026-12-24:
+    # "Embedding of text and images must be different check boxes"): unchecked,
+    # no document is offered to the encoder and none is marked
+    text_on, text_why = collections_mod.text_embed_of(worker_shared._live_collection(collection),
+                                                      text_mode=scope["embed_mode"])
+    if not text_on:
+        return worker_shared._idle(text_why, repeat=False)
     if not worker_shared._license_allows(con, collection, "embedding"):
         return worker_shared._idle("its licence terms are not acknowledged")
     if not worker_acquire._vector_writes_allowed(collection, con):
@@ -1293,7 +1385,9 @@ def _stream_may_go_on(con, collection, recipe) -> bool:
     would start. Unreadable: it ends, and the next step decides as before."""
     try:
         live = worker_shared._live_collection(collection)
-        return (db.get_scope(con)["embed_mode"] in collections_mod.EMBEDDING_MODES
+        mode = db.get_scope(con)["embed_mode"]
+        return (mode in collections_mod.EMBEDDING_MODES
+                and collections_mod.text_embed_of(live, text_mode=mode)[0]
                 and worker_shared._license_allows(con, live, "embedding")
                 and worker_acquire._vector_writes_allowed(live, con)
                 and _embedding_allowed(con, live)
@@ -1388,6 +1482,10 @@ def _join_pipeline_threads(timeout: float = 90.0) -> None:
     # is its mark), or, past the deadline, is abandoned unwritten and read again
     if worker_models._model_pass_thread is not None:
         _joined(worker_models._model_pass_thread.join, left)
+    # the figures keeper: its child ends its request in flight on the stop
+    # (exit 130), what was answered written
+    if _figures_keeper_thread is not None:
+        _joined(_figures_keeper_thread.join, left)
     # a run check's look runs on a thread of its own (app/engines/run_check.py `_Look`):
     # its gate asks the stop between slices and ends at the next one, keeping
     # nothing, its twin let go and its claim released
@@ -1700,6 +1798,7 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
                              f"new collection {added.name!r} not opened: {e}"[:500])
             continue
         db.ensure_browse_index(cons[added.name])
+        db.ensure_live_index(cons[added.name])
         db.drop_catalog_fts(cons[added.name])
         _apply_tier2_embed_mode(cons[added.name], added, "add")
         db.log_event(cons[added.name], "info", "worker",
@@ -2065,6 +2164,9 @@ def run_forever():
     for c in all_collections:
         db.log_event(cons[c.name], "info", "worker", "worker started")
         db.ensure_browse_index(cons[c.name])
+        # before any thread of the collection starts: the one-time build holds
+        # the manifest's write lock for its minutes, which no writer then waits on
+        db.ensure_live_index(cons[c.name])
         db.drop_catalog_fts(cons[c.name])
         _apply_tier2_embed_mode(cons[c.name], c, "restart")
         if c.embed is None:
@@ -2110,6 +2212,12 @@ def run_forever():
     threading.Thread(target=worker_maintain._claim_index_keeper, name="claim-index", daemon=True).start()
     # the update by cadence, at night, one collection at a time (`_update_keeper`)
     threading.Thread(target=worker_maintain._update_keeper, name="update-keeper", daemon=True).start()
+    # the figures keeper: each collection's images embedded as its text is,
+    # one collection at a time (app/node/worker_figures.py; operator, 2026-12-24)
+    global _figures_keeper_thread
+    _figures_keeper_thread = threading.Thread(target=worker_figures._figures_keeper, name="figures-keeper",
+                                              daemon=True)
+    _figures_keeper_thread.start()
     # the work the web queues because it holds no private key (app/node/jobs.py);
     # what a stopped worker left running is queued again first
     requeued = jobs.requeue_running(node_con)
@@ -2218,11 +2326,20 @@ def run_forever():
     # QUEUED rather than run here: scanning five collections serially before
     # the loop starts meant nothing processed at all until the slowest scan
     # finished (minutes, at 19M-document collections).
+    # ...and, since 2026-12-22, the corpus is WALKED only where its walk is
+    # due (`worker_acquire.walk_due`: its cycle, or what a fetch landed), and
+    # a made collection's source is not asked between two cycles: a restart
+    # fetches only what is still being made — the deploy's bunch of seven
+    # walks at once (19:12-19:46Z, one of 933,268 units in 827 s) is not paid
+    # at every deploy
     for c in all_collections:
+        why = worker_acquire.discovery_reason(cons[c.name], c, "startup")
+        if why is None:
+            continue                # made, and its cycle not due: nothing asked
         if pipeline:
-            worker_acquire._request_discovery(c.name, "startup")
+            worker_acquire._request_discovery(c.name, why)
         else:
-            worker_acquire._discover(cons[c.name], c, "startup")
+            worker_acquire._discover(cons[c.name], c, why)
 
     last_discover = worker_scan._last_discover
     last_discover.update({c.name: time.time() for c in all_collections})
@@ -2247,6 +2364,12 @@ def run_forever():
                 worker_models._sync_model_pass(active)
             except Exception as e:   # noqa: BLE001 — never the round's end
                 print(f"[warn:read] the model pass was not synced: {type(e).__name__}: {e}", flush=True)
+            # the figures keeper: images embedded by the worker as text is
+            # (app/node/worker_figures.py; operator, 2026-12-24)
+            try:
+                worker_figures._sync_figures_keeper(active)
+            except Exception as e:   # noqa: BLE001 — never the round's end
+                print(f"[warn:figures] the figures keeper was not synced: {type(e).__name__}: {e}", flush=True)
             # the frozen set, once a round, as the pause is (07 §7.3 `node freeze`)
             worker_shared._sync_frozen(node_con)
             worker_acquire._finish_completed_acquires(cons, all_collections, last_discover,
@@ -2319,13 +2442,26 @@ def run_forever():
                 if (config.DISCOVER_INTERVAL_MIN > 0 and
                         time.time() - last_discover.get(collection.name, 0.0)
                         > config.DISCOVER_INTERVAL_MIN * 60):
-                    if pipeline:
-                        worker_acquire._request_discovery(collection.name, "interval")
+                    # its cycle where due (the fetch and the whole walk, at
+                    # night: `[fetch] refresh`, weekly for legal, monthly for
+                    # the rest; operator, 2026-12-22), the fetch alone while
+                    # it is still being made, nothing otherwise
+                    why = worker_acquire.discovery_reason(con, collection, "interval")
+                    if why is None:
+                        # made, and its cycle not due: the origin is not
+                        # contacted. Asked again in CYCLE_RECHECK_S, not in
+                        # six hours, so a cycle falling due is met inside the
+                        # night's window: three control reads, no walk
+                        last_discover[collection.name] = (
+                            time.time() - config.DISCOVER_INTERVAL_MIN * 60
+                            + worker_acquire.CYCLE_RECHECK_S)
+                    elif pipeline:
+                        worker_acquire._request_discovery(collection.name, why)
                         # stamped at REQUEST time so a long scan cannot
                         # queue a second request behind itself
                         last_discover[collection.name] = time.time()
                     else:
-                        worker_acquire._discover(con, collection, "interval")
+                        worker_acquire._discover(con, collection, why)
                         last_discover[collection.name] = time.time()
             # The heavy work, after the discovery housekeeping above (which
             # runs for every collection in every mode). acquire-only stands

@@ -31,7 +31,11 @@ THE STEPS, each committed and only then recorded in the marker
             re-opens what changed and withdraws what the run no longer holds
   records   `records build` carrying every line whose origin bytes are
             unchanged (`--records-from` itself; a line whose locator alone
-            moved is taken with its new `origin`, app/pack/build.py)
+            moved is taken with its new `origin`, app/pack/build.py). A
+            SISTER's records of the same run are taken instead, parsed by
+            none (`_records_from`; W6 of
+            docs/notes/sisters-share-the-work.md): the writer of the update's
+            group builds, the others wait for hers, bounded (SISTER_WAIT)
   snapshot  `snapshot create`: the delta of the previous one, only the parts
             that changed re-issued, `origin_run` the new run; signed where
             this node has a key
@@ -51,8 +55,10 @@ only FREEZES it, in three steps (LIVE_STEPS):
             once its cutoff passed (its fetch is held meanwhile,
             cutoff_hold.py); or, the period held, a snapshot within the next
             one (`2026-11.01`, 09 §9.4) every WITHIN_EVERY
-  records   `records build --snapshot <id>` carrying every unchanged line,
-            cut at the period's cutoff — a record past it refuses the build
+  records   `records build --snapshot <id>` carrying every unchanged line
+            (a unit with figures by RAGE's held unit: its JSON by content,
+            each image by its size, its degraded mark; app/rage/unit_parts.py,
+            collection-updates.md §8), cut at the period's cutoff — a record past it refuses the build
             (`PastCutoff`), and the period is recorded MISSED, never retried
   snapshot  `snapshot create`; a snapshot within the period whose parts are
             exactly the newest snapshot's is not made ("nothing changed")
@@ -117,6 +123,14 @@ EXIT_DONE, EXIT_FAILED, EXIT_REFUSED, EXIT_WAITING, EXIT_STOPPED = 0, 1, 2, 3, 1
 #: the embed step's bounded count of what is left (status.py's WAITING_CAP)
 EMBED_COUNT_CAP = 1_000_000
 UPDATE_LOCK = "update.lock"
+#: the pauses the worker's update keeper makes, by name ("by" of the pause:
+#: app/node/worker_maintain.py): how its locked steps run, never a stop
+KEEPER_PAUSE_BY = "the update pass (worker)"
+#: how long a sister's records step waits for the writer of her update's group
+#: to build the records of the same run, before it builds its own (W6): a
+#: deferral, bounded — never a hang, and never a night lost to a sister whose
+#: pass stopped for good
+SISTER_WAIT = timedelta(hours=36)
 
 
 class _Waiting(Exception):
@@ -904,7 +918,8 @@ def _run_moves(ctx: _Ctx, mk: dict, started: str) -> dict:
                           f"(it reads {getattr(c, 'snapshot', None)})")
         con = db.connect(c)
         try:
-            stats = discovery.sync_collection(con, c, stop=ctx.stop)
+            # an operator pass waits for a sister's scan of the folder (W1)
+            stats = discovery.sync_collection(con, c, stop=ctx.stop, wait_turn=True)
         finally:
             con.close()
         if stats.get("interrupted"):
@@ -984,9 +999,98 @@ def _locked(ctx: _Ctx, what: str) -> None:
                        f"pauses it itself, by hand `louise node pause {ctx.name}`") from None
 
 
+def _sister_not_taken(ctx: _Ctx, name: str, run_: str) -> str | None:
+    """Why sister `name`'s records are not this update's records of run
+    `run_`, in words, or None where they are: her newest snapshot was read in
+    that very run (`origin_run.run_of`), she holds every slice this
+    collection holds, and the two differ in nothing that decides a record
+    byte but what `records build --records-from` admits (the slicing places a
+    line, the layers cut its chunks: `seed.record_differences`). The build
+    checks the same again (`records.build`), so a sister that passes here and
+    not there FAILS the step, never builds something else."""
+    from app.engines import collections as collections_mod
+    from . import seed
+    from app.store import collection_files
+    her = collections_mod.by_name(name)
+    if her is None or getattr(her, "codex", None) is None:
+        return "not held here"
+    if Path(her.manifest_path).resolve() != (collection_files.at(ctx.root / name, "state/manifest.sqlite")).resolve():
+        return f"not under {ctx.root}"
+    try:
+        snap = seed.latest_snapshot(ctx.root, name)
+    except Exception:   # noqa: BLE001 — none, or unreadable: nothing to take
+        return "holds no snapshot"
+    had = origin_run.run_of(her.codex, snap)
+    if had != run_:
+        return f"her newest snapshot was read in run {had}"
+    other = [d for d in seed.record_differences(her.codex, ctx.codex) if d not in ("slicing", "layers")]
+    if other:
+        return f"her records differ in {', '.join(other)}"
+    mine, hers = getattr(ctx.collection, "slices", "all"), getattr(her, "slices", "all")
+    if hers != "all" and (mine == "all" or not set(mine or ()) <= set(hers or ())):
+        return "she does not hold every slice this collection holds"
+    return None
+
+
+def _writer_away(ctx: _Ctx, writer: str, run_: str) -> str | None:
+    """Why the writer of the update's group will not build the records of
+    run `run_`, in words, or None while she may: her update held for memory,
+    waiting for a human, or reading a newer run."""
+    wmk = update_state.read(ctx.root, writer) or {}
+    if wmk.get(MEMORY_HOLD):
+        return f"{writer}'s update is held for memory"
+    if int((wmk.get("failure") or {}).get("tries") or 0) >= MAX_TRIES:
+        return f"{writer}'s update waits for a human"
+    if wmk.get("run") and str(wmk["run"]) > str(run_):
+        return f"{writer}'s update reads a newer run, {wmk['run']}"
+    return None
+
+
+def _records_from(ctx: _Ctx, mk: dict) -> str:
+    """WHOSE RECORDS THE RECORDS STEP TAKES (W6; operator, 2026-12-20: "se ci
+    sono lavori in corso da fare, questo viene fatto una sola volta"): a
+    sister's (app/hold/parse_share.py `update_group`) that holds this run's
+    records already (`_sister_not_taken`), parsed by none here; else this
+    collection's own previous snapshot's, the changed units parsed — where
+    she is the group's writer, alone, or the writer will not build them
+    (`_writer_away`), or has not within SISTER_WAIT. Otherwise `_Waiting`:
+    the writer builds first and this step takes hers after (deferral, not
+    failure: nothing counted). The live chain has no run: its own."""
+    from . import parse_share
+    run_ = mk.get("run")
+    if mk.get("chain") == LIVE or not run_:
+        return ctx.name
+    g = parse_share.update_group(ctx.collection)
+    if g.alone:
+        return ctx.name
+    for name in g.names:
+        if _sister_not_taken(ctx, name, run_) is None:
+            ctx.log(f"the records of run {run_} are {name}'s, who built them: taken, none parsed "
+                    f"(sisters parse once, 02 §2.7)")
+            return name
+    if g.writer in (None, ctx.name):
+        return ctx.name
+    away = _writer_away(ctx, g.writer, run_)
+    if away:
+        ctx.log(f"builds its own records of run {run_}: {away}")
+        return ctx.name
+    wait = mk.get("sister_wait") or {}
+    if wait.get("writer") != g.writer or wait.get("run") != run_:
+        wait = {"writer": g.writer, "run": run_, "since": _iso(ctx.now)}
+        update_state.write(ctx.root, ctx.name, {**mk, "sister_wait": wait})
+    until = datetime.strptime(wait["since"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) + SISTER_WAIT
+    if ctx.now >= until:
+        ctx.log(f"builds its own records of run {run_}: {g.writer}'s were not built within "
+                f"{SISTER_WAIT.total_seconds() / 3600:g} h")
+        return ctx.name
+    raise _Waiting(f"waits for {g.writer}'s records of run {run_} (sisters parse once, 02 §2.7); "
+                   f"builds its own after {until:%Y-%m-%d %H:%M} UTC if hers are not there")
+
+
 def _records(ctx: _Ctx, mk: dict, started: str) -> dict:
     from . import equivalence
     from . import records as rec
+    records_from = _records_from(ctx, mk)
     _locked(ctx, "the records build")
     try:
         equivalence.require_reference(ctx.root, ctx.name, ctx.codex, use="build its records")
@@ -995,15 +1099,18 @@ def _records(ctx: _Ctx, mk: dict, started: str) -> dict:
     from app.pack import build as pack_build
     try:
         got = rec.build(ctx.root, ctx.name, corpus_dir=ctx.collection.corpus_dir, snapshot_id=mk["period"],
-                        records_from=ctx.name, stop=ctx.stop, log=ctx.log)
+                        records_from=records_from, stop=ctx.stop, log=ctx.log)
     except pack_build.PastCutoff as e:
         if mk.get("chain") != LIVE:
             raise
         return _live_missed(ctx, mk, started, e)
     if got.interrupted:
         raise _Stopped("the records build, staged and resumable")
-    return _done(ctx, mk, "records", started, {"records": got.records, "parts": got.shards,
-                                               "skipped": got.skipped})
+    counts = {"records": got.records, "parts": got.shards, "skipped": got.skipped}
+    if records_from != ctx.name:
+        counts["taken_from"] = records_from
+    mk = {k: v for k, v in mk.items() if k != "sister_wait"}
+    return _done(ctx, mk, "records", started, counts)
 
 
 def _snapshot(ctx: _Ctx, mk: dict, started: str) -> dict:
@@ -1495,7 +1602,7 @@ def next_step(root, name: str, codex, *, now: datetime | None = None) -> Next:
 def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, poll_s: float = 1.0,
               argv_extra: tuple[str, ...] = (),
               on_poll: Callable[[int], None] | None = None,
-              cmd: list[str] | None = None) -> tuple[int, dict | None]:
+              cmd: list[str] | None = None, what: str | None = None) -> tuple[int, dict | None]:
     """`louise hold collection update <name> --json` in a process of its
     own (what deploy/supervise-pass.sh runs too): its stderr is the
     worker's log, its last stdout line the outcome. `stop()` true: SIGTERM —
@@ -1503,7 +1610,8 @@ def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, po
     goes first in line for the kernel's OOM killer (`oom_score_adj`), so an
     out-of-memory takes the pass and never the worker. `on_poll(pid)` is
     called at each poll (the keeper measures the child there); never let
-    raise."""
+    raise. `cmd` and `what` run another pass the same way (the figures
+    keeper's `hold figures embed`, app/node/worker_figures.py)."""
     import subprocess
     env = {**os.environ, "LOUISE_OOM_SCORE_ADJ": os.environ.get("LOUISE_OOM_SCORE_ADJ", "500")}
     proc = subprocess.Popen(cmd or [sys.executable, "-m", "app.louise", "hold", "collection", "update", name,
@@ -1512,7 +1620,7 @@ def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, po
     # ITS MEMORY KILL IS ITS OWN (app/engines/oom_hold.py `own`, 2026-12-18): held
     # by `note_child`, and the worker's watcher goes on
     from app.engines import oom_hold
-    oom_hold.own(proc.pid, f"{name}'s update pass", exit_of=proc.poll)
+    oom_hold.own(proc.pid, what or f"{name}'s update pass", exit_of=proc.poll)
     try:
         return _run_child_wait(proc, stop=stop, grace_s=grace_s, poll_s=poll_s, on_poll=on_poll)
     finally:

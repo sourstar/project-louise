@@ -20,6 +20,30 @@ measured (published figures disagree).
 
 ### 2026-12-20
 
+- **A STREAMED ANSWER NOW ASKS FOR THE SERVER'S COUNT (`stream_options.include_usage`).** München,
+  2026-12-20: 60 answers of 12-11..20 carry `answer_timings`, and none has prompt or answer tokens.
+  LocalAI v5.x follows OpenAI: a streamed answer's `usage` comes only in a trailer, and only when the
+  request asks for it. `Extra-Usage` alone adds times to a trailer that never came. Now asked, so
+  decode tokens/s = out_tokens / out_ms reaches the trace (M1, voice-first.md §12.5).
+  tests/test_answer_timings.py. Branch `voice-first`.
+
+- **A MODE SWITCH NOTICES THE END OF WHAT IT WAITS FOR WITHIN 0.25 s (W1; operator, 2026-12-20: "I
+  agree changing the check from 5 seconds to 0.25 seconds").** `_mode_models` checked every 1 s for an
+  answer or a load in flight, and every 5 s for a call running beside the room. It now checks every
+  `MODE_WAKE_S` = 0.25 s; each check is a read of the claim rows. The room itself is still asked at
+  most every 5 s (`MODE_ROOM_POLL_S`), because each ask reads LocalAI's /system. Idle spent for
+  nothing: ≤ 5 s → ≤ 0.25 s per wait. docs/notes/voice-first.md §11. Branch `voice-first`.
+
+- **A LOAD THAT IS NO QUESTION'S NO LONGER UNLOADS THE CONVERSATION'S MODELS (architecture, B3;
+  docs/notes/voice-first.md §10.1).** 2026-12-17 19:52:32, in query mode: a translation load that no
+  question asked for found the host too short to page (MemAvailable ~20 GB, floor 12 GiB). It
+  unloaded the 35B chat model "last used 0 min ago", and the next question paid ~40 s. Now, in query
+  mode, a load that is not a person's question's never takes a model used in the last 5 minutes
+  (`model_evict.CONVERSATION_S`): it pages, or it waits and is deferred. Every unload line now names
+  who asked for the room (`_asked_by`: question / work / Louise's own, thread, pid), because the
+  caller of the 12-17 unload could not be read once the worker's log was gone. Tests:
+  test_model_evict_page.py "B3" (4). Branch `voice-first`; waits for the operator's word.
+
 - **THE PYTHON BACKENDS STATE THEIR TOKENS (architecture; a candidate until built and its runs gated).**
   LocalAI's server reports `usage.prompt_tokens` (v520 server 0022, live 13:36 UTC) only where the
   backend's `EmbeddingResult.prompt_tokens` is set. llama.cpp's sets it; ours did not, so pubmed's

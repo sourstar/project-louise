@@ -104,8 +104,9 @@ def binding_settings_missing(engine: dict[str, Any]) -> list[str]:
     plain words; [] when it has them all."""
     missing = []
     opts = _options(engine)
-    # SLOTS: no longer a binding setting (2026-12-14, docs/notes/describer-slots.md):
-    # the read gate measures batch invariance at the run's own slots
+    if slots_of(engine) != 1:
+        missing.append(f"one slot (`parallel:1` in the model's options; it runs {slots_of(engine)}, "
+                       f"and batch invariance is not measured)")
     if "cache_ram:0" not in opts:
         missing.append("the prompt cache off (`cache_ram:0` in the model's options)")
     device = str(engine.get("device") or "")

@@ -84,6 +84,9 @@ DEFERRALS = [
          ("embed",), ("endpoint_unavailable",)),
     Kind("the encoder timed out, the first times", lambda: embeddings.EndpointTimedOut("no answer in 600 s"),
          ("embed",), ("endpoint_timed_out", "EndpointTimedOut")),
+    Kind("the backend died under the request, the first time alone", lambda: embeddings.EndpointDied(
+             "embed server HTTP 500: rpc error: code = Unavailable desc = Stream removed (recvmsg:Connection "
+             "reset by peer (104))"), ("embed",), ("endpoint_died", "EndpointDied")),
     Kind("the endpoint is the wrong one (404)", lambda: embeddings.EndpointMisconfigured("404 at /v1/v1/embeddings"),
          ("embed",), ("endpoint_misconfigured",)),
     Kind("an answer from a run not validated", lambda: hold_runs.RunUnvalidated("the answer named run r9", "r9"),
@@ -109,7 +112,7 @@ DEFERRALS = [
 CASES = [pytest.param(stage, kind, id=f"{stage}: {kind.name}") for kind in DEFERRALS for stage in kind.stages]
 
 #: what the stream decides before it asks `transient_failure` (`_embed_parallel.work`)
-STREAM_OWN = {"EmbedInterrupted", "endpoint_timed_out", "EndpointTimedOut"}
+STREAM_OWN = {"EmbedInterrupted", "endpoint_timed_out", "EndpointTimedOut", "endpoint_died", "EndpointDied"}
 
 
 def _discovered(tmp_path, name="alpha"):
@@ -155,7 +158,8 @@ def test_the_stream_defers_what_the_step_defers(kind):
     document's own after BLAME_AFTER)."""
     if set(kind.known_as) & STREAM_OWN:
         source = inspect.getsource(worker_embed._embed_parallel)
-        assert "except embeddings.EmbedInterrupted" in source and "endpoint_timed_out(e)" in source
+        assert "except embeddings.EmbedInterrupted" in source and "endpoint_timed_out(e)" in source \
+            and "endpoint_died(e)" in source
         return
     assert worker_deferrals.transient_failure(kind.make())
 
@@ -174,6 +178,22 @@ def test_a_document_that_keeps_timing_out_alone_is_blamed(tmp_path, monkeypatch)
     monkeypatch.setitem(worker.STAGES, "embed", times_out)
     assert worker._execute_step(con, c, "embed", row) is True
     assert "timed out" in con.execute("SELECT error FROM documents WHERE uid=?", (row["uid"],)).fetchone()[0]
+
+
+def test_a_document_that_kills_its_backend_alone_is_blamed(tmp_path, monkeypatch):
+    """The other deferral that can become the document's own: KILLS_TO_BLAME
+    lone deaths of the backend while it answered others (R5)."""
+    from app.engines import encoder_timeouts
+    c, con = _discovered(tmp_path)
+    row = con.execute("SELECT * FROM documents ORDER BY rowid LIMIT 1").fetchone()
+    monkeypatch.setattr(encoder_timeouts, "died", lambda *a, **k: encoder_timeouts.KILLS_TO_BLAME)
+
+    def kills(con_, row_, collection_):
+        raise embeddings.EndpointDied("embed server HTTP 500: Stream removed")
+
+    monkeypatch.setitem(worker.STAGES, "embed", kills)
+    assert worker._execute_step(con, c, "embed", row) is True
+    assert "EndpointDied" in con.execute("SELECT error FROM documents WHERE uid=?", (row["uid"],)).fetchone()[0]
 
 
 def test_what_is_the_documents_own_is_still_written_on_it(tmp_path, monkeypatch):

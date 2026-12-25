@@ -345,7 +345,12 @@ def test_the_heartbeat_repeats_where_the_source_last_said_it_was(collection, cap
     # the heartbeat between called it silent
     con = db.connect(collection)
     p = discovery._Progress(con, every_s=0.05)
+    # the pace held by the progress's own clock, never by how fast this test
+    # runs: 50 ms between the constructor and `source` on a loaded node made
+    # it due (München's deploy suite of 8c6b794, 2026-12-24)
+    p.last = float("inf")
     assert p.source("wikidata-20261123: chunk file 4 of 640") is False   # too soon: remembered
+    p.last = 0.0                                                          # long ago: the beat is due
     with p:
         time.sleep(0.3)
     out = capsys.readouterr().out

@@ -13,6 +13,8 @@ were more recently used than MADLAD. Chat ↔ MADLAD cold loads of 5.5–15.2 s 
 
 ## The spec
 
+*Amended 2026-12-23: the order in which models give their room is docs/notes/room-order.md (R1); where this says otherwise, that note stands.* Specs 2–4's own victims (the voice before the search, the largest query encoder after it) are candidates of that order.
+
 1. **At rest**: preload chat, MADLAD, TTS (omnivoice), the rerankers, in that order, within the memory the running
    embedders leave. VAD (silero) and STT (parakeet) stay on the CPU (0 MiB VRAM) and never enter the card's eviction.
 2. **Ask**: corpus embedding stops at once, without waiting for its batch; the corpus encoders are UNLOADED actively

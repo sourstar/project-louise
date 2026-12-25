@@ -342,7 +342,7 @@ def test_ftp_requests_a_file_by_its_name_in_the_directory_it_was_listed_in(tmp_p
     from app.acquire.transport_ftp import FtpTransport
     fake = MagicMock()
     seen = []
-    fake.retrbinary.side_effect = lambda cmd, cb, rest=None: (seen.append(cmd), cb(b"x"))
+    fake.retrbinary.side_effect = lambda cmd, cb, rest=None, **kw: (seen.append(cmd), cb(b"x"))
     endpoint = updatefiles.endpoint_for(Endpoint(transport=Transport.FTP,
                                                  url="ftp.example.org/pubmed/baseline"), "updatefiles")
     with patch("app.acquire.transport_ftp._connect", return_value=fake) as connect:

@@ -188,7 +188,11 @@ def _pause_embedding(con, collection, exc: BaseException) -> None:
 
 
 def _endpoint_answered(con, collection) -> None:
-    """An embed succeeded: a pause for a wrong endpoint, if any, is over."""
+    """An embed succeeded: a pause for a wrong endpoint, if any, is over, and
+    so is the encoder's silence (`encoder_silence`)."""
+    from app.engines import encoder_silence
+    if encoder_silence.any_silent():         # the common case: no recipe read
+        encoder_silence.answered(encoder_timeouts.endpoint_of(worker_shared._recipe_or_none(collection)))
     place = str(collection.manifest_path)
     if place not in _endpoint_paused:          # the common case: one lookup
         return
@@ -198,6 +202,22 @@ def _endpoint_answered(con, collection) -> None:
     db.log_event(con, "info", "embed",
                  f"[{collection.name}] embedding enabled: the endpoint answers again")
     _set_gate_state(con, True, "the endpoint answers again", only_ours=True)
+
+
+def _endpoint_silent(con, collection, endpoint, exc: BaseException) -> None:
+    """The encoder left a request unanswered (it is away, refused or timed
+    out). Kept as its silence (`encoder_silence`), said once in the log when
+    it passes the alarm; never a document's error. A request that stood aside
+    for a person's question is the encoder answering someone: not silence."""
+    from app.engines import encoder_silence, run_check
+    if run_check.for_a_person(exc):
+        return
+    silent = encoder_silence.unanswered(endpoint)
+    if silent is not None:
+        db.log_event(con, "warn", "embed",
+                     (f"[{collection.name}] the encoder {endpoint[1] or '?'} has answered nothing for "
+                      f"{int(silent // 60)} min while documents wait ({type(exc).__name__}: {exc}); "
+                      f"no document is blamed, embedding resumes at its first answer")[:900])
 
 
 def _endpoint_pause_holds(con, collection) -> bool:
@@ -244,6 +264,26 @@ def endpoint_timed_out(exc: BaseException | None) -> embeddings.EndpointTimedOut
             return exc
         exc = exc.__cause__ or exc.__context__
     return None
+
+
+def endpoint_died(exc: BaseException | None) -> embeddings.EndpointDied | None:
+    """The embed client's "the backend died under this request" however deep
+    it is wrapped; None otherwise. A deferral (an EndpointBusy) whose documents
+    are marked and asked alone next (`encoder_timeouts.died`, R5)."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, embeddings.EndpointDied):
+            return exc
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
+def _died_blame(exc: BaseException, n: int) -> str:
+    """The error put on a document that killed its backend alone."""
+    return (f"EndpointDied: the encoder's backend died {n} times under this document's request "
+            f"sent alone, with the encoder answering other documents in between: the document's "
+            f"own: {exc}")[:400]
 
 
 def _timeout_blame(exc: BaseException, n: int) -> str:

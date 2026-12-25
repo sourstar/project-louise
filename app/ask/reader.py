@@ -18,7 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import quote
 
-from ..engines import collections as collections_mod, embeddings
+from ..engines import chunk_text, collections as collections_mod, embeddings
 from ..store import db, fts
 
 # origin pages per source plugin: what a reader clicks to see the real thing
@@ -206,11 +206,21 @@ def _chunks_from_lance(collection, book_id: int) -> list[dict]:
             return []
         tbl = conn.open_table(embeddings.TABLE)
         rows = (tbl.search().where(embeddings._book_filter(book_id))
-                .select(["id", "seq", "chapter", "text"]).limit(100_000).to_list())
+                .select(["id", "seq", "chapter", "text"] + embeddings._source_select(tbl))
+                .limit(100_000).to_list())
+        # a reading sister's NULL texts, her writer's (B2): what is SHOWN,
+        # lenient (app/engines/chunk_text.py; app/hold/chunk_text.py cuts the
+        # record again where her writer holds it no longer)
+        from ..hold import chunk_text as hold_chunk_text
+        hold_chunk_text.install()
+        chunk_text.fill_rows(collection, rows, strict=False)
     except Exception:   # noqa: BLE001
         return []
     return _ordered([{"chunk_id": r["id"], "seq": r.get("seq"), "chapter": r.get("chapter") or "",
-                      "text": r.get("text") or ""} for r in rows])
+                      "text": r.get("text") or "",
+                      # another version's text, shown and said (B2, lenient;
+                      # `_ordered` keeps it)
+                      **({chunk_text.DIFFERS: True} if r.get(chunk_text.DIFFERS) else {})} for r in rows])
 
 
 def _seq_of(chunk: dict) -> int:
@@ -236,7 +246,8 @@ def _ordered(chunks: list[dict]) -> list[dict]:
             continue
         seen.add(cid)
         out.append({"chunk_id": cid, "seq": _seq_of(c), "chapter": c.get("chapter") or "",
-                    "text": c.get("text") or ""})
+                    "text": c.get("text") or "",
+                    **({chunk_text.DIFFERS: True} if c.get(chunk_text.DIFFERS) else {})})
     return out
 
 

@@ -30,10 +30,11 @@ import pyarrow.compute as pc
 from . import collections as collections_mod
 from ..store import config, vector_parts
 from ..store import stats as stats_mod          # `stats` is this module's own function, below
-from . import httpc, model_load
+from . import feed_record, httpc, model_load
 from ..rage import dispatch
 from ..rage import keep as rage_keep
 from ..format import layers as layers_mod
+from . import chunk_text
 from ..hold import runs as hold_runs
 from ..vega import client as vclient
 from ..vega import tag as vtag
@@ -239,6 +240,20 @@ def _note_stated(recipe: "collections_mod.EmbedRecipe", batch: list, answer,
         pass
 
 
+def _feed(recipe: "collections_mod.EmbedRecipe", url: str, body: dict, batch: list,
+          sent: float, took: float, response, answer) -> None:
+    """The request into the collection's feed record, where one is armed
+    (app/engines/feed_record.py: a dict lookup otherwise). Never fails it."""
+    try:
+        name = dispatch.current()[1] or ""
+        if name in feed_record._armed:
+            feed_record.note(name, url=url, body=body, sent=sent, took=took,
+                             status=getattr(response, "status_code", 0),
+                             tokens=stated_tokens(answer), plain=[_flat(t) for t in batch])
+    except Exception:   # noqa: BLE001
+        pass
+
+
 #: One encoder input: a text, or a tokenizer text pair (09 §9.3's `pair`
 #: form, amended 2026-10-08 — docs/notes/input-forms.md).
 Item = str | tuple[str, str]
@@ -343,6 +358,22 @@ class EndpointTimedOut(EndpointBusy):
     (app/engines/encoder_timeouts.py). A search withholds its vector leg and says why."""
 
 
+class EndpointDied(EndpointBusy):
+    """The encoder's backend died under this request: LocalAI answered 5xx with
+    gRPC's "Stream removed (recvmsg:Connection reset by peer" (the node,
+    2026-12-23 18:19-18:22Z, eight deaths of Nemotron's backend, read by
+    München). A deferral like any busy answer, and evidence against every
+    document in the request: each is marked, its next request is sent alone,
+    and one that kills the backend alone is blamed (app/engines/encoder_gate.py,
+    docs/notes/backend-recovery.md R5). A request that reaches a backend
+    already dead ("Error while dialing ... connect:") is NOT this: it says
+    nothing of its documents."""
+
+
+#: what LocalAI's answer says when the backend died under the request
+DIED_UNDER_REQUEST = "Stream removed (recvmsg:Connection reset by peer"
+
+
 #: the encoder-use row is rewritten at most this often per (server, model)
 #: in this process: a search's query embed and a worker's batches are
 #: seconds apart, and the sweep reads it once a minute
@@ -406,8 +437,11 @@ def _post(recipe: "collections_mod.EmbedRecipe", url: str, *, timeout: float, **
     `EndpointTimedOut`, never a bare httpx error a caller could put on a
     document. (A connect timeout already reads as the endpoint's.) An
     answer, whatever its status, marks the model used (`_touch`)."""
+    from . import encoder_gate
     try:
-        response = httpc.post(url, timeout=timeout, **kw)
+        # alone, for a document whose request a backend died under (R5)
+        with encoder_gate.request((str(recipe.url or ""), str(recipe.model or ""))):
+            response = httpc.post(url, timeout=timeout, **kw)
     except (httpx.ReadTimeout, httpx.WriteTimeout) as e:
         raise EndpointTimedOut(
             f"the encoder at {recipe.url} did not answer within {timeout:.0f} s "
@@ -491,6 +525,11 @@ def _endpoint_error(recipe: "collections_mod.EmbedRecipe", response) -> Endpoint
         return EndpointNoRoom(
             f"embed server HTTP {status}: {detail} — the card behind {recipe.url} has no room "
             f"now; the batch is deferred, its documents untouched", status)
+    if status >= 500 and DIED_UNDER_REQUEST in body:
+        return EndpointDied(
+            f"embed server HTTP {status}: {detail} — the backend behind {recipe.url} died "
+            f"under this request; the batch is deferred, and its documents are asked alone "
+            f"next", status)
     if status in BUSY_STATUS or status >= 500:
         return EndpointBusy(
             f"embed server HTTP {status}: {detail} — the endpoint {recipe.url} is "
@@ -571,25 +610,28 @@ def _request_sent(batch: list[Item], timeout: float,
             # its context after this answer (app/rage/keep.py); any other is
             # sent nothing more than before
             with rage_keep.request(recipe.url, recipe.model, ready) as kept:
-                began = time.monotonic()
-                r = _post(recipe, f"{recipe.url}/v1/embeddings",
-                          json={**_body(recipe, batch), **kept.body},
+                body = {**_body(recipe, batch), **kept.body}
+                sent, began = time.time(), time.monotonic()
+                r = _post(recipe, f"{recipe.url}/v1/embeddings", json=body,
                           timeout=timeout, headers=level)
                 took = time.monotonic() - began
                 httpc.raise_for_status(r)
             answer = _parsed(r, recipe, lambda x: x.json())
+            _feed(recipe, f"{recipe.url}/v1/embeddings", body, batch, sent, took, r, answer)
             data = _parsed(r, recipe, lambda x: sorted(answer["data"],
                                                        key=lambda d: d["index"]))
             _note_run(r, runs)
             vectors = _parsed(r, recipe, lambda x: [d["embedding"] for d in data])
             _note_stated(recipe, batch, answer, took)
             return vectors
-        began = time.monotonic()
-        r = _post(recipe, f"{recipe.url}/api/embed", json=_body(recipe, batch),
+        body = _body(recipe, batch)
+        sent, began = time.time(), time.monotonic()
+        r = _post(recipe, f"{recipe.url}/api/embed", json=body,
                   timeout=timeout, headers=level)
         took = time.monotonic() - began
         httpc.raise_for_status(r)
         answer = _parsed(r, recipe, lambda x: x.json())
+        _feed(recipe, f"{recipe.url}/api/embed", body, batch, sent, took, r, answer)
         vectors = _parsed(r, recipe, lambda x: answer["embeddings"])
         _note_run(r, runs)
         _note_stated(recipe, batch, answer, took)
@@ -736,8 +778,9 @@ def _request_vouched(batch: list[Item], timeout: float,
             # inputs and `encoding_format` in this body, nothing else)
             with rage_keep.request(recipe.url, recipe.model,
                                    time.monotonic() if ready is None else ready) as kept:
-                began = time.monotonic()
-                r = _post(recipe, f"{recipe.url}/v1/embeddings", json={**body, **kept.body},
+                sent_body = {**body, **kept.body}
+                sent, began = time.time(), time.monotonic()
+                r = _post(recipe, f"{recipe.url}/v1/embeddings", json=sent_body,
                           timeout=timeout, headers=level)
                 took = time.monotonic() - began
                 if r.status_code >= 400:
@@ -767,6 +810,7 @@ def _request_vouched(batch: list[Item], timeout: float,
     # what the encoder evaluated, vouched or not: it is the card's work, and
     # an answer asked again is work done twice
     _note_stated(recipe, batch, answer, took)
+    _feed(recipe, f"{recipe.url}/v1/embeddings", sent_body, batch, sent, took, r, answer)
     if any(_invalid(v) for v in floats):
         return floats
     try:
@@ -2126,7 +2170,7 @@ def chunk_text_hash(text: str) -> bytes:
     return hashlib.blake2b(text.encode("utf-8"), digest_size=16).digest()
 
 
-def _written_chunks(db, book_id: int) -> dict[str, dict]:
+def _written_chunks(db, book_id: int, collection=None) -> dict[str, dict]:
     """id -> {"text", "vector"} for the vectors this document already has.
 
     Reading the TEXT back is what makes a resume exact: chunk ids are
@@ -2143,10 +2187,26 @@ def _written_chunks(db, book_id: int) -> dict[str, dict]:
         cols = ["id", "text", "vector"] + _source_select(tbl)
         at = (tbl.search().where(_book_filter(book_id))
               .select(cols).limit(_RESUME_SCAN_MAX).to_arrow())
-        return {i: {"text": t, "vector": v, SOURCE_COLUMN: src}
-                for (i, t, v), src in zip(_held_columns(at), _sources_of(at))}
+        out = {i: {"text": t, "vector": v, SOURCE_COLUMN: src}
+               for (i, t, v), src in zip(_held_columns(at), _sources_of(at))}
+        _fill_held(collection, out)
+        return out
     except Exception:   # noqa: BLE001 — a resume is an optimisation
         return {}
+
+
+def _fill_held(collection, rows: dict[str, dict]) -> None:
+    """A reading sister's NULL texts in a read of her rows (id -> {"text",
+    SOURCE_COLUMN, …}), in place, STRICT (app/engines/chunk_text.py): what
+    is reused or carried is the text the vector was made for, or nothing."""
+    if collection is None:
+        return
+    need = {cid: r.get(SOURCE_COLUMN) for cid, r in rows.items() if r.get("text") is None}
+    if not need:
+        return
+    for cid, text in chunk_text.resolve(collection, need, strict=True).items():
+        rows[cid]["text"] = text
+
 
 
 def _source_select(tbl) -> list[str]:
@@ -2175,12 +2235,53 @@ def record_chunk_hashes(con, book_id: int, chunks) -> None:
     later version of the same Work carry those vectors instead of embedding
     the same articles again (`cross_carry`). One holder per hash is enough,
     so a text two documents share names whichever wrote last."""
-    rows = [(chunk_text_hash(c["text"]), c["id"], int(book_id))
-            for c in chunks if _reusable(c)]
+    _write_chunk_hashes(con, book_id, _chunk_hashes_of(chunks))
+
+
+def _chunk_hashes_of(chunks) -> list[tuple[bytes, str]]:
+    return [(chunk_text_hash(c["text"]), c["id"]) for c in chunks if _reusable(c) and c.get("text") is not None]
+
+
+def _write_chunk_hashes(con, book_id: int, hashes) -> None:
+    rows = [(h, cid, int(book_id)) for h, cid in hashes]
     con.execute("DELETE FROM chunk_hashes WHERE native_id=?", (int(book_id),))
     if rows:
         con.executemany("INSERT OR REPLACE INTO chunk_hashes(text_hash, chunk_id, native_id) "
                         "VALUES(?,?,?)", rows)
+
+
+def _reads_texts_elsewhere(collection) -> bool:
+    """Does she read her NULL chunk texts from a writer's table (B2)? One
+    stat of her record."""
+    try:
+        return chunk_text.record(collection) is not None
+    except Exception:   # noqa: BLE001 — no record read: she writes her own
+        return False
+
+
+def _null_text_hashes(con, book_id: int, null_ids) -> dict[str, bytes]:
+    """A reading sister's rows whose text does not resolve strictly (B2: her
+    writer moved on): chunk id -> the hash of the text its vector was made
+    for, from her `chunk_hashes` (06 §6.3). Those entries are written with
+    her rows and removed before her rows of the document change
+    (`upsert_book`, `write_pending`), so an entry names the text of the row
+    under its id. Bounded by the document's own rows (`native_id`'s index)."""
+    want = set(null_ids)
+    if con is None or not want:
+        return {}
+    try:
+        got = con.execute("SELECT text_hash, chunk_id FROM chunk_hashes WHERE native_id=?",
+                          (int(book_id),)).fetchall()
+    except Exception:   # noqa: BLE001 — no table: nothing is known
+        return {}
+    out: dict[str, bytes] = {}
+    twice: set[str] = set()
+    for h, cid in got:
+        if cid in want:
+            if cid in out:
+                twice.add(cid)      # two texts named for one row: neither is trusted
+            out[cid] = bytes(h)
+    return {c: h for c, h in out.items() if c not in twice}
 
 
 def cross_carry(con, collection, chunks, carry: dict, *, exclude_book: int) -> int:
@@ -2216,10 +2317,15 @@ def cross_carry(con, collection, chunks, carry: dict, *, exclude_book: int) -> i
     if not found:
         return 0
     held = _by_chunk_id(list(found.values()), collection, with_text=True)
+    # a reading sister's holder row whose text her writer no longer holds
+    # (B2): its entry was written with the row (`_null_text_hashes`)
+    trusted = _reads_texts_elsewhere(collection)
     n = 0
     for h, cid in found.items():
         got = held.get(cid)
-        if got is not None and chunk_text_hash(got[0]) == h:
+        if got is None:
+            continue
+        if (chunk_text_hash(got[0]) == h) if got[0] is not None else trusted:
             carry[h] = got[1]
             n += 1
     return n
@@ -2323,7 +2429,7 @@ def _by_chunk_id(chunk_ids, collection=None, *, with_text: bool = False) -> dict
     wanted = pa.array(sorted(want), type=pa.string())
     out: dict = {}
     tbl = db.open_table(TABLE)
-    columns = ["id", "text", "vector"] if with_text else ["id", "vector"]
+    columns = ["id", "text", "vector"] + _source_select(tbl) if with_text else ["id", "vector"]
     # In batches: the predicate is a literal string, so a very large IN
     # list is a very large query, and Lance parses it per call.
     books_list = sorted(books)
@@ -2340,6 +2446,10 @@ def _by_chunk_id(chunk_ids, collection=None, *, with_text: bool = False) -> dict
         # rows of 2,560 floats), and turned into lists first they took
         # 8 GB to give back a few (the bakeoff's pool, 2026-11-02, OOM).
         rows = rows.filter(pc.is_in(rows.column("id"), value_set=wanted))
+        if with_text:
+            # a reading sister's NULL texts, strict (B2): `cross_carry` checks
+            # the text's hash against the one it carries by
+            rows = chunk_text.fill_batch(collection, rows, strict=True)
         for r in rows.to_pylist():
             v = list(r["vector"])
             out[r["id"]] = (r["text"], v) if with_text else v
@@ -2589,7 +2699,7 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
         # The version the read below is judged against, taken BEFORE it: a
         # commit between the two is only checked when it need not have been.
         seen = existing.version if existing is not None else 0
-        have = _written_chunks(db, book_id)
+        have = _written_chunks(db, book_id, collection)
     else:
         dtype = held.dtype if held.dtype is not None else _np_dtype_of_recipe(recipe)
         seen = held.seen_of(book_id)
@@ -2619,7 +2729,15 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
         # intact, so every chunk was re-embedded to learn what it already
         # knew — 73 encoder calls where 3 were needed.
         if reuse:
-            carry = {chunk_text_hash(r["text"]): r["vector"] for r in have.values()}
+            carry = {chunk_text_hash(r["text"]): r["vector"] for r in have.values()
+                     if r.get("text") is not None}
+            # a reading sister's row whose text her writer no longer holds
+            # (B2: the writer embedded the record's new version first): the
+            # text its vector was made for is named by her `chunk_hashes`,
+            # written with the row
+            nulls = [i for i, r in have.items() if r.get("text") is None]
+            for cid, h in _null_text_hashes(lock_con, book_id, nulls).items():
+                carry.setdefault(h, have[cid]["vector"])
         done = set()
     if given:
         # `given`: chunk_id -> vector from an accepted bundle held here that
@@ -2635,8 +2753,13 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
         counts.reused += len(done)
     from app.engines import validity as validity_mod
     versioned = lock_con is not None and validity_mod.declared(collection) is not None
+    # a reading sister (B2) keeps the hash of every chunk text she holds a
+    # vector for, as a versioned collection does: her NULL rows' texts are
+    # named there once her writer moves on, and her next version carries
+    # their vectors (06 §6.3)
+    reader = lock_con is not None and _reads_texts_elsewhere(collection)
     if not todo:
-        if versioned:
+        if versioned or reader:
             record_chunk_hashes(lock_con, book_id, chunks)
         return len(chunks)          # already complete; nothing to embed
     if versioned:
@@ -2648,13 +2771,19 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
         crossed = cross_carry(lock_con, collection, todo, carry, exclude_book=int(book_id))
         if counts is not None and crossed:
             counts.crossed += crossed
+    if reader:
+        # her entries go BEFORE her rows of the document change: one left
+        # over a row rewritten by an interrupted write would name another
+        # text than its vector's
+        lock_con.execute("DELETE FROM chunk_hashes WHERE native_id=?", (int(book_id),))
     if sink is not None and len(todo) <= config.EMBED_SLICE_CHUNKS:
         # one slice: embedded here, committed with the rest of its batch
         sink.put(PendingDoc(int(book_id),
                             _rows_for(book_id, lang, todo, recipe, carry, dtype,
                                       collection, counts, columns, source=source),
-                            purge=rebuild, seen=seen))
-        if versioned:
+                            purge=rebuild, seen=seen,
+                            hashes=_chunk_hashes_of(chunks) if reader else None))
+        if versioned and not reader:
             record_chunk_hashes(lock_con, book_id, chunks)
         return len(todo) + len(done)
 
@@ -2685,6 +2814,7 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
                     # account for may have written this document since
                     _drop_clashing(tbl, book_id, [r["id"] for r in rows])
                 tbl.add(_conform(tbl, rows))
+                chunk_text.mark(tbl, rows)
                 seen = tbl.version
                 _note_own_versions(db.uri, before + 1, seen, book_id)
             else:
@@ -2705,6 +2835,7 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
                     else:
                         _drop_clashing(tbl, book_id, [r["id"] for r in rows])
                     tbl.add(_conform(tbl, rows))
+                chunk_text.mark(tbl, rows)
                 seen = tbl.version
                 _note_own_versions(db.uri, before + 1, seen, book_id)
         written += len(rows)
@@ -2719,7 +2850,7 @@ def upsert_book(book_id: int, lang: str, chunks: list[dict], collection=None,
             raise EmbedInterrupted(
                 f"stopped after {written} of {len(todo)} chunks; "
                 f"the document resumes from what is already written")
-    if versioned:
+    if versioned or reader:
         record_chunk_hashes(lock_con, book_id, chunks)
     return written + len(done)
 
@@ -2773,7 +2904,9 @@ def _rows_for(book_id: int, lang: str, part: list[dict], recipe, carry: dict,
     return [{
         "id": c["id"], "book_id": book_id, "lang": lang or "und",
         "seq": c["seq"], "chapter": c["chapter"] or "",
-        "text": c["text"],
+        # B2: a chunk taken from her writer's table (`chunk_text.TEXT_AT`,
+        # app/hold/chunk_text.py `take`) keeps its text there, never here
+        "text": None if c.get(chunk_text.TEXT_AT) else c["text"],
         "vector": np.asarray(
             embedded[c["id"]] if c["id"] in embedded
             else carry[chunk_text_hash(c["text"])], dtype=dtype),
@@ -2845,6 +2978,9 @@ def held_chunks(collection, book_ids) -> HeldRead:
         for book, (cid, text, vector), src in zip(books, _held_columns(at), _sources_of(at)):
             by_book.setdefault(int(book), {})[cid] = {"text": text, "vector": vector,
                                                       SOURCE_COLUMN: src}
+    # a reading sister's NULL texts, her writer's (B2; strict: the text the
+    # vector was made for, or none and the chunk is embedded again)
+    _fill_held(collection, {cid: r for rows in by_book.values() for cid, r in rows.items()})
     return HeldRead(by_book, seen, _np_dtype_of_table(tbl))
 
 
@@ -2855,6 +2991,9 @@ class PendingDoc:
     rows: list
     purge: bool       # rebuilt: its stored rows go first
     seen: int         # the version its read of held rows was judged against
+    #: a reading sister's chunk hashes (B2), recorded with the write itself
+    #: (`write_pending`): never before her rows are there
+    hashes: list | None = None
 
 
 class PendingWrites:
@@ -2908,6 +3047,7 @@ def write_pending(docs: list[PendingDoc], collection=None, lock_con=None,
         with _write_lock(lock_con, parts=list(parts.values())):
             for v, books in groups.items():
                 write_pending([by_book[int(b)] for b in books], parts[v])
+            _record_pending_hashes(lock_con, docs)
             if on_written is not None:
                 on_written()
         return
@@ -2938,9 +3078,21 @@ def write_pending(docs: list[PendingDoc], collection=None, lock_con=None,
                 _drop_clashing_many(tbl, {d.book_id: [r["id"] for r in d.rows]
                                           for d in docs if not d.purge})
                 tbl.add(_conform(tbl, rows))
+        chunk_text.mark(tbl, rows)
         _note_own_versions(db.uri, before + 1, tbl.version, [d.book_id for d in docs])
+        _record_pending_hashes(lock_con, docs)
         if on_written is not None:
             on_written()
+
+
+def _record_pending_hashes(lock_con, docs) -> None:
+    """A reading sister's chunk hashes (`PendingDoc.hashes`), recorded once
+    her rows are added, in the transaction that marks them."""
+    if lock_con is None:
+        return
+    for d in docs:
+        if d.hashes is not None:
+            _write_chunk_hashes(lock_con, d.book_id, d.hashes)
 
 
 def _purge_books(tbl, book_ids) -> None:
@@ -3365,6 +3517,9 @@ def search(query: str, k: int = 20, langs: list[str] | None = None, collection=N
             "lang": row["lang"],
             "text": row["text"],
             "source": "dense",
+            # a reading sister's text of another version than her vector's,
+            # shown and said (B2; app/engines/chunk_text.py `DIFFERS`)
+            **({chunk_text.DIFFERS: True} if row.get(chunk_text.DIFFERS) else {}),
         })
     return out
 
@@ -3424,6 +3579,10 @@ def _search_table(collection, vector, k: int, langs, book_ids, validity) -> list
         from app.engines import validity as validity_mod
         q = q.where(validity_mod.lance_where(validity), prefilter=True)
     hits = q.to_list()
+    if stand_in is None:
+        # a reading sister's NULL texts (B2): what a hit SHOWS, lenient
+        # (app/engines/chunk_text.py)
+        chunk_text.fill_rows(collection, hits, strict=False)
     if SOURCE_COLUMN in tbl.schema.names:
         # a hit is what it was before the column: `source_hash` is the embed
         # stage's bookkeeping, never part of an answer (and bytes in a hit
@@ -3460,8 +3619,18 @@ def scan_columns(collection, columns, batch_size: int = 65_536):
     db = _conn(collection)
     if TABLE not in db.table_names():
         return
-    yield from db.open_table(TABLE).to_lance().to_batches(columns=list(columns),
-                                                          batch_size=batch_size)
+    tbl = db.open_table(TABLE)
+    cols = list(columns)
+    reads = "text" in cols and "id" in cols and chunk_text.record(collection) is not None
+    if not reads:
+        yield from tbl.to_lance().to_batches(columns=cols, batch_size=batch_size)
+        return
+    # a reading sister's NULL texts, her writer's (B2), strict: the scan's
+    # caller judges the text the vector was made for
+    extra = [c for c in _source_select(tbl) if c not in cols]
+    for batch in tbl.to_lance().to_batches(columns=cols + extra, batch_size=batch_size):
+        batch = chunk_text.fill_batch(collection, batch, strict=True)
+        yield batch.select(cols) if extra else batch
 
 
 def fragment_count(collection) -> int:

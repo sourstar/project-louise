@@ -873,7 +873,8 @@ def test_a_question_s_plan_counts_a_park_at_what_it_took_off_the_card(query, mon
     short = 6_000 * MIB - (int(0.95 * 32_656 * MIB) - 31_000 * MIB)
     query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + short - 3_000 * MIB + 500 * MIB
     out = _question(r, need=6_000 * MIB, for_what="m", exclude=("m",))
-    assert given == ["q", "p"], "p at the 1,000 MiB its park takes: the host could not take the rest alone"
+    assert given == ["p", "q"], ("p at the 1,000 MiB its park takes: the host could not take the rest alone; "
+                                 "a park before a stop (docs/notes/room-order.md §4.3)")
     assert out.fits and out.why == "paged", out.why
 
 
@@ -881,10 +882,17 @@ def test_a_question_s_own_models_go_last_the_one_needed_furthest_first():
     """Belady's MIN (1966): the chain makes the future known (operator, 2026-12-10)."""
     L = model_evict.Loaded
     loaded = [L("b", 1, NOW - H), L("c", 1, NOW - H), L("a", 1, NOW - 2 * H), L("d", 1, NOW - 3 * H, busy=True)]
-    order = [v.model for v in model_evict.eligible(loaded, NOW, preempt=True, next_use={"b": 1, "c": 3}.get)]
-    assert order == ["a", "d", "c", "b"], "those no question needs first (idle before busy), then the furthest"
-    assert [v.model for v in model_evict.eligible(loaded, NOW, preempt=True)] == ["a", "b", "c", "d"], \
-        "without a chain: the oldest use first, as before"
+    from app.engines import room_order
+
+    def order(**kw):
+        return [v.model for v in room_order.plan(S, model_evict.eligible(loaded, NOW, preempt=True), question=True,
+                                                 query=True, series=[], current=[], mode="query", scope=set(),
+                                                 **kw).order]
+    # the order is the room's (docs/notes/room-order.md §4.3): a chain's models are needed soon, after the rest;
+    # between equal costs, the one needed furthest ahead first (Bélády)
+    assert order(next_use={"b": 1, "c": 3}.get) == ["a", "d", "c", "b"], \
+        "those no question needs first (idle before busy), then the furthest"
+    assert order() == ["a", "b", "c", "d"], "without a chain: H, then idle before busy"
 
 
 def test_a_question_s_own_model_gives_way_only_by_parking_while_the_host_can_take_a_page(query):
@@ -974,14 +982,16 @@ def _over(embed, **kw) -> Runner:
     return r
 
 
-def test_in_embed_mode_the_idle_non_embedders_give_the_card_back_oldest_first(embed):
+def test_in_embed_mode_the_idle_non_embedders_give_the_card_back_in_the_room_s_order(embed):
     """The B70's hang: "a full card in embed mode with a 9.7 GB non-encoder"
-    (2026-12-14, 12-15). The embedder, idle for 9 h, is never touched."""
+    (2026-12-14, 12-15). The embedder, idle for 9 h, is never touched. In embed mode none of
+    them is needed soon: they go by GreedyDual-Size, the cheapest to bring back per GiB first
+    (docs/notes/room-order.md §4.3), until the room is covered."""
     r = _over(embed)
     gone = model_evict.give_back_to_embedders(S, why="corpus work resumes after a question")
-    assert gone == ("omnivoice-cpp", "louise-chat") and r.unloaded == ["omnivoice-cpp", "louise-chat"], \
-        "oldest use first, until the 3,376 MiB are covered"
-    assert "vega-qwen3-embedding-4b" in r.models and "louise-translate-madlad" in r.models
+    assert gone == ("louise-translate-madlad",) and r.unloaded == ["louise-translate-madlad"], \
+        "MADLAD alone covers the 3,376 MiB, at the lowest cost per GiB"
+    assert "vega-qwen3-embedding-4b" in r.models and "louise-chat" in r.models and "omnivoice-cpp" in r.models
     said = [s for s in embed.said if "gave the embedders their card back" in s]
     assert len(said) == 1 and "3,376 MiB over its 0.95 line" in said[0] and "operator, 2026-12-17" in said[0]
     assert model_evict.give_back_to_embedders(S, why="again") == (), "under the line: nothing"
@@ -1044,3 +1054,241 @@ def test_in_embed_mode_a_question_s_deferral_and_load_bound_say_the_late_wait(em
     model_load.ensure_loaded(S, "louise-chat", lambda bound: bounds.append(bound), caller="worker")
     base = model_load.load_timeout_s("louise-chat")
     assert bounds == [base + model_evict.EMBED_MODE_LATE_S, base], "a question's load only"
+
+
+# ---- B3: A CONVERSATION'S MODELS ARE NOT UNLOADED FOR A LOAD THAT IS NOT A QUESTION'S ----------------
+# (docs/notes/voice-first.md §10.1; 2026-12-17 19:52:32: a translation load that was no question's,
+# the host's floor refusing the page, unloaded the 35B "last used 0 min ago")
+
+def _conversation(query) -> Runner:
+    """A full card in query mode: the chat model used a minute ago, an
+    encoder used two hours ago; the host under its floor, so nothing pages."""
+    r = query({"louise-chat-35b": 21_000, "vega-qwen3-embedding-4b": 5_000}, extra_mib=1_250)
+    _used(louise_chat_35b=1 / 60, vega_qwen3_embedding_4b=2)
+    query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + 1_000 * MIB
+    return r
+
+
+def test_a_load_that_is_no_questions_never_unloads_a_model_the_conversation_used(query):
+    r = _conversation(query)
+    out = model_evict.make_room(S, need=8_000 * MIB, horizon=time.time(), for_what="louise-translate-madlad",
+                                exclude=("louise-translate-madlad",))
+    assert "louise-chat-35b" not in r.unloaded, "used a minute ago: the conversation's"
+    assert r.unloaded == ["vega-qwen3-embedding-4b"] or not out.fits
+
+
+def test_what_the_conversation_used_alone_cannot_give_way_and_the_load_is_not_made(query):
+    r = query({"louise-chat-35b": 26_000}, extra_mib=1_250)
+    _used(louise_chat_35b=1 / 60)
+    query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + 1_000 * MIB
+    out = model_evict.make_room(S, need=8_000 * MIB, horizon=time.time(), for_what="louise-translate-madlad",
+                                exclude=("louise-translate-madlad",))
+    assert not out.fits and r.unloaded == [] and r.calls["shutdown"] == 0
+
+
+def test_past_the_conversation_the_oldest_real_use_goes_as_before(query):
+    r = query({"louise-chat-35b": 26_000}, extra_mib=1_250)
+    _used(louise_chat_35b=(model_evict.CONVERSATION_S + 60) / H)
+    with resident._lock:                     # MADLAD is the node's translation model: tier 1, as the chat (B2)
+        resident._last = {(S, "louise-translate-madlad"): resident.Resident(S, "louise-translate-madlad",
+                                                                            ("translation",))}
+    query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + 1_000 * MIB
+    out = model_evict.make_room(S, need=8_000 * MIB, horizon=time.time(), for_what="louise-translate-madlad",
+                                exclude=("louise-translate-madlad",))
+    assert out.fits and r.unloaded == ["louise-chat-35b"]
+    said = [s for s in query.said if "card: unloaded louise-chat-35b" in s]
+    assert len(said) == 1 and "asked by work outside a question" in said[0] and "thread " in said[0], \
+        "every unload names who asked for the room"
+
+
+def test_in_embed_mode_the_conversation_rule_does_not_apply(card):
+    r = card({"louise-chat-35b": 26_000}, extra_mib=1_250)
+    _used(louise_chat_35b=1 / 60)
+    out = model_evict.make_room(S, need=8_000 * MIB, horizon=time.time(), for_what="m", exclude=("m",))
+    assert out.fits and r.unloaded == ["louise-chat-35b"], "custom mode: the 2026-11-16 rule, unchanged"
+
+
+# ---- one chat model at a time: the load's own room (2026-12-21) ----------------------------------
+
+CHAT_9B, CHAT_35B = "louise-chat-qwen3.5-9b-q4-p0", "louise-chat-qwen3.6-35b-a3b"
+
+
+def _the_card_of_13_23(query, **kw) -> Runner:
+    """The B70 at 13:23Z, 2026-12-21, query mode: the 9B chat model of embed mode
+    still loaded (9.7 GB), an idle embedder, the voices of the question, ~1.5 GB
+    free under the line; the host 26 GB available."""
+    r = query({CHAT_9B: 9_749, "vega-qwen3-embedding-4b": 4_852, "louise-tts-omnivoice": 2_741,
+               "louise-speech-b70": 2_522}, extra_mib=9_659, **kw)
+    _used(vega_qwen3_embedding_4b=1)
+    query.host["available"] = 26_023 * MIB
+    return r
+
+
+def _the_questions_load(**kw):
+    own = {(S, CHAT_9B), (S, "louise-tts-omnivoice"), (S, "louise-speech-b70")}
+    return model_evict.make_room(S, need=24_339 * MIB, horizon=NOW, for_what=CHAT_35B, exclude=(CHAT_35B,),
+                                 page=True, preempt=True, question=True, protect=own, **kw)
+
+
+def test_the_chat_model_a_chat_load_replaces_gives_its_room(query):
+    """ONE CHAT MODEL AT A TIME is LocalAI's `concurrency_groups` (app/engines/
+    chat_group.py): loading the 35B evicts the 9B first, whoever protects it.
+    The room counted the 9B as staying: what was left would have paged past
+    the host's floor, the load waited its 30 s and the follow-ups were dropped
+    (München, 13:23Z). Its 9.7 GB are the load's room; Louise unloads nothing
+    of it — LocalAI does, with the load."""
+    r = _the_card_of_13_23(query)
+    out = _the_questions_load()
+    assert out.fits and not out.deferred and not out.host, out.why
+    assert CHAT_9B not in r.unloaded, "LocalAI's group unloads it with the load, not Louise"
+    assert model_evict.group_mates(S, (CHAT_35B,), model_load.held_sizes(S), {}, (), (), ()) == \
+        {CHAT_9B: 9_749 * MIB}
+
+
+def test_a_busy_chat_model_is_work_beside_the_load_and_gives_no_room(query):
+    """LocalAI's group WAITS for a busy one (its loader retries): until it ends
+    its memory is held, and it is work beside the load — nothing pages beside it."""
+    r = _the_card_of_13_23(query, cpu={CHAT_9B: 90.0})
+    out = _the_questions_load()
+    assert out.fits is False and CHAT_9B not in r.unloaded
+    assert f"{CHAT_9B}'s" not in out.why, "a busy one is not counted as given"
+
+
+def test_only_a_chat_load_counts_its_group_mates_and_never_a_pinned_parked_or_elsewhere_one():
+    held = {CHAT_9B: (1, 9_000), "louise-describe-x": (2, 5_000), "vega-bge-m3": (3, 1_000),
+            "louise-sum-y": (4, 2_000), "louise-chat-z": (5, 3_000), "louise-chat-w": (6, 0)}
+    got = model_evict.group_mates(S, (CHAT_35B,), held, {"louise-chat-z": 50.0},
+                                  pins={(S, "louise-sum-y")}, elsewhere=set(), parked=set())
+    assert got == {CHAT_9B: 9_000, "louise-describe-x": 5_000}, "busy, pinned and empty ones are not given"
+    assert model_evict.group_mates(S, ("vega-bge-m3",), held, {}, (), (), ()) == {}, "an encoder evicts no chat model"
+    assert model_evict.group_mates(S, (CHAT_35B,), held, {}, (), {(S, CHAT_9B)}, {"louise-describe-x"}) == \
+        {"louise-sum-y": 2_000, "louise-chat-z": 3_000}, "on another card or parked: not this load's room"
+
+
+# ---- A LOAD WHOSE FILE SAYS IT CANNOT PAGE (2026-12-23, the mic's speech model) ------------
+# 19:53:24Z, query mode: louise-speech-b70 (GGML_SYCL_PARKABLE=1, `park: true`) was let over the
+# card; "the device refused memory for a parkable buffer (0 of 1310 MiB committed)", the mic's
+# transcription failed and nothing was unloaded. A parkable buffer is physical memory committed
+# into a reserved range: it needs real free VRAM, and the driver pages no one for it. Whether a
+# load can page is in the model's own file, known BEFORE the load.
+
+OURS = "louise-sycl-f16-llama-cpp-2e4a80fb0fc3-stack-7c301a7ba437"
+
+
+def test_a_models_room_class_is_read_from_its_own_file():
+    c = model_load.classify
+    P, K, N = model_load.PAGEABLE, model_load.PARKABLE, model_load.NEITHER
+    assert c({"backend": OURS}) == P and c({"backend": "vega-louise-llama-cpp", "env": {"GGML_SYCL_ENABLE_DNN": "0"}}) == P
+    assert c({"backend": "vega-llama-cpp", "env": ["GGML_SYCL_ENABLE_DNN=0"]}) == P, "a list of NAME=value too"
+    speech = {"backend": OURS, "park": True, "env": {"GGML_SYCL_PARKABLE": "1", "GGML_SYCL_PARK_VERIFY": "1"}}
+    assert c(speech) == K, "the mic's speech model of 19:53Z"
+    assert c({**speech, "park": False}) == N, "a parkable pool LocalAI is not told it may park"
+    assert c({"backend": OURS, "env": {"GGML_SYCL_PARKABLE": "0"}}) == P
+    assert c({"backend": OURS, "env": {"GGML_SYCL_BMG_VRAM_CHECK": "1"}}) == N, "refuses what the card cannot hold"
+    assert c({"backend": OURS, "env": {"GGML_SYCL_BMG_VRAM_CHECK": "0"}}) == P, "engine 0019's default"
+    for cpu in ("vega-louise-llama-cpp-cpu", "louise-cpu-llama-cpp-b0e3c81ba3cd"):
+        assert c({"backend": cpu}) == P, "a CPU build's weights are host memory, which the kernel pages"
+    assert model_load.PAGEABLE_BACKENDS.index("vega-louise-llama-cpp-cpu") < \
+        model_load.PAGEABLE_BACKENDS.index("vega-louise-llama-cpp"), "named for itself, not caught by the card's prefix"
+    for other in ("llama-cpp", "vega-louise-openvino", "vega-louise-python-20261220", "speaker-recognition"):
+        assert c({"backend": other}) == N, other
+    assert c({}) is None and c({"backend": " "}) is None, "no backend named: not known, today's rule"
+
+
+def test_room_class_reads_the_runners_config_without_loading_and_says_none_when_unread(card, monkeypatch):
+    from types import SimpleNamespace
+    from app.engines import httpc
+    answers = {"speech": {"name": "speech", "backend": OURS, "park": True, "env": {"GGML_SYCL_PARKABLE": "1"}},
+               "madlad": {"name": "madlad", "backend": OURS}}
+    asked = []
+
+    def get(url, **_kw):
+        asked.append(url)
+        m = url.rsplit("/", 1)[1]
+        if m not in answers:
+            raise OSError("unreachable")
+        return SimpleNamespace(status_code=200, json=lambda: answers[m])
+    monkeypatch.setattr(httpc, "get", get)
+    model_load.reset()
+    assert model_load.room_class(S, "speech") == "parkable" and model_load.room_class(S, "madlad") == "pageable"
+    assert model_load.room_class(S, "gone") is None, "not known: the caller keeps today's rule"
+    n = len(asked)
+    assert model_load.room_class(S, "speech") == "parkable" and len(asked) == n, "read once per CONFIG_TTL_S"
+    assert all("/api/models/config-json/" in u for u in asked)
+
+
+def test_a_model_that_is_neither_is_refused_unless_the_operator_permits_it(isolated_config, config_dir, monkeypatch):
+    classes = {"rerank-ov": "neither", "madlad": "pageable", "speech": "parkable", "unread": None}
+    monkeypatch.setattr(model_load, "room_class", lambda url, m, max_age_s=None: classes[m])
+    got = model_load.unpermitted(S, "rerank-ov")
+    assert isinstance(got, model_load.LoadRefused) and "neither pageable nor parkable" in str(got)
+    assert "permitted_unpageable" in str(got)
+    for m in ("madlad", "speech", "unread"):
+        assert model_load.unpermitted(S, m) is None, m
+    (config_dir / "platform.toml").write_text('[models]\npermitted_unpageable = ["rerank-ov"]\n', encoding="utf-8")
+    assert model_load.unpermitted(S, "rerank-ov") is None, "the operator's permission"
+    (config_dir / "platform.toml").write_text('[models]\n', encoding="utf-8")
+    assert model_load.unpermitted(S, "rerank-ov") is not None, "the file's list replaces, the default names only the four"
+    (config_dir / "platform.toml").write_text('[models]\npermitted_unpageable = "rerank-ov"\n', encoding="utf-8")
+    with pytest.raises(ScheduleError, match="a list of model names"):
+        platform_config.load()
+
+
+def test_the_operators_four_are_permitted_by_default(isolated_config):
+    """2026-12-23: "Those four models are allowed" — the models the project uses that
+    are neither pageable nor parkable: PubMed's reranker and encoder, the legal encoder."""
+    assert set(platform_config.load().models.permitted_unpageable) == {
+        "louise-rerank-medcpt", "vega-medcpt-article-ov", "vega-medcpt-article-ov--gate",
+        "vega-dar-legal-it", "vega-dar-legal-it--gate", "vega-dar-legal-it-cpu"}
+
+
+def test_a_refused_model_is_never_sent_a_load_and_no_room_is_made_for_it(monkeypatch):
+    monkeypatch.setattr(model_load, "loaded_models", lambda server, max_age_s=None: set())
+    monkeypatch.setattr(model_load, "parked", lambda server: set())
+    monkeypatch.setattr(model_load, "unpermitted", lambda url, m: model_load.LoadRefused("no", model=m))
+    made, warmed = [], []
+    monkeypatch.setattr(model_load, "_make_room", lambda server, m: made.append(m))
+    with pytest.raises(model_load.LoadRefused):
+        model_load.ensure_loaded(S, "rerank-ov", lambda b: warmed.append(b), caller="test", max_age_s=0)
+    assert made == [] and warmed == []
+
+
+def _cannot_page(monkeypatch, *models: str) -> None:
+    monkeypatch.setattr(model_load, "room_class",
+                        lambda url, m, max_age_s=None: "parkable" if m in models else "pageable")
+
+
+def test_in_query_mode_a_load_that_cannot_page_gets_its_room_by_the_room_order(query, monkeypatch):
+    r = _full(query)
+    _cannot_page(monkeypatch, "louise-speech-b70")
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="louise-speech-b70",
+                                exclude=("louise-speech-b70",), page=True)
+    assert out.fits and out.paged == 0 and out.why != "paged", out.why
+    assert r.unloaded, "a model gave its room: the load was never let over the card"
+    said = [s for s in query.said if "louise-speech-b70 is not let over the card" in s]
+    assert len(said) == 1 and "its file makes it parkable, not pageable" in said[0]
+
+
+def test_in_query_mode_a_load_that_can_page_still_pages(query, monkeypatch):
+    r = _full(query)
+    _cannot_page(monkeypatch, "louise-speech-b70")
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="louise-translate-madlad",
+                                exclude=("louise-translate-madlad",), page=True)
+    assert out.fits and out.why == "paged" and r.unloaded == []
+
+
+def test_a_question_s_load_that_cannot_page_unloads_instead_of_paging(query, monkeypatch):
+    r = query({"louise-chat-35b": 21_000, "louise-translate-madlad": 5_000}, extra_mib=4_000)
+    _used(louise_chat_35b=0.001, louise_translate_madlad=0.01)
+    _cannot_page(monkeypatch, "louise-speech-b70")
+    out = _question(r, need=5_685 * MIB, for_what="louise-speech-b70", exclude=("louise-speech-b70",),
+                    protect={(S, "louise-chat-35b")})
+    assert out.fits and out.paged == 0 and r.unloaded == ["louise-translate-madlad"], (out.why, r.unloaded)
+
+
+def test_a_page_only_preload_that_cannot_page_stays_unloaded_and_unloads_nothing(query, monkeypatch):
+    r = _full(query)
+    _cannot_page(monkeypatch, "m")
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="the preload of m", exclude=("m",),
+                                page_only=True)
+    assert out.fits is False and r.unloaded == [] and "stays unloaded until it can be paged" in out.why

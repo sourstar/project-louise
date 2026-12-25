@@ -47,11 +47,8 @@ def _base() -> Path:
 #: the rows' shape: each row's date is the unit's latest (work, expression,
 #: manifestations — cellar.MODIFIED, 2026-11-19), no longer the work's alone.
 #: A window kept in the old shape is never read for the new one: its rows'
-#: dates would hide a manifestation replaced under an unchanged window maximum.
-#: "unit-modified-union" (2026-12-17): the shape of 11-19 asked its dates in a
-#: form Virtuoso never bound (cellar.MODIFIED) — every row kept since is
-#: undated and every `last` None — so each such window is listed once again
-SHAPE = "unit-modified-union"
+#: dates would hide a manifestation replaced under an unchanged window maximum
+SHAPE = "unit-modified"
 
 
 def _path(endpoint: str, year: int, languages: tuple[str, ...], force: bool = False) -> Path:

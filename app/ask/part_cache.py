@@ -41,10 +41,28 @@ class PartCache:
         self._builder: threading.Thread | None = None
 
     def store(self, tree: Path) -> Path:
-        """The kind's directory for a collection's SHARD tree: the fast drive
-        when named, else `<name>/state/<kind>` beside it."""
+        """The kind's directory for a collection's SHARD tree: on the fast
+        drive when one is named, keyed on the node's PART STORE the tree names
+        its parts in (B1, app/hold/part_store.py) — one directory for every
+        sister on that filesystem, so a part two sisters hold is read once
+        (W5, docs/notes/sisters-share-the-work.md; a file is named by the
+        part's root, its content address, so two parts never meet in one
+        name); else `<name>/state/<kind>` beside it, as before."""
+        from app.hold import part_store
         from app.store import derived
-        return derived.place(self.kind, tree) or (Path(tree).parent / "state" / self.kind)
+        return derived.place(self.kind, part_store.store_of(tree)) or (Path(tree).parent / "state" / self.kind)
+
+    def shared(self) -> bool:
+        """Its directory is the sisters' one (`store`): a fast drive is named."""
+        from app.store import derived
+        return derived.root(self.kind) is not None
+
+    def _own(self, tree: Path) -> Path | None:
+        """Where the kind's files were kept before they were shared: keyed on
+        the tree itself (`derived.place(kind, tree)`), read on a miss so a
+        file built then is not built again (RULE 1)."""
+        from app.store import derived
+        return derived.place(self.kind, tree)
 
     def file(self, store: Path, shard) -> Path:
         where = re.sub(r"[^\w.=-]", "_", f"{shard.slice}-{shard.n:05d}")
@@ -65,7 +83,13 @@ class PartCache:
                 self._parts.move_to_end(key)
                 return hit
         try:
-            got = {u: self.decode(v) for u, v in json.loads(path.read_bytes()).items()}
+            raw = path.read_bytes()
+        except OSError:
+            raw = self._carry(tree, path, shard)
+        try:
+            if raw is None:
+                raise OSError("no file")
+            got = {u: self.decode(v) for u, v in json.loads(raw).items()}
         except (OSError, ValueError, TypeError, IndexError, KeyError, AttributeError):
             self._enqueue(tree, store, shard, make)
             return None
@@ -75,6 +99,25 @@ class PartCache:
                 self._parts.popitem(last=False)
         return got
 
+    def _carry(self, tree: Path, path: Path, shard) -> bytes | None:
+        """The part's file where the tree's own directory kept it (`_own`),
+        copied to the shared one (`path`); None where there is none."""
+        own = self._own(tree)
+        if own is None or own == path.parent:
+            return None
+        try:
+            raw = (own / path.name).read_bytes()
+        except OSError:
+            return None
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_bytes(raw)
+            os.replace(tmp, path)
+        except OSError:
+            pass                        # derived: read from its old place again next time
+        return raw
+
     def build(self, tree: Path, store: Path, shard, make: Make) -> Path | None:
         """Write the part's file: the part read through once, record by
         record, into a sibling renamed whole (invariant 2). None when the
@@ -82,18 +125,36 @@ class PartCache:
         from app.hold import shard as shard_mod
         from app.pack import records as pack_records
         path = self.file(store, shard)
-        if path.exists():
+        if path.exists() or self._carry(tree, path, shard) is not None:
             return path
         part = Path(tree) / shard_mod.shard_path(shard.slice, shard.n)
+        # THE FILE IS NAMED BY THE PART'S ROOT, so it is made only from bytes
+        # of that root (CLAUDE.md: content, never a name or a stat): a part a
+        # build re-issued at the path since the snapshot is not that part
+        if not self._is_the_part(part, str(shard.root)):
+            return None
         try:
             got = make(pack_records.iter_records(part))
         except (OSError, ValueError, KeyError):
             return None
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f".{path.name}.tmp")
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         tmp.write_bytes(json.dumps(dict(sorted(got.items()))).encode("utf-8"))
         os.replace(tmp, path)
         return path
+
+    @staticmethod
+    def _is_the_part(part: Path, root: str) -> bool:
+        """`part` holds the bytes of `root`: by its stored name where it links
+        into the node's store (named by its content, B1), else by hashing it
+        (the build reads it whole anyway)."""
+        from app.hold import part_store, shard as shard_mod
+        try:
+            held = part_store.stored_target(part)
+            got = part_store.root_of_stored(held) if held is not None else shard_mod.pieces_root_of(part)
+        except OSError:
+            return False
+        return got == root
 
     def _enqueue(self, tree: Path, store: Path, shard, make: Make) -> None:
         key = str(self.file(store, shard))

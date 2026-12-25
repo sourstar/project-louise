@@ -591,6 +591,14 @@ class Collection:
     # the English one is missing or shorter; app/engines/embed_select.py). None = the
     # plugin's default (`embed_select.policy`)
     embed_select: str | None = None
+    # 07 §7.8 `embed_text` and `embed_figures`, the grow profile's two boxes
+    # (operator, 2026-12-24: "Embedding mode rules any kind of embedding.
+    # Embedding of text and images must be different check boxes in the grow
+    # profile page"): while the embed mode embeds, whether this node embeds
+    # the collection's text, and its figures. None = the file does not say:
+    # embedded, as before the keys existed (`text_embed_of`, `figures_embed_of`)
+    embed_text: bool | None = None
+    embed_figures: bool | None = None
     # 07 §7.8 `method` (2026-11-12): an ANNOTATIONS collection's method, which
     # the worker re-runs when the collection it annotates holds a newer
     # snapshot (app/hold/annotation_methods.py); None = claims given by hand
@@ -818,6 +826,15 @@ def _codex_collection(path: Path, raw: dict[str, Any], name: str, *,
     share_kinds = _parse_share_list(raw.get("share_kinds"), "share_kinds", where)
     embed_slices = _parse_share_list(raw.get("embed_slices"), "embed_slices", where)
     embed_select = raw.get("embed_select")
+    embed_text = raw.get("embed_text")
+    if embed_text is not None and not isinstance(embed_text, bool):
+        raise ValueError(f"{where}: embed_text is true or false (07 §7.8), got {embed_text!r}")
+    embed_figures = raw.get("embed_figures")
+    if embed_figures is not None and not isinstance(embed_figures, bool):
+        raise ValueError(f"{where}: embed_figures is true or false (07 §7.8), got {embed_figures!r}")
+    if embed_figures is not None and getattr(getattr(codex, "space", None), "figures", None) is None:
+        raise ValueError(f"{where}: embed_figures is set, and its space has no figures side "
+                         f"(09 §9.3 `space.figures`): it has no images to embed")
     if embed_select is not None and embed_select not in EMBED_SELECT:
         raise ValueError(f"{where}: embed_select is one of {', '.join(EMBED_SELECT)} (07 §7.8), "
                          f"got {embed_select!r}")
@@ -940,6 +957,8 @@ def _codex_collection(path: Path, raw: dict[str, Any], name: str, *,
         share_kinds=share_kinds,
         embed_slices=embed_slices,
         embed_select=embed_select,
+        embed_text=embed_text,
+        embed_figures=embed_figures,
         source=source,
         locked=locked,
         hidden=hidden,
@@ -1320,6 +1339,46 @@ def effective_embed_mode(mode: str | None, share: bool, where: str) -> tuple[str
                        f"embeds and sharing is off, so the node embeds as all local until one of the "
                        f"two changes")
     return mode, None
+
+
+def text_embed_of(collection, *, text_mode: str | None = None) -> tuple[bool, str]:
+    """`(whether this node embeds the collection's TEXT now, why, in words)` —
+    THE resolution of the grow profile's Text box (07 §7.8 `embed_text`), read
+    by the embed stage, the card and the grow profile (invariant 10).
+
+    The operator, 2026-12-24: "Embedding mode rules any kind of embedding.
+    Embedding of text and images must be different check boxes in the grow
+    profile page." The embed mode first: off embeds nothing (`db.model_work_off`,
+    2026-12-18). While it embeds, the box: unchecked (`embed_text = false`),
+    no document is offered to the encoder, none marked — checked again, the
+    stage goes on where it stood. Not stated: checked. `text_mode` is the mode
+    in force where the caller has read it (the manifest's scope); the file's
+    word otherwise."""
+    mode = text_mode if text_mode is not None else (collection.embed_mode_default or DEFAULT_EMBED_MODE)
+    if mode == "off":
+        return False, 'its embed mode is off: nothing of it is embedded'
+    if getattr(collection, "embed_text", None) is False:
+        return False, "its text is not embedded (the grow profile's Text box: embed_text = false)"
+    return True, "its text is embedded"
+
+
+def figures_embed_of(collection, *, text_mode: str | None = None) -> tuple[bool, str]:
+    """`(whether this node embeds the collection's FIGURES now, why, in words)`
+    — THE resolution of the grow profile's Images box (07 §7.8
+    `embed_figures`), read by the worker's figures keeper, `hold figures
+    embed`, the card and the grow profile (invariant 10). The embed mode
+    rules it as it rules the text (operator, 2026-12-24, `text_embed_of`):
+    off embeds no image; while it embeds, the box decides. Not stated:
+    checked. A space with no figures side has none to embed."""
+    space = getattr(getattr(collection, "codex", None), "space", None)
+    if getattr(space, "figures", None) is None:
+        return False, "its space has no figures side"
+    mode = text_mode if text_mode is not None else (collection.embed_mode_default or DEFAULT_EMBED_MODE)
+    if mode == "off":
+        return False, 'its embed mode is off: nothing of it is embedded'
+    if getattr(collection, "embed_figures", None) is False:
+        return False, "its images are not embedded (the grow profile's Images box: embed_figures = false)"
+    return True, "its images are embedded"
 
 
 def desired_embed_mode(collection, *, mode: str | None = None,

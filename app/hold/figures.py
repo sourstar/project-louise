@@ -84,6 +84,7 @@ is 43 seconds against 105 for 0.17 percentage points.
 from __future__ import annotations
 
 import hashlib
+import threading
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -183,6 +184,29 @@ def write_container(path: Path, plates: Mapping[str, bytes]) -> ContainerInfo:
                                for h, data in ordered))
 
 
+_codecs = threading.local()
+
+
+def frame_of(key: str, data: bytes) -> tuple[str, int, bytes]:
+    """A plate VERIFIED against its name and compressed: (its bare hash, its
+    length, the frame `FrameSpool.add` spools for it) — the same codec and
+    level, so the same bytes on any thread. Safe to call from several
+    threads at once, each with its own codec (`_codecs`): hashlib and the
+    Arrow codec release the GIL, so plates read in threads are hashed and
+    compressed in them too (München, 2026-12-24: the Louvre's update packed
+    on one thread, 0.15 of a core and 26 MB/s, while eight readers waited)."""
+    want = bare(key)
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != want:
+        raise FigureError(
+            f"figure bytes hash to {actual[:12]}… but the record names "
+            f"{want[:12]}… — the plate and the record line disagree")
+    codec = getattr(_codecs, "codec", None)
+    if codec is None:
+        codec = _codecs.codec = _codec()
+    return want, len(data), codec.compress(data, asbytes=True)
+
+
 class FrameSpool:
     """A container's plates COMPRESSED AS THEY ARE READ, kept on disk until
     the container is written in hash order (RAGE's plates, 2026-11-28:
@@ -212,15 +236,8 @@ class FrameSpool:
         want = bare(key)
         if want in self._at:
             return
-        actual = hashlib.sha256(data).hexdigest()
-        if actual != want:
-            raise FigureError(
-                f"figure bytes hash to {actual[:12]}… but the record names "
-                f"{want[:12]}… — the plate and the record line disagree")
-        frame = self._codec.compress(data, asbytes=True)
-        offset = self._file.seek(0, 2)
-        self._file.write(frame)
-        self._at[want] = (len(data), offset, len(frame))
+        _w, length, frame = frame_of(key, data)
+        self.add_frame(want, length, frame)
 
     def add_frame(self, key: str, length: int, frame: bytes) -> None:
         """A plate's frame taken VERBATIM, `length` its bytes' size: one a

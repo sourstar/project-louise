@@ -559,21 +559,26 @@ louise node
   stop                                                                 the worker finishes its current units, commits, exits 0 — asked through state/node.sqlite, which
                                                                        every container of the node shares; it does not wait (built 2026-10-25)
   show                                                                 state per collection, the current stage, the last round's cost, overrides in force
-  pause [<collection>] [--acquire-only | --seed-only] [--wait SECONDS]
+  pause [<collection>] [--acquire-only | --seed-only] [--wait SECONDS] [--lease SECONDS [--holder NAME]]
                                                                        a runtime override: the node's mode — nothing, seeding only, or download and seeding only — until resume; it survives a restart (§7.8).
                                                                        ONE collection's pause WAITS until it is applied: until the worker has let go of the collection's write lock, at the end of
                                                                        its current unit, or no worker runs it — said once ("waiting for the worker to finish <collection>'s current unit…"), then
                                                                        exit 0. At most --wait (default 120 s: the worker's retirement of the collection's threads, 60 s at most, and a round to
                                                                        reach it; 0: not at all, the pause recorded and nothing waited for); past it, exit 3 — the route's 503, a deferral — the
-                                                                       pause recorded and still being applied. The node's own pause releases no lock and waits for nothing (amended 2026-11-28)
+                                                                       pause recorded and still being applied. The node's own pause releases no lock and waits for nothing (amended 2026-11-28).
+                                                                       A TOOL'S pause is a LEASE (amended 2026-12-23, after the 22:56Z reset left a dead chain's four
+                                                                       pauses standing): `--lease S --holder H` pauses the collection while H renews within S seconds
+                                                                       (the same command again) and lapses on its own once H stops, so a chain that dies frees it. A
+                                                                       pause without --lease is the operator's: it survives a restart (§7.8) and only a resume lifts it
   ask-hold --minutes N [--why TEXT] | --off                            ASK ON HOLD (added 2026-12-06, operator: "B it is better for any user trying to connect";
                                                                        app/ask/ask_hold.py): every question — a POST to an Ask path, its voice included — is answered
                                                                        503 with a Retry-After and the reason ("the node is measuring an engine; back in about N min"),
                                                                        and nothing of it runs; every page stays up. Lifted by `--off`, or by itself after N minutes,
                                                                        so a gate that dies never leaves Ask closed. The engine-swap gate uses it in place of stopping
                                                                        the web container, which TrueNAS read as the app crashed
-  resume [<collection>]                                                the node goes back to what its mode of use runs — everything in embed mode and in custom mode,
-                                                                       query mode's own run mode in query mode (amended 2026-11-25) — or one collection
+  resume [<collection>] [--holder NAME]                                the node goes back to what its mode of use runs — everything in embed mode and in custom mode,
+                                                                       query mode's own run mode in query mode (amended 2026-11-25) — or one collection, every pause
+                                                                       and lease on it; with --holder, only that holder's lease, an operator's pause kept
   mode [embed|query|custom]                                            the node's MODE OF USE, read or switched (added 2026-11-25, operator; a third mode and the word
                                                                        "query" the same day): `embed` — heavy embedding: the small chat model answers, everything is parsed,
                                                                        indexed and embedded; `query` — the system is kept unloaded for a question's models: the large chat
@@ -737,6 +742,12 @@ louise dev                                                             operator 
                                                                        as primary-key ranges (one per digit count), so give it tight (wikidata's properties:
                                                                        1000000000:1000099999); --ids: uids or native ids, one a line. Writes the queue only, in
                                                                        short windows; nothing to stop (app/engines/embed_first.py)
+  feed-record <collection> [--minutes N] [--out FILE] [--max-mb N]   the collection's embedding requests recorded as sent (operator, 2026-12-21; measuring.md
+              [--stop]                                                 §15): one JSON line a request — its body, untagged texts, lane, send time, seconds to
+                                                                       answer, stated tokens — for `python -m tools.measure.feed_replay`, the very same feed
+                                                                       replayed alone. Writes the control file the embed stream reads within one rollover
+                                                                       (default 30 min, the file capped at 2048 MB, under <root>/measure/feed/); --stop ends it
+                                                                       (app/engines/feed_record.py)
   fetch-first <collection> (--ids FILE | --clear)                      these Met objects fetched before the rest (operator, 2026-12-07): the next acquisition pass
                                                                        takes the CSV, then the listed objects in the list's order, then the rest, each through
                                                                        its own unit fetch (images first, the JSON last, the budget); a held one is not asked
@@ -1709,9 +1720,11 @@ reader needs at the command line:
   peaks, at-rest and largest sizes, the card's total, the penalty — is
   kept in `state/resident-budget.json`, so a restart keeps it. The set
   fills the budget by priority, first-fit (one on the CPU at 0; one never
-  seen at the median of the set's known sizes): (1) chat, rerankers,
-  speech; (2) query encoders; (3) document encoders that differ from their
-  query encoder; (4) MADLAD — within a tier the most recently used first
+  seen at the median of the set's known sizes), by the ONE tier table the
+  room's order reads too (`resident.TIER_OF`; amended 2026-12-23,
+  docs/notes/room-order.md): (1) chat, translation (MADLAD), speech;
+  (2) query encoders, then rerankers; (3) document encoders and every
+  other model — within a tier the most recently used first
   (node.sqlite's `encoder_use`, which the translation model's requests now
   write too), the never used after them, smaller first. The loads run in
   that order, chat first. A model out of the budget is not preloaded: it
@@ -2773,7 +2786,7 @@ signal does not shorten that. The unit per stage:
 | `snapshot create` | atomic: the file is written last and is there entire or not at all |
 | `snapshot discard` | the member: the parts move first and the snapshot file last, so an interrupted discard still names its snapshot and a re-run moves the rest |
 | `vectors build` | the batch: the chunks in flight to the encoder, each written only from an answer naming a validated run (03 §3.3) |
-| `figures embed` | the request in flight: its answers written, the rest asked again on resume; answers are written every 256 figures and at the stop (added 2026-12-13) |
+| `figures embed` | the request in flight: its answers written, the rest asked again on resume; answers are written every 256 figures and at the stop (added 2026-12-13). A resume starts at the first part its cursor does not show finished (`state/figure-cursor.json`, judged by the part's content, the rule and the table; `--rescan` reads every part; amended 2026-12-24). A plugin that embeds its main picture only (the Met, the Louvre: `FIGURES_EMBEDDED = "main"`) keeps the held vectors of its other pictures until `--drop-left-out ROWS` deletes them, ROWS the count a dry run over every part finds at that moment (amended 2026-12-24, the operator: "only the main one is. Delete the embeddings of the other ones") |
 | `vectors import`, `share contribute` | the bundle, marked applied in the same transaction as its last row |
 | `index build` | the part |
 | `check`, `share attest` | the sampled part; an attestation is written only for a completed check |
@@ -2972,11 +2985,27 @@ variable, a file, a log line or a message.
              preload_speech = true                      # the [speech] models preloaded the same way (operator,
              # 2026-11-08: "Chat, speech, rerankers, madlad are preloaded too"); false: loaded at their first use.
              # Paused or seed-only preloads neither. Either way nothing is unloaded for being idle — "only if
-             # space is claimed", by LocalAI's reclaimer, which evicts the least recently used (added 2026-11-08)
+             # space is claimed", and then in THE ROOM'S ORDER below (added 2026-11-08; amended 2026-12-23)
+             encoder_silent_alarm_s = 600
+             # AN ENCODER THAT ANSWERS NOBODY IS SAID (added 2026-12-23, the operator's "4";
+             # docs/notes/backend-recovery.md R4): past this many seconds with no answer to anyone while
+             # documents wait, the card of every collection it encodes says so (a hold that lifts by itself at
+             # its first answer), and the log says it once. No document is blamed
              make_room = "unload"   page_floor_gib = 12   page_over_gib = 3
              # HOW A LOAD THAT DOES NOT FIT THE CARD GETS ITS ROOM (added
-             # 2026-11-24, operator: "Extend page instead of unload to the dense models"). "unload" (the default,
-             # the rule of 2026-11-16): the model with the oldest real use is unloaded. "page": for a load WORK
+             # 2026-11-24, operator: "Extend page instead of unload to the dense models"). "unload" (the default):
+             # models give way in THE ROOM'S ORDER (amended 2026-12-23, docs/notes/room-order.md; it replaces
+             # 2026-11-16's "oldest real use first", which survives as the order's ageing): a park before a stop;
+             # the models not needed soon by the mode first, by GreedyDual-Size (H = L + cost to bring back cold
+             # per GiB, L in node.sqlite `room_inflation`); then the needed soon, the cheapest to bring back
+             # first and the biggest last; and IN QUERY MODE a load that is no person's question's takes room
+             # only from its own tier and below — a higher tier's model stays and the load waits (B2, 12-20).
+             # Needed soon: query mode, the mode's chat model, MADLAD, the voice and the LAST QUESTION's
+             # collections' query encoders and rerankers (until the next question, node.sqlite
+             # `last_question_scope`, operator 2026-12-23 "B"); embed mode, the encoders with documents to
+             # embed; custom, both. The costs: app/model_costs.json (`tools/measure/paged_or_parked.py
+             # --write`), estimated and said so where unmeasured. Every path follows it: a load, a refusal,
+             # the question's card, the card given back to the embedders, the host's claims. "page": for a load WORK
              # is waiting on, nothing is unloaded while the host can hold what the card cannot — MemAvailable
              # less the shortfall stays at or above `page_floor_gib` — and the driver moves idle models' memory
              # to host memory and back at their next use (measured on the B70: 0.2–0.4 s more on a small model's
@@ -2999,7 +3028,7 @@ variable, a file, a log line or a message.
              # again, no longer a dead backend. In embed and custom mode this key and `page_over_gib` stand.
              # A REFUSAL IS ANSWERED BY UNLOADING, IN EVERY MODE (amended 2026-11-29, operator: "B"): where the
              # card refuses a question's query encoder memory (503 `no_room_on_device`), the driver could not
-             # page it, so a context's worth is made by unloading the oldest real use — never the question's
+             # page it, so a context's worth is made by unloading in the room's order — never the question's
              # own chat model, translator or reranker — and the query is asked once more (app/engines/embeddings.py
              # `embed_query`, app/engines/model_evict.py `room_for_refused`). A MODEL LOADED BY HAND (LocalAI's page,
              # a script) IS ADOPTED (the same day, "B": "Louise adopts what it finds"): a candidate like the
@@ -3057,6 +3086,54 @@ variable, a file, a log line or a message.
              # one setting there was, is CUSTOM mode's model ("freely select the chat model") and what each of the
              # two reads when unset — so a file that names only `chat` answers with it in every mode — before the
              # environment's
+[room]       # EVERY TIMING OF THE CARD'S ROOM (added 2026-12-23, operator: "make any hard coded timing
+             # configurable (i.e. K4 120s) for future tuning"; docs/notes/room-order.md §4.7): seconds, each
+             # a positive number; a key left out keeps its default, below. Desired state, read again on edit
+             # within a second, no restart (app/engines/room_timings.py). Not here: HTTP timeouts, the
+             # lifetimes of cached reads, the rate of a log line
+             chain_idle_s = 120                         # a question's chain with no step is dropped (K4)
+             conversation_s = 300                       # query mode: a load no question asked for never unloads a model used within this (B3)
+             embed_recent_s = 1800                      # embed mode: an embedder used within this is not unloaded (12-02)
+             embed_late_s = 120                         # embed mode: how much longer a question's load may wait (12-17)
+             question_linger_s = 300                    # corpus work stays aside, and the keeper loads nothing, this long after a question's last step
+             embed_pin_idle_s = 120                     # an idle embed stage's encoder pin is released after this
+             room_wait_s = 10                           # the wait for the card to show the memory an unload gave back
+             room_poll_s = 0.5                          # its poll
+             work_wait_s = 30                           # a load that waits for the work beside it
+             work_poll_s = 1                            # its poll
+             page_again_s = 3600                        # a model whose paged load failed gets its room by unloading for this long
+             paging_held_s = 600                        # how long a page's promise of host memory holds
+             host_idle_s = 60                           # a paged leftover must be idle this long to be stopped
+             leftover_again_s = 3600                    # the same model is stopped as a leftover at most once in this
+             park_bind_after_s = 120                    # a new process is stopped, not parked, until its run is bound this long
+             park_refused_s = 3600                      # a refused park is not tried again within this
+             keeper_reevicted_within_s = 600            # a preload found off the card within this is backed off
+             keeper_retry_unloaded_s = 120              # a warm that left its model unloaded is tried again after this, doubled at each repeat
+             keeper_penalty_halving_s = 7200            # the keeper's eviction penalty halves after each of these
+             keeper_settle_s = 600                      # after a resume the keeper waits this long
+             keeper_margin_window_s = 21600             # the working margin is the peak over this window
+             keeper_margin_bucket_s = 600               # in buckets of this
+             keeper_start_hold_s = 600                  # embedding waits for the keeper's preload this long after a start
+             keeper_first_beat_wait_s = 120             # and for its first beat at most this
+             at_rest_s = 10                             # a model's bytes must stay the same this long to read as at rest
+             ahead_every_s = 0.5                        # the question's load ahead reads the card this often
+             ahead_fast_s = 10                          # for its first this many seconds
+             ahead_slow_s = 2                           # then this often
+             ahead_for_s = 60                           # and stops after this
+             card_unload_retry_s = 2                    # the question card asks a busy model again after this
+             card_watch_every_s = 1                     # the worker's question watcher looks this often
+             twin_room_wait_s = 15                      # a gate twin's wait for its room
+             twin_room_poll_s = 0.5                     # its poll
+             mode_answer_wait_s = 120                   # a mode switch waits for an answer in flight this long
+             mode_room_poll_s = 5                       # a mode switch asks the new chat model's room again this often
+             mode_wake_s = 0.25                         # a mode switch checks the condition it waits on this often (W1)
+             behind_grace_s = 60                        # a caller behind a load goes on this long after the load ended
+             keeper_backoff_first_s = 600               # the keeper's first back-off
+             keeper_backoff_cap_s = 7200                # the cap of the keeper's back-off
+             keeper_own_unload_slack_s = 5              # Louise's own unloads are told from evictions within this slack
+             park_idle_s = 1.2                          # the idle a model is left before a park (LocalAI refuses one within ~1 s of a request)
+             mode_room_wait_s = 240                     # a mode switch waits for the new chat model's room this long
+             person_quiet_s = 5                         # a person's question or reading holds the card within this
 [speaker]    threshold = 0.60   margin = 0.10   enrol_min = 0.70
              # (added 2026-12-09) cosines of L2-normalised voice vectors, all PROVISIONAL and favouring "unknown"
              # until the household measurement sets them (speechbrain-stt-and-speaker-id.md §3.3 item 8): a name
@@ -3135,6 +3212,15 @@ embed_select = "smart"                         # optional (2026-11-02): which do
                                                # longest article in another language when the English one is missing or shorter;
                                                # the rest marked "not embedded here" as above (app/engines/embed_select.py,
                                                # docs/notes/wikipedia-smart-embedding.md); `louise dev embed-select` previews it
+embed_text = false                             # optional (2026-12-24): the grow profile's Text box — while `embed` embeds, whether
+                                               # this node embeds its text; absent = true. Unchecked, the embed stage offers no
+                                               # document and marks none; checked again, it goes on where it stood
+embed_figures = true                           # optional (2026-12-24): the grow profile's Images box — while `embed` embeds,
+                                               # whether this node embeds its figures (a space with `space.figures` only; refused
+                                               # elsewhere); absent = true. `embed = "off"` embeds neither (operator, 2026-12-24:
+                                               # "Embedding mode rules any kind of embedding. Embedding of text and images must be
+                                               # different check boxes in the grow profile page"). The worker's figures keeper runs
+                                               # `hold figures embed` (app/node/worker_figures.py, docs/notes/figures-embed-stage.md)
 # A STEP-SISTER (02 §2.7, amended 2026-11-29) names no `method` here: her method is in her Codex
 # (`step_of.method`, inside collection_id). Her state (`state`, as it is merged) is her own: when her source is offline she
 # keeps it, and the cascade waits for the source, as for a locked one.
@@ -3254,6 +3340,16 @@ retry_delay_s = 60                             # the first wait after an origin'
 max_requests_per_day = 50000                   # requests a pass starts on the source in a UTC day (a file and its
                                                # sidecar one each, a unit one); past it the rest stays pending for the
                                                # next day — deferred, nothing written. Counted in the collection's state
+refresh = "weekly"                             # weekly | monthly | off (*added 2026-12-22*, the operator: "Weekly for
+                                               # legal, monthly for the rest. The update frequency from source can be set
+                                               # by each peer, or not be set at all relying on the p2p seeding"): how
+                                               # often THIS PEER asks the source once the collection is made — the
+                                               # fetch and the whole corpus walk, at night (`update.window_open`).
+                                               # Absent: the plugin's template's — weekly for eurlex, legi, neuris and
+                                               # normattiva, monthly for the rest (fetch_settings.refresh_of). "off":
+                                               # never asked again; what changes arrives from the peers. Until a fetch
+                                               # pass has seen the origin whole (the creation), it is asked at every
+                                               # DISCOVER_INTERVAL_MIN whatever this says (worker_acquire.discovery_reason)
 
 [reranker]                                     # optional (05 §5.6): this node's reranker for this collection
 url = "http://nas:30447/v1/rerank"             # the full endpoint, path included — unlike [encoder]'s url
@@ -3450,6 +3546,24 @@ and times (the seeder's root cache stays valid), verified byte for byte,
 the old directory set aside as `state/bundles.moved-<time>` for the
 operator to delete, the link put in its place. `rename` and `forget` follow
 the link as they do the SHARD's.
+
+Parts held once per filesystem (*amended 2026-12-20*, operator, choice A;
+docs/notes/sisters-share-the-work.md B1): a part or figures container two
+SHARD trees hold with the same bytes rests ONCE, in the node's store
+`<SHARDS_ROOT>/.parts/<pieces root hex><suffix>` (`<root>/.parts` without
+SHARDS_ROOT), named by its 09 §9.5 `root`; each tree names it at its usual
+path by a relative symbolic link (app/hold/part_store.py). A REST form
+only: nothing hashed, signed or moved changes, and every reader opens the
+path it always has. A seed links where it copied; a re-issue replaces its
+own path; a forget removes its own links and says which stored parts no
+tree names any more, with their size; they are deleted only on the
+operator's yes (`louise hold sisters unreferenced --delete --confirm-bytes
+N`). Held parts move into the store, and reading sisters' chunk text
+(09 §9.6's REST form) is dropped, by `louise hold sisters migrate`: a dry
+run by default, `--apply --confirm-bytes N` with the node stopped. A table
+the dry run cannot size (no `source_hash`, a reader's or her writer's) is
+named `unsized`; `--prepare` adds the column first, deleting nothing, and
+`--apply` refuses until then, so the yes is given to the size deleted.
 
 A fast drive for derived data (*amended 2026-10-20*, operator: "a cache
 folder on a fast drive, like nvme or ssd, to be used for such

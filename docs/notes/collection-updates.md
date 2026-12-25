@@ -442,3 +442,75 @@ operator's word.
     read from the previous run's index while it is on disk;
   - a row discovery never hashed (`txt_hash` NULL: the first scan does not hash) read as changed on every new run;
     the scan now hashes the unit the row still names while it is on disk (`discovery._held_hash`).
+
+## 7. The refresh from source (2026-12-22)
+
+The operator, the same day: "Run these scans monthly, not every 6 hours";
+"All of this goes in the montly cycle. When a collection is created the
+source is fully fetched, the content parsed, indexed and embedded. Then you
+have weekly or monthly snapshots in which it is done what you are doinge
+every 6 hours"; "Weekly for legal, monthly for the rest. The update
+frequency from source can be set by each peer, or not be set at all relying
+on the p2p seeding. The default template shall have a monthly frequency;
+the legal template a weekly frequency."
+
+- **Being made.** Until a fetch pass has seen the origin whole (run to its
+  end; nothing failed, aborted, waiting, refused or left unread:
+  `worker_acquire.fetched_whole`, the manifest's `corpus_fetched_whole`),
+  the fetch is asked at every `DISCOVER_INTERVAL_MIN` (6 h) and at startup,
+  as before. An incomplete pass removes the mark.
+- **Made.** The source is asked only in the collection's CYCLE: its file's
+  `[fetch] refresh` (weekly | monthly | off), its plugin's template's
+  otherwise (`REFRESH = "weekly"` on eurlex, legi, neuris, normattiva;
+  monthly for every other plugin). The cycle is the fetch AND the whole
+  corpus walk, at the node's night (`update.window_open`), counted from the
+  beginning of the last whole walk. A made collection whose cycle is not
+  due is not contacted: the startup asks nothing, the interval checks again
+  every 15 min (`CYCLE_RECHECK_S`, three control reads) so a cycle falling
+  due is met inside the night.
+- **off.** Never asked again: what changes reaches this peer by seeding.
+- **What still walks at once:** a collection never walked (a new or
+  replaced manifest), files landed by a fetch since the last walk began, the
+  Library's Rescan, a config change, a resume, a walk cut short.
+- **The update by cadence (§1) is unchanged.** The dated chain fetches its
+  own run. The live chain (the Met, the Louvre) freezes what the fetch
+  keeps current; with their monthly refresh, three of a month's weekly
+  freezes find nothing changed and make no snapshot (`_live_unchanged`).
+- `SCAN_INTERVAL_MIN` is now an override for a test or a bench only: N > 0
+  sets every collection's cycle to N minutes, 0 walks at every discovery.
+
+Measured cost removed: EUR-Lex's no-change walk, 933,268 units in 827 s,
+every 6 h, the embed stream at 1.4-4.7 chunks/s during it against 4.4-29.9
+after (2026-12-22, 19:33-19:46:47Z). Con: an outside rsync into a corpus
+(gutenberg's /corpus) is picked up at the next cycle or by Rescan, no
+longer within 6 h.
+
+
+## 8. Held lines with figures: RAGE's held unit, unchanged (2026-12-24)
+
+**What failed.** The Met's live update (§6's live chain, 2026-12-12) asked its records build for the
+Met's own held lines. The build has refused held lines with figures since 2026-10-24 ("records with
+figures are not reused from held parts"). It failed twice on 2026-12-24, and there has been no snapshot
+since 2026-11.01. The live chain was built for the Met and never could build it.
+
+**The rule** (operator, 2026-12-24, verbatim: "If the image size is not changed, the image is not
+changed. Ence if the json does not change, then the image does not change. Just try downloading again
+the inages whose download failed in the past, but also for this there is already a rule"; "make it an
+architectural level rule"). It is in `app/rage/unit_parts.py`, for every collection whose unit is one
+file and the parts beside it. A held line is taken where:
+- the unit's own file hashes to the line's `origin_hash` (read, by content);
+- each part the line names is held at the size the line records (stat, never read);
+- the unit's degraded mark (`app/rage/degraded.py`) gives the line's `origin_gaps`.
+
+Then no image is read or hashed, and the line's plates go to its part's container, which is carried
+from the SHARD (`_carry_figures`). Otherwise the unit is parsed, as by the book. Degraded units are
+asked again only by degraded.py's `due`: a unit given whole since is cleared, its mark moves, and it
+alone is parsed.
+
+**The amendment it names.** CLAUDE.md's "A file's change is judged by its content, never by its size
+and tick" (2026-12-07) is amended by the operator, 2026-12-24, for the parts of a unit whose own file
+is unchanged by content: such a part is judged by its size. The CLAUDE.md text waits for the
+operator's word in this session.
+
+**Who.** The Met and the Louvre (`held_unit`). Gutenberg's plates are inside its epub, which
+`origin_hash` covers. It has no `held_unit`, so its held lines with figures stay refused, as before.

@@ -104,7 +104,11 @@
 # first `louise user add`.
 #
 # The external TrueNAS rsync task feeding /corpus stays exactly as it is —
-# the worker rescans at startup and every DISCOVER_INTERVAL_MIN minutes.
+# a made collection is fetched and walked whole once per its cycle, at night
+# (its file's `[fetch] refresh`, weekly | monthly | off; weekly for the legal
+# plugins, monthly for the rest; operator, 2026-12-22): what rsync adds is
+# picked up by the next cycle, or at once by the Library's Rescan
+# (POST /admin/library/<name>/discover).
 #
 # ADDING A COLLECTION WITH ITS OWN CORPUS: corpus datasets are mapped under
 # ONE well-known root, /corpora (env CORPUS_MOUNTS_DIR). Create the dataset,

@@ -681,6 +681,25 @@ def test_a_switch_asks_no_room_beside_a_call_running_and_never_stops_for_one(pla
     assert asked == ["chat-35b"] and got["loaded"] is True, "asked once the call ended, and loaded"
 
 
+def test_a_switch_notices_a_call_s_end_within_a_quarter_second(platform, monkeypatch):
+    """No useless idle (operator, 2026-12-20; the 0.25 s check agreed): a switch
+    that waits beside a call checks again every MODE_WAKE_S, and asks for the
+    room at the first check that finds the call ended — not at the next 5 s."""
+    platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
+    _Runner(monkeypatch)
+    node_mode.switch("query", by="test")
+    clock = _Clock()
+    ends_at = 7.1                                        # the call ends 7.1 s into the wait
+    asked_at = []
+    from app.engines import model_evict
+    monkeypatch.setattr(model_evict, "make_room_for",
+                        lambda *a, **k: (asked_at.append(clock.t), model_evict.Outcome(True))[1])
+    got = worker_models._mode_models("embed", "query", question=lambda: clock.t < ends_at, sleep=clock.sleep,
+                                     clock=clock, busy=lambda: clock.t < ends_at)
+    assert worker_models.MODE_WAKE_S == 0.25 and got["loaded"] is True
+    assert len(asked_at) == 1 and ends_at <= asked_at[0] < ends_at + worker_models.MODE_WAKE_S + 1e-9, asked_at
+
+
 def test_a_call_that_holds_the_card_for_the_whole_wait_leaves_the_load_to_the_first_question(
         platform, monkeypatch, capsys):
     platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
@@ -803,7 +822,7 @@ def test_a_switch_waits_for_a_load_of_the_old_model_before_it_unloads_it(platfor
     monkeypatch.setattr(model_load, "in_flight", in_flight)
     slept = []
     worker_models._mode_models("query", "embed", question=lambda: False, sleep=slept.append, busy=lambda: False)
-    assert loading[0] == 0 and slept[:3] == [1.0, 1.0, 1.0], "waited for the load to end"
+    assert loading[0] == 0 and slept[:3] == [worker_models.MODE_WAKE_S] * 3, "waited for the load to end"
     assert runner.calls[0] == ("unload", "chat-35b"), "then unloaded it"
 
 
@@ -1108,3 +1127,50 @@ def test_the_row_of_before_is_written_for_a_reader_of_the_code_before(isolated_c
     finally:
         con.close()
     assert float(rows["interactive_until"]) == until and float(rows["interactive_until:7@5"]) == until
+
+
+def test_into_embed_mode_the_chat_model_is_unloaded_and_nothing_is_preloaded(platform, monkeypatch, capsys):
+    """Operator, 2026-12-17: "In embed mode chat related models shall not even be
+    preloaded"; 2026-12-21, of OCR: "during OCR we might not even need a chat model
+    loaded", "It falls under the embedding kind of activity". The switch into embed
+    mode unloaded the large model and then warmed the small one; it now leaves the
+    card to the embedders, and the small one loads at the first question."""
+    from app.engines import llm
+    platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
+    runner = _Runner(monkeypatch, loaded=("chat-35b",))
+    node_mode.switch("embed", by="test")
+    asked = _rooms(monkeypatch, True)
+    warmed = []
+    monkeypatch.setattr(llm, "warm", lambda *a, **k: warmed.append(a))
+    got = worker_models._mode_models("query", "embed", question=lambda: False, sleep=lambda s: None,
+                                     busy=lambda: False)
+    assert runner.calls[0] == ("unload", "chat-35b") and got["unloaded"] is True
+    assert warmed == [] and asked == [] and got["loaded"] is False, "no room made, nothing loaded"
+    assert "chat-9b is not preloaded — it loads at the first question" in capsys.readouterr().out
+
+
+def test_a_budget_schedule_edited_in_platform_toml_applies_without_a_restart(tmp_path, monkeypatch):
+    """The node, 2026-12-22: `[budget] schedule = "else full"` was read at the
+    worker's start alone. The round's `apply_budget` now gives the manager the
+    file as it is, by its content: an edit of one size within one tick too."""
+    from app.store import node_mode, platform_config
+    from app.transfer.manager import TransferManager
+    path = tmp_path / "platform.toml"
+    monkeypatch.setattr(platform_config, "platform_path", lambda: path)
+    monkeypatch.setattr(platform_config, "_SEEN", (None, None))
+    path.write_text('[budget]\ndown_max = "8MB"\nschedule = "else 50%"\n')
+    manager = TransferManager(platform=platform_config.load())
+    node_mode.apply_budget(manager)
+    first = manager.platform
+    assert first.bandwidth.schedule.factor_at(0) == 0.5
+    st = path.stat()
+    path.write_text('[budget]\ndown_max = "8MB"\nschedule = "else full"\n')    # one size
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))                         # one tick
+    node_mode.apply_budget(manager)
+    assert manager.platform is not first and manager.platform.bandwidth.schedule.factor_at(0) == 1.0
+    again = manager.platform
+    node_mode.apply_budget(manager)
+    assert manager.platform is again, "an unchanged file is not applied again"
+    given = TransferManager(platform=platform_config.PlatformConfig())
+    node_mode.apply_budget(given)
+    assert given.platform.bandwidth.down_max_bps is None, "a caller's own platform stands until the file changes"
