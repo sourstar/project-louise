@@ -5,8 +5,8 @@ Nothing here is built. **Planned (operator, 2026-12-21): "After Christmas we
 design the API only approach, the new web GUI, and the Android app."** The
 phone client is Android first: of §6, Android Auto and Android's background
 location apply; CarPlay waits. The decisions the operator has taken are marked; the
-rest are proposals with their pros and cons, and the open questions are in
-§7.
+rest are proposals with their pros and cons; the operator's answers
+(2026-12-25) are in §7.
 
 ## 1. The rule asked for
 
@@ -86,20 +86,23 @@ JS 2025), where htmx's trend is slightly negative.
 |---|---|---|
 | **LocalAI: React SPA on its API** | The mainstream; richest interactions; the page meets every client's costs; one binary | A second codebase and toolchain (~30 runtime npm packages); heavy bundles; ~590 component files and ~15 Playwright configurations to keep; redesign churn; no debug log |
 | **Open WebUI: Svelte SPA on its API** | The same, lighter bundles; "the same endpoints the web UI uses" is its developer story | A second codebase; Svelte's usage declining (State of JS 2025); no debug log |
-| **Proposed: htmx + Nunjucks on Louise's API** (htmx's `client-side-templates` extension; Nunjucks is a JavaScript port of Jinja) | Strict API only, as asked; today's Jinja templates move mostly as they are (look and tests kept); one small library, no build step; Python stays the one real codebase; the debug tab (§5) gives developers more than either; a parity test keeps the page on the public API | A new dependency (Nunjucks) — the operator's yes; Python-only filters rewritten in JS; Nunjucks is close to Jinja, not identical; less rich than React for heavy interactions (Ask is mostly lists) |
+| **Proposed, not taken: htmx + Nunjucks on Louise's API** (htmx's `client-side-templates` extension; Nunjucks is a JavaScript port of Jinja) | Strict API only, as asked; today's Jinja templates move mostly as they are (look and tests kept); one small library, no build step; Python stays the one real codebase; the debug tab (§5) gives developers more than either; a parity test keeps the page on the public API | A new dependency (Nunjucks) — the operator's yes; Python-only filters rewritten in JS; Nunjucks is close to Jinja, not identical; less rich than React for heavy interactions (Ask is mostly lists) |
 | **Status quo** | Works; nothing to build | Hides the client's costs; already drifted (§2); no template for developers |
 
-Recommended: htmx + Nunjucks. Should Ask ever need rich interaction
-(editors, canvases), only the browser side changes: the API stays.
+**DECIDED (operator, 2026-12-25): REACT**, an SPA on Louise's API, as LocalAI
+does; the note had recommended htmx + Nunjucks. Accepted with it: a second
+codebase and its toolchain, and the page rewritten rather than its Jinja
+templates moved. Gained beyond the table: the phone client is React Native
+(§6), so the two can share a language and an API client.
 
 **What strict API only needs, missing today:**
 
 | Piece | Size |
 |---|---|
-| One function per verb, both paths calling it: the page's search options in the API (Speed, Quick, mode, show-in, the conversation's follow-up) and the `history` clash renamed — a wire change, the operator's to approve | small |
+| One function per verb, both paths calling it: the page's search options in the API (Speed, Quick, mode, show-in, the conversation's follow-up) and the `history` clash renamed — a wire change, APPROVED (operator, 2026-12-25); the EU act's flag is the one proposed for renaming, `history` staying the conversation | small |
 | API routes for the page-only features: relay jobs and their events, follow-ups and searches ahead, translation and its stream, the voice routes, the reader's view | medium |
 | The API accepting the page's session cookie beside tokens, with CSRF protection (LocalAI's split) | small |
-| The page rendering the API's JSON in the browser (§4's choice) | the decision |
+| The page rendering the API's JSON in the browser: React (decided above) | large: the page rewritten |
 | A test that fails when the page calls a route outside the public API (as `tests/test_commands_in_spec.py` does for the CLI) | small |
 
 ## 5. The debug mode
@@ -140,7 +143,7 @@ car app is one more client of it; with §5, its costs show as the page's do.
 |---|---|---|---|
 | **Web page / PWA** | Reuses the page; nothing to install | No GPS or microphone with the screen locked on iOS; no CarPlay / Android Auto; the browser decides the audio route | transformers.js / WebGPU: small models, stopped in the background |
 | **Capacitor** (the web page in a native shell) | Reuses the htmx page; native plugins (background location) | The UI is still a web view; car screens only through native code; plugins of uneven quality | through native plugins; thinner |
-| **React Native (Expo)** — recommended | Background location (expo-location + task manager; Transistor's library for production, paid); MapLibre React Native; CarPlay and Android Auto libraries (react-native-carplay, @iternio/react-native-auto-play); the largest community | A second codebase (TypeScript); react-native-carplay does not work under Expo's managed workflow; car screens are fixed templates (the car makers' rule) | **The strongest:** llama.rn and whisper.rn (llama.cpp and whisper.cpp, the node's own engines), react-native-executorch, ONNX Runtime |
+| **React Native (Expo)** — DECIDED (operator, 2026-12-25) | Background location (expo-location + task manager; Transistor's library for production, paid); MapLibre React Native; CarPlay and Android Auto libraries (react-native-carplay, @iternio/react-native-auto-play); the largest community | A second codebase (TypeScript); react-native-carplay does not work under Expo's managed workflow; car screens are fixed templates (the car makers' rule) | **The strongest:** llama.rn and whisper.rn (llama.cpp and whisper.cpp, the node's own engines), react-native-executorch, ONNX Runtime |
 | **Flutter** | maplibre_gl; good performance; one codebase for both phones | Dart, a third language; car packages thinner (HERE: Flutter has no direct CarPlay / Android Auto support; flutter_carplay, mt_carplay) | llama.cpp and whisper bindings; fewer |
 | **Native (Swift + Kotlin)** | The best car, audio and background control | Two codebases | Core ML / LiteRT: the best per device, twice |
 
@@ -167,13 +170,18 @@ React Native wins on both counts because llama.rn and whisper.rn wrap the
 engines the node already runs: the same models on the phone and on the
 node.
 
-## 7. Open questions (the operator's)
+## 7. The operator's questions, all answered 2026-12-25
 
 1. ~~Strict API only: decided, or the lean only?~~ DECIDED, strict API only
    (operator, 2026-12-25; §1).
-2. Nunjucks, a new dependency, for the page's rendering in the browser (§4).
-3. The `history` rename and the page's options in the API: a wire change (§4).
-4. The car client: React Native (recommended), Flutter, or native (§6).
+2. ~~Nunjucks for the page's rendering in the browser?~~ DECIDED: React (§4).
+3. ~~The `history` rename and the page's options in the API, a wire change?~~
+   DECIDED: "Add the options, rename one history" (§4). The new name is
+   fixed with the API's design, in docs/05 and docs/07 before the code; it
+   reaches the API, the MCP tool (`louise_search`), the CLI's `--history`
+   and the answer's `history` field (05 §5.3).
+4. ~~The car client: React Native, Flutter, or native?~~ DECIDED: React
+   Native (§6).
 
 ## Sources
 
