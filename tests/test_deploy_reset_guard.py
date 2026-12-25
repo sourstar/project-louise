@@ -33,6 +33,7 @@ class Host:
         self.errors = [str(tmp / "ssd3" / "winvm" / "storage" / "data.img")]
         self.open_files: set[str] = set()
         self.boot_id = "abcd1234-0000"
+        self.freeing = 0
 
     def __call__(self, cmd: list[str]) -> tuple[int, str]:
         self.calls.append(cmd)
@@ -64,7 +65,14 @@ class Host:
                      "tank/backup/ssd3": str(self.tmp / "backup"),
                      "tank/backup/ssd3/winvm": str(self.tmp / "backup" / "winvm")}
             return 0, "".join(f"{n}\t{m}\n" for n, m in table.items() if n == root or n.startswith(root + "/"))
+        if c == ["zpool", "get"]:
+            return 0, str(self.freeing if cmd[-2] == "freeing" else 2_000_000_000_000)
+        if c == ["zpool", "wait"] and cmd[3] == "free":
+            self.freeing = 0
+            return 0, ""
         if c == ["zpool", "scrub"] or c == ["zpool", "wait"]:
+            return 0, ""
+        if cmd[0] in ("quiet", "resume"):
             return 0, ""
         if c == ["zpool", "status"]:
             out = f"  pool: {cmd[-1]}\n  scan: {self.scrub_end}\n"
@@ -214,3 +222,22 @@ def test_the_shipped_file_parses_and_scrubs_ssd3_and_holds_every_replica():
     by = {p["name"]: p for p in g.pools}
     assert by["ssd3"]["scrub"] is True and by["ssd3"]["restore"] == "unchanged"
     assert all(p.get("backup") for p in g.pools), "every replica is held, scrubbed or not"
+
+
+def test_the_scrub_waits_for_the_pools_frees_and_quiets_what_the_file_names(node):
+    """München, 2026-12-25: a scrub beside 255 GB of async frees and the Met's
+    writes issued ~1 % of the time. The frees first (`zpool wait -t free`),
+    then the pool's `before_scrub`, the scrub, its `after_scrub` — even when
+    the scrub fails to finish."""
+    host, g, _ = node
+    host.freeing = 255 * 2 ** 30
+    g.pools[0]["before_scrub"] = [["quiet", "acquire-only"]]
+    g.pools[0]["after_scrub"] = [["resume"]]
+    g.boot()
+    g.measures()
+    order = [c[:4] for c in host.calls if c[0] in ("quiet", "resume") or c[:2] == ["zpool", "scrub"]
+             or c[:4] == ["zpool", "wait", "-t", "free"]]
+    assert order == [["zpool", "wait", "-t", "free"], ["quiet", "acquire-only"], ["zpool", "scrub", "ssd3"],
+                     ["resume"]]
+    log = Path(g.log_path).read_text()
+    assert "255.0 GiB still being freed" in log and "GB/min" in log

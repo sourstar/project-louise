@@ -29,8 +29,9 @@ lines again, but not `install-marker` if the update was not a clean reboot.
 - **At boot**, `ExecStart` reads the marker and removes it. With no marker, the boot is ungraceful:
   1. every snapshot under each `[[pool]]`'s `backup` is held, as `louise-reset-<boot id>` (`zfs hold`:
      retention cannot destroy them);
-  2. `louise-reset-guard-measures.service` starts. It scrubs the pools with `scrub = true`, one after
-     the other, then lists each pool's permanent errors.
+  2. `louise-reset-guard-measures.service` starts. It waits for each pool's pending frees
+     (`zpool wait -t free`), runs its `before_scrub` commands, scrubs the pools with `scrub = true` one
+     after the other, runs `after_scrub`, logs the rate, then lists each pool's permanent errors.
   3. For every damaged file it finds the newest snapshot whose copy reads clean, and restores it as
      `restore` says:
      - `unchanged`: automatic where the file was not written since that snapshot and is not open;
