@@ -33,7 +33,7 @@ def gates(monkeypatch, tmp_path):
     run = {"id": "sha256:fig"}
     monkeypatch.setattr(runs_mod, "applies", lambda codex: True)
     monkeypatch.setattr(runs_mod, "load_run",
-                        lambda server, model: run["id"] if model == FIG else None)
+                        lambda at, server, model: run["id"] if model == FIG else None)
 
     def statements(root, name, codex, role, *, signer):
         v = state.get((name, role))
@@ -155,9 +155,12 @@ def test_an_unreadable_listing_keeps_the_text_only_loads(monkeypatch, gates):
 
 
 def test_the_gate_records_the_run_it_stated_for_a_load(tmp_path, monkeypatch):
+    from app.engines import run_check
     from app.store import config
     monkeypatch.setattr(config, "louise_root", lambda: tmp_path)
-    assert runs_mod.load_run(URL, FIG) is None
-    runs_mod.record_load(URL, FIG, "sha256:a")
-    runs_mod.record_load(URL, NEMO, "sha256:b")
-    assert (runs_mod.load_run(URL, FIG), runs_mod.load_run(URL, NEMO)) == ("sha256:a", "sha256:b")
+    at = run_check.gate_loads_file()
+    assert at == tmp_path / "state" / "gate-twin" / "loads.json"
+    assert runs_mod.load_run(at, URL, FIG) is None
+    runs_mod.record_load(at, URL, FIG, "sha256:a")
+    runs_mod.record_load(at, URL, NEMO, "sha256:b")
+    assert (runs_mod.load_run(at, URL, FIG), runs_mod.load_run(at, URL, NEMO)) == ("sha256:a", "sha256:b")

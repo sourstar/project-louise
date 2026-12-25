@@ -25,7 +25,7 @@ AS BUILT:
   file, the effective config's FILES tier, a legacy space's components. A
   chosen load is never written into a file.
 - The gate records the run it stated for each load
-  (`runs.record_load`, `state/gate-loads.json`); `text_load` holds the
+  (`runs.record_load`, `state/gate-twin/loads.json`, the file `run_check.gate_loads_file()` names); `text_load` holds the
   figures load to the statements of that run.
 - The sweep names a collection's figure load only while its Images box is
   ticked (`figures_embed_of`), amending 0801846a: so with no images in use

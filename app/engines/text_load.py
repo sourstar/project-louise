@@ -77,9 +77,10 @@ def _gated(root, c, server: str, figures_model: str, sign: str | None) -> str | 
     """None when the figures load's last stated run passes every role of
     `c`'s space; else why not, in words."""
     from ..hold import runs as runs_mod
+    from . import run_check
     if not runs_mod.applies(c.codex):
         return f"{c.name}'s Codex predates run statements"
-    run = runs_mod.load_run(server, figures_model)
+    run = runs_mod.load_run(run_check.gate_loads_file(), server, figures_model)
     if run is None:
         return f"{figures_model} has not been gated for text"
     for role in _roles(c):
