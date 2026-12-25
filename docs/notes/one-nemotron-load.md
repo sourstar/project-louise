@@ -147,6 +147,35 @@ figures gate (`hold embedder check … --figures`) exact with them.
   weights and the space's inputs, not on a run (`run_check.no_cpu_reference`).
   The text reference made with `vega-nemotron-3-embed-1b-cpu` is therefore the
   figures run's text reference too. No new reference is needed.
+
+  *Amended 2026-12-25 (München's reading on 5abb22a: the gate of
+  gutenberg-nemo on the figures load exited 2, "no CPU reference for the
+  document side's weights sha256:18bb3467…").* The line above was wrong as
+  built: the key's weights are the weights the RUN STATES, and the figures load
+  states the figure load's digest (09 §9.3 `figures_load_weights`: the text
+  weights and the projector), not the text weights. So no reference was found.
+  The fix is in the one resolution (`app/rage/reference.py` `resolve`): for the
+  document and query roles, a run stating the space's own figure-load digest
+  is held to the reference of the space's text weights. Why that is the same
+  reference, not a weaker one:
+  - the digest binds the text weights (it is `H` of them and the projector),
+    so the statement proves the text file is the space's;
+  - a text input never reaches the projector (the projector encodes image
+    chunks only, figure-embeddings.md D4), so the CPU twin's answers on text
+    are the text twin's;
+  - and it is not assumed: the gate still holds every answer of the run to
+    that reference at 0.999 and to its own bytes, so a load whose projector
+    did move a text vector fails the gate. München's vectors-sample on the
+    figures load re-embedded 1,143 stored text chunks at median cosine
+    1.000000, 0 failed.
+
+  | Choice | Pros | Cons |
+  |---|---|---|
+  | **Hold text runs of the figures load to the text reference (built)** | No CPU hours; one reference per text weights, as the store means it; the gate still measures | One more line in the resolution |
+  | A CPU reference under the figure-load digest (`-figures-cpu` over the 512 text items) | No rule | Hours of CPU per space for bytes the text twin already gave; a second copy of one reference under another key |
+
+  The figures ROLE is unchanged: it is keyed on the figure-load digest, as it
+  always was.
 - **`-figures-cpu` stays** for the figures reference, as it is.
 - Both twins are pageable host loads, used only to make a reference once per
   node and never resident at rest. Merging them would save one model file and
