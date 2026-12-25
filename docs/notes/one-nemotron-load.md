@@ -8,8 +8,30 @@ used when no collection using images is in use." Then: "Do it".* This replaces
 the cost that docs/notes/figure-embeddings.md D1 accepted: "a second model entry
 holds the text weights twice while figures embed".
 
-STATUS: design only. No code is written until München's three measurements
-(§1) say the figures load may serve text.
+STATUS (2026-12-25, evening): the operator chose **1 A and 2 A**, typed in the
+architecture session: "1 and 2 A. Do it tonight". The selection is BUILT
+(app/engines/text_load.py, tests/test_text_load.py). It switches nothing by
+itself: V1 holds it on the text-only load until the figures load's run has
+passing statements for every space of the encoder, which only the gate run
+on that load writes (`hold embedder check <collection> --model …-figures
+--query-model …-figures --accept`, per collection, after München's three
+measurements below pass). The on-demand context on the figures load (§4 A)
+is a model-file change, München's on the operator's word in its session.
+
+AS BUILT:
+- `collections.recipe_for` returns `text_load.apply(...)`, so every reader
+  names the chosen load. `collections.file_recipe_for` is the file's own
+  recipe, for what writes or shows the file's models: a step-sister's held
+  file, the effective config's FILES tier, a legacy space's components. A
+  chosen load is never written into a file.
+- The gate records the run it stated for each load
+  (`runs.record_load`, `state/gate-loads.json`); `text_load` holds the
+  figures load to the statements of that run.
+- The sweep names a collection's figure load only while its Images box is
+  ticked (`figures_embed_of`), amending 0801846a: so with no images in use
+  the figures load goes, and while it serves text the text-only load goes.
+- The selection is read again at most every `TEXT_LOAD_LOOK_S` (30 s, env):
+  the longest a switch waits.
 
 ## 1. What has to be true first (München, on the node)
 

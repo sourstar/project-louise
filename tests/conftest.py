@@ -734,6 +734,15 @@ def test_collection_files_name_an_encoder(request, monkeypatch):
         except collections_mod.NoEncoder:
             return TEST_ENCODER
     monkeypatch.setattr(collections_mod, "recipe_for", recipe_for)
+    # the file's own recipe, before the text load (app/engines/text_load.py), the same way
+    real_file_recipe_for = collections_mod.file_recipe_for
+
+    def file_recipe_for(collection):
+        try:
+            return real_file_recipe_for(collection)
+        except collections_mod.NoEncoder:
+            return TEST_ENCODER
+    monkeypatch.setattr(collections_mod, "file_recipe_for", file_recipe_for)
 
 
 def _test_encoder():

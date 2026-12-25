@@ -349,3 +349,33 @@ def test_a_collection_with_a_figures_side_names_its_figure_load(tmp_path, runner
     gone = worker_publish._sweep_unheld_embedders([with_side, without])
     assert gone == ["vega-4b-figures"]
     assert "vega-dar-figures" in held
+
+
+def test_a_collection_that_embeds_no_images_names_no_figure_load(tmp_path, runner):
+    """The operator, 2026-12-25, through München: "the text only model shall be
+    used when no collection using images is in use". The Images box unticked,
+    its figure load is named by nobody and goes."""
+    from types import SimpleNamespace
+    held, _calls = runner
+    held |= {"vega-dar-figures"}
+    louvre = replace(_with(_collection(tmp_path, "louvre"), "vega-dar", "all"),
+                     codex=SimpleNamespace(space=SimpleNamespace(figures=SimpleNamespace())),
+                     embed_figures=False)
+    gone = worker_publish._sweep_unheld_embedders([louvre])
+    assert "vega-dar-figures" in gone and "vega-dar" in held
+
+
+def test_while_the_figure_load_serves_text_the_text_only_load_goes(tmp_path, runner, monkeypatch):
+    """docs/notes/one-nemotron-load.md S4: one load at a time — `recipe_for`
+    names the figure load for the text, so the text-only load is named by
+    nobody."""
+    from types import SimpleNamespace
+    from app.engines import text_load
+    held, _calls = runner
+    held |= {"vega-dar-figures"}
+    monkeypatch.setattr(text_load, "selection", lambda: {
+        (URL, "vega-dar"): text_load.Choice("vega-dar-figures", True, "louvre embeds images")})
+    louvre = replace(_with(_collection(tmp_path, "louvre"), "vega-dar", "all"),
+                     codex=SimpleNamespace(space=SimpleNamespace(figures=SimpleNamespace())))
+    gone = worker_publish._sweep_unheld_embedders([louvre])
+    assert "vega-dar" in gone and "vega-dar-figures" in held

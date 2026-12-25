@@ -57,7 +57,7 @@ def _embed_mode(collection) -> dict[str, Any]:
 def _encoder(collection) -> dict[str, Any]:
     from app.engines import collections as collections_mod
     try:
-        r = collections_mod.recipe_for(collection)
+        r = collections_mod.file_recipe_for(collection)
     except collections_mod.NoEncoder as e:
         return {"encoder": _v(None, FILES, note=str(e))}
     return {"encoder.url": _v(r.url, FILES), "encoder.api": _v(r.api, FILES),

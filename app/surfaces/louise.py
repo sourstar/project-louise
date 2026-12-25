@@ -212,7 +212,7 @@ def cmd_create_step(a) -> int:
         print(f"member: {member} — from {src}", file=sys.stderr)
     # her encoder is her source's: the same space, the same [encoder]
     source = collections_mod.by_name(a.step_of)
-    emb = collections_mod.recipe_for(source) if source is not None else None
+    emb = collections_mod.file_recipe_for(source) if source is not None else None
     held = held_file._write_held_file(root, created, emb.url if emb else None, None,
                             api=emb.api if emb else "openai",
                             embed_model=emb.model if emb else None,

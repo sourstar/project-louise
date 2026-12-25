@@ -1260,6 +1260,11 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
         _server, _model = _who(recipe, query)
         _main = _model[:-len(gate_twin.SUFFIX)] if gate_twin.is_twin(_model) else _model
         _last_stated[(_server, _main, role)] = stated.run_id      # the twin states the main load's run
+        try:
+            from . import model_load as _ml
+            runs_mod.record_load(_ml.server_of(_server), _main, stated.run_id)
+        except Exception as e:   # noqa: BLE001 — a record unwritten keeps the text-only load
+            log.warning("%s: the gated load's run could not be recorded: %s", name, e)
         _stopping(stop, name)
         if key is None:
             from ..bundles import keys as node_keys

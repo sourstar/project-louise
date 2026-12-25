@@ -109,7 +109,7 @@ def resolve_embed_model_hash(recipe=None) -> tuple[str, bool]:
 
 def gather_components(collection=None) -> SpaceComponents:
     from . import collections as collections_mod
-    recipe = collections_mod.recipe_for(collection)      # NoEncoder when it names none
+    recipe = collections_mod.file_recipe_for(collection)      # NoEncoder when it names none
     model_hash, weak = resolve_embed_model_hash(recipe)
     if recipe.query_url:
         # bi-encoder pair (MedCPT): the query side is a DIFFERENT model, so
