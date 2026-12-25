@@ -1,7 +1,7 @@
 # What the web GUI does, and whether the API offers it
 
 AUDIT (2026-12-25, operator: "yes, start with the audit"), read from the code
-at 7f0d407e; nothing run on the node, nothing built. It is the first step of
+at 7f0d407e; nothing run on the node. The counts are of that commit; §4's first defect is fixed since. It is the first step of
 `client-interfaces.md`: the whole GUI in React, a strict client of the API.
 
 ## 1. The finding
@@ -82,7 +82,7 @@ client-interfaces.md §2.
 | Grow: declare it | `/grow/run`, `/grow/read` | MOVE | `slices` through `--set`; none sets `profile` or `extras` |
 | Rescan; clear a stage | `/discover`, `/reset` | MOVE | **none**; `/api/discover` and `/api/reset` act on the default collection only |
 | Remove: forget, or retire | `/remove` | MOVE | `hold collection forget`; **none** retires |
-| Reads the terms, acknowledges them | `/terms`; `/ack` | MOVE; REPLACE | `hold collection ack`; §4 |
+| Reads the terms, acknowledges them | `/terms`; `/ack` | MOVE (`/ack` was REPLACE; fixed, §4) | `hold collection ack` |
 | Bundle out, its download, bundle in | `/bundle/export`, `/{job}`, `/bundle/import` | MOVE | none with an upload |
 | Create, create annotations, update claims, take an offer, follow a job, run mode | `/api/hold/…`, `/api/share/fetch`, `/api/encoders/suggest`, `/api/jobs/{id}`, `/api/control` | public already | |
 
@@ -133,10 +133,14 @@ After an action the Library reloads the whole page (26 reloads in
 
 ## 4. Found on the way
 
-1. **DEFECT, live: the Library's "acknowledge license…" can never succeed.**
-   The button shows the terms, then calls `/admin/library/{n}/ack`, which
-   always answers 400 and names the command line. The gate itself holds
-   (invariant 9): nothing is used unacknowledged. The page only cannot open it.
+1. **DEFECT, FIXED in the code 2026-12-25 (operator: "yes, fix the licence
+   button"): the Library's "acknowledge license…" could never succeed.** Its
+   route always answered 400 and named the command line. The button and
+   `hold collection ack` now record through one function (app/hold/ack.py).
+   The page shows every terms text whole (it cut them at 8,000 characters, and
+   showed one of a step-sister's two) and sends back the hash of what it
+   showed; another text is refused. An annotations card, which said "ack
+   needed" and offered nothing, has the button too. tests/test_library_ack.py.
 2. **Dead:** `/admin/library/new/create` (always 410) and
    `/admin/library/new/preview`: no page calls either.
 3. **`/ask/query`** (HTML): the page uses the relay instead; four scripts in

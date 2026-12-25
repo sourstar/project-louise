@@ -912,6 +912,9 @@ reader needs at the command line:
   and a step-sister's `LICENSE-TERMS-OWN` after it (her own licence, the
   ODbL 1.0; each checked against its own pin, one acknowledgement over
   both, *amended 2026-12-06*), and, on a terminal, waits for consent; `--yes` records without asking.
+  The Library's "acknowledge license…" is the same act (*amended
+  2026-12-25*): it shows every text whole and records the acknowledgement of
+  the text shown, by its hash, through the same function (app/hold/ack.py).
   The acknowledgement is written to the collection's state directory
   (§7.8). A yellow or red collection is not fetched, built, embedded,
   indexed, shared or searched until it exists: every such command exits

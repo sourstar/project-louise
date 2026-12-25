@@ -3568,31 +3568,59 @@ def archive_page(request: Request):
         "active": "archive", "cards": cards})
 
 
+def _codex_of(collection):
+    codex = getattr(collection, "codex", None)
+    if codex is None:
+        raise HTTPException(400, f"{collection.name} names no Codex: there are no terms to acknowledge")
+    return codex
+
+
 @admin_router.get("/library/{name}/terms")
 def collection_terms(name: str):
-    """The source's terms text, for the acknowledgement modal."""
-    from ..engines import licensing
-    collection = _collection_or_404(name)
-    path = licensing.terms_path_for(collection)
-    cls = licensing.license_class_for(collection)
-    if path is None:
-        return {"license_class": cls, "terms_text": None}
-    return {"license_class": cls, "terms_text": path.read_text(encoding="utf-8")[:8000]}
+    """The terms texts to read before acknowledging them, WHOLE, each checked
+    against the Codex's pin (app/hold/ack.py): one, or a step-sister's two.
+    `terms_sha256` names what was read; the acknowledgement sends it back.
+    409 where this copy lacks a text or holds another."""
+    from ..hold import ack, archive
+    from ..hold.codex import CodexError
+    collection = _held_or_404(name)
+    codex = _codex_of(collection)
+    try:
+        texts = ack.texts(archive.held_root(), name, codex)
+    except CodexError as e:
+        raise HTTPException(409, str(e)) from None
+    return {"license_class": codex.license.cls, "terms_sha256": codex.license.terms_sha256,
+            "texts": [{"member": m, "text": b.decode("utf-8", errors="replace")} for m, b in texts]}
+
+
+class AckBody(BaseModel):
+    #: the `terms_sha256` `/terms` gave with the texts the person read
+    terms_sha256: str
 
 
 @admin_router.post("/library/{name}/ack")
-def collection_ack(name: str):
-    """Every collection is run from its Codex, whose acknowledgement is
-    state/ack.json, recorded by `louise hold collection ack` after it
-    checks the terms against the Codex's pin (09 §9.13). This route once
-    wrote `license_ack` into a TOML the Codex loader never reads and
-    answered "ok" — the gate stayed shut while the page said it was open
-    (verification pass). It now only says where the ack is recorded."""
-    _collection_or_404(name)
-    raise HTTPException(
-        400, f"{name} is run from its Codex: record the acknowledgement with "
-             f"`louise hold collection ack {name}` — it checks the terms "
-             f"against the Codex's pin first")
+def collection_ack(name: str, body: AckBody):
+    """The Library's "acknowledge license…": `state/ack.json` recorded as
+    `louise hold collection ack` records it (app/hold/ack.py), of the terms
+    the page showed. 409, nothing written, where they are not the ones the
+    Codex pins. From 2026-09-13 to 2026-12-25 this only named the command,
+    so the button could never succeed."""
+    from ..engines import licensing
+    from ..hold import ack, archive
+    from ..hold.codex import CodexError
+    from ..node import node_create
+    collection = _held_or_404(name)
+    codex = _codex_of(collection)
+    try:
+        ack.record(archive.held_root(), name, codex, read=body.terms_sha256, now=node_create._utc_now())
+    except CodexError as e:
+        raise HTTPException(409, str(e)) from None
+    licensing.reset_peer_acks()          # this process's gates; the worker's reads again within 30 s
+    # the acknowledgement is recorded; the event is a courtesy
+    with contextlib.suppress(sqlite3.Error, db.NoManifest):
+        db.log_event(db.control(), "info", "control",
+                     f"licence terms of {name!r} acknowledged from the Library ({body.terms_sha256[:23]}…)")
+    return {"ok": True, "terms_sha256": body.terms_sha256}
 
 
 class BundleExportBody(BaseModel):

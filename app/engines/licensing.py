@@ -214,11 +214,11 @@ def require_ack(collection, *, use: str = "use", spec=None) -> None:
         path = _call(terms_path_for, collection, spec)
         if _codex_license(collection) is not None:
             # A Codex collection's acknowledgement is state/ack.json, and
-            # only `hold collection ack` records it — after checking the
-            # terms against the Codex's pin. The Library's button and
-            # `corpus add --ack-terms` write a TOML line its loader never
-            # reads (verification pass, 2026-09-13).
-            how = (f"Record it with: louise hold collection ack {collection.name}")
+            # app/hold/ack.py alone records it — `hold collection ack` and
+            # the Library's button — after checking the terms against the
+            # Codex's pin. A TOML line is never read for it.
+            how = (f"Record it with: louise hold collection ack {collection.name} "
+                   f"(or its Library card: Options › acknowledge license…)")
         else:
             how = f"Record it in collections/{collection.name}.toml from the Library."
         raise LicenseAckRequiredError(
