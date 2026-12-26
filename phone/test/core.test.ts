@@ -5,6 +5,7 @@ import { Node, type Answer, type Asked } from '../src/node.ts';
 import { nodeOf } from '../src/pair.ts';
 import { Guide, next, reach, tale, type Around, type Did, type Memory, type Near, type Tale } from '../src/guide.ts';
 import { Company } from '../src/company.ts';
+import { listeners, presence } from '../src/present.ts';
 import { Session, speaks } from '../src/session.ts';
 import { about, direction, heading, point, told, where } from '../src/place.ts';
 import { Reading } from '../src/reading.ts';
@@ -210,4 +211,29 @@ test('a recording of one\'s own voice is neither too short nor too long', () => 
   assert.equal(r.add(room, RATE, 1), true, 'a second and a half of silence, once four have passed');
   const s = new Recording(); s.add(tone(0.2, 20), RATE, 1); s.add(loud, RATE, 1); assert.equal(s.add(tone(1.6, 20), RATE, 1), true, 'a question has no least length');
   const long = new Recording(4, 15); long.add(room, RATE, 1); let n = 2; while (!long.add(loud, RATE, 1)) n++; assert.equal(n, 15);
+});
+
+test('who is there is said aloud, in any of the languages, and a question stays one', () => {
+  const p = (t: string, lang = 'de') => { const g = presence(t, lang); return g && `${g.kind} ${g.lang} ${g.names.join('+')}`.trim(); };
+  const yes: [string, string][] = [
+    ["It's me and Heike.", 'are en Heike'], ['Heike, Uschi and me', 'are en Heike+Uschi'], ['Anna and Jean-Paul are with us', 'join en Anna+Jean-Paul'], ["It’s only me now", 'are en'], ['Uschi got out.', 'left en Uschi'], ["I'm alone", 'are en'],
+    ['Ich und Heike', 'are de Heike'], ['Das sind Heike und ich.', 'are de Heike'], ['Tante Uschi ist jetzt bei mir', 'join de Tante Uschi'], ['Heike ist ausgestiegen', 'left de Heike'], ['Ich bin wieder allein.', 'are de'], ['Heike und Uschi sind dabei', 'join de Heike+Uschi'],
+    ['Siamo io e Heike', 'are it Heike'], ["Con me c'è Anna De Luca", 'join it Anna De Luca'], ['Heike è scesa', 'left it Heike'], ['Adesso sono da solo', 'are it'], ['Heike non è più con noi', 'left it Heike'], ['Io, Heike e Marco', 'are it Heike+Marco'],
+    ['Moi et Heike', 'are fr Heike'], ['Heike est avec moi', 'join fr Heike'], ['Heike est descendue', 'left fr Heike'], ["Heike n'est plus là", 'left fr Heike'], ['Je suis toute seule', 'are fr'],
+    ['Somos Ana y yo', 'are es Ana'], ['Ana está conmigo', 'join es Ana'], ['Ana se ha bajado', 'left es Ana'], ['Estoy solo', 'are es'],
+    ['A Ana está comigo', 'join pt Ana'], ['O João saiu', 'left pt João'], ['Estou sozinha', 'are pt'], ['Heike is bij mij', 'join nl Heike'], ['Heike is uitgestapt', 'left nl Heike'], ['Heike en ik', 'are nl Heike'],
+    ['Heike jest ze mną', 'join pl Heike'], ['Anna wysiadła', 'left pl Anna'], ['Анна со мной', 'join ru Анна'], ['Я и Анна', 'are ru Анна'], ['Анна вышла', 'left ru Анна'], ['Ayşe yanımda', 'join tr Ayşe'], ['Ayşe indi', 'left tr Ayşe'],
+    ['ハイケと一緒です', 'join ja ハイケ'], ['花子が降りました', 'left ja 花子'], ['我和小明', 'are zh 小明'], ['小明下车了', 'left zh 小明'], ['من و مریم', 'are fa مریم'], ['مریم پیاده شد', 'left fa مریم'],
+  ];
+  for (const [t, want] of yes) assert.equal(p(t), want, t);
+  for (const t of ['Is Heike with me?', 'Who is with me', 'Wer ist bei mir', 'Meine Frau ist bei mir', 'My wife is with me', 'What happened here', 'The king is with us', 'Was ist das auf der rechten Seite', 'Chi è con me', 'Il re è con noi', 'Napoleon left Moscow in 1812', 'Tell me more', 'Heike', 'me', 'Qui est avec moi',
+    'I am with the band in 1812', 'Quién está conmigo', '谁和我在一起', '', 'Who lived with Goethe and me']) assert.equal(p(t), null, t);
+  assert.equal(listeners(['Heike', 'Uschi'], 'de'), 'Jetzt mit Ihnen: Heike, Uschi.'); assert.equal(listeners([], 'xx'), 'Now only you are listening.');
+
+  const c = new Company({ read: () => null, write: () => {} }, 'augusto', () => 1), here = () => c.shown.get().others.map(o => o.name).join();
+  c.heard({ speaker: null }); assert.equal(c.told('Siamo io, Heike e Marco', 'it', null), 'Ora con te: Heike, Marco.'); assert.equal(c.shown.get().unknown, false);
+  assert.equal(c.told('Napoleon left', 'en', null), null, 'nobody of that name is here: a question'); assert.equal(here(), 'Heike,Marco');
+  assert.equal(c.told('marco left', 'en', null), null); assert.equal(c.told('Marco left', 'en', null), 'With you now: Heike.');
+  c.told('Uschi is with us', 'en', null); assert.equal(c.told("It's me and Augusto", 'en', { companion: 'Uschi' }), 'With you now: Uschi.', 'she said it: she stays, and the reader always does');
+  assert.equal(c.told('Nur ich', 'de', { speaker: 'augusto' }), 'Jetzt hören nur Sie zu.'); assert.equal(here(), '');
 });

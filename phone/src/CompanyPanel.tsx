@@ -14,6 +14,7 @@ export function CompanyPanel({ company }: { company: Company }) {
       <Text style={S.text}>{others.length ? `With you: ${others.map(o => o.name).join(', ')}` : 'Only you are listening.'}</Text>
       {others.length > 0 && <View style={S.row}>{others.map(o => <Button key={o.name} says={`${o.name} left`} press={() => company.gone(o.name)} />)}</View>}
       {unknown && <Note>That was a voice Louise does not know. Is somebody with you?</Note>}
+      <Note>Or tap Speak and say it: “It's me and Heike”, “Uschi got out”.</Note>
       <View style={S.row}>
         <TextInput style={S.input} accessibilityLabel="Who is with you" placeholder="Who is with you?" placeholderTextColor="#7f909d" value={name} maxLength={40} onChangeText={setName} onSubmitEditing={add} />
         <Button says="Add" disabled={!name.trim()} press={add} />

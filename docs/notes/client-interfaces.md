@@ -342,6 +342,16 @@ and the compass value".
     them the phone: their name, a consent text of their own, the five sentences.
     While guided it is offered for each person said to be there; the guide waits
     meanwhile. "Forget Heike's voice" deletes it. 07 §7.4, "A COMPANION".
+  - **Said aloud** (operator, 2026-12-26: "start saying aloud who is with you";
+    `src/present.ts`). While guided, "It's me and Heike" (who there is), "Heike
+    is with us" (one more), "Uschi got out", "It's only me", by Speak or through
+    the car's assistant, in the 13 languages. It is answered aloud with who
+    listens now, so a name written wrong is heard. The whole sentence must be
+    one of the forms, with a name in it, and somebody who left must have been
+    there: anything else is a question. By pattern, on the phone, and not by the
+    node's model. Pros: at once, the same each time, no question lost to a
+    guess. Cons: other wordings are taken for questions, and so is "my wife".
+    A name the speech to text spells two ways is two people.
   - **NOT TRIED** with voices in a car: the node's threshold and margin are
     provisional (speechbrain-stt-and-speaker-id.md §3.3 item 8), the car's noise
     lowers a score, and a question under 1.5 s of speech is nobody's.
@@ -367,7 +377,7 @@ and the compass value".
     sources (its developer settings).
   - **NOT TRIED in a car.** Its rules are tested beside it (`CarTest.kt`,
     `gradlew :car:testDebugUnitTest`), not Android Auto's own screen.
-- **Not there yet:** saying aloud who is with you, the microphone with the screen locked, the car's
+- **Not there yet:** the microphone with the screen locked, the car's
   own microphone but through the assistant, a map in the car, models on the phone, the other pages.
 - **Packages:** Expo's own modules (audio, file system, location, secure store,
   task manager, build properties), safe-area-context, and the web interface's react-markdown

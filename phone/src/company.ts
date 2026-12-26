@@ -5,6 +5,7 @@
  *  (app/ask/speaker.py), and says whose a question was.
  *  A name decides what is told again, and nothing else. */
 import type { Level, Memory } from './guide.ts';
+import { listeners, presence } from './present.ts';
 import { Store } from './store.ts';
 
 type Told = Record<string, { level: Level; at: number }>;
@@ -64,6 +65,24 @@ export class Company implements Memory {
     if (companion) { this.join(companion, 'heard'); return; }
     if (name) { if (this.me && same(name, this.me)) this.show(); else this.join(spoken(name), 'heard'); }
     else if (name === null) this.show(true);
+  }
+  /** A sentence that says who is there: done, and what is said back. null: it is none. `by`: whose voice it
+   *  was, where it was not the reader's: whoever says "it's only me" is there themselves. */
+  told(text: string, lang: string, by: { speaker?: string | null; companion?: string } | null): string | null {
+    const p = presence(text, lang);
+    if (!p) return null;
+    const here = this.here();
+    if (p.kind === 'left') {
+      // of somebody who is not here it is no news of the car: "Napoleon left" is a question
+      if (!p.names.every(n => here.some(o => same(o.name, n)))) return null;
+      p.names.forEach(n => this.gone(n));
+    } else {
+      const voice = by?.companion ?? (by?.speaker && !(this.me && same(by.speaker, this.me)) ? spoken(by.speaker) : null);
+      if (p.kind === 'are') for (const o of here) if (![...p.names, voice ?? ''].some(n => same(n, o.name))) this.gone(o.name);
+      p.names.forEach(n => this.say(n));
+      this.show();
+    }
+    return listeners(this.here().map(o => o.name), p.lang);
   }
   gone(name: string): void { this.all.with = this.here().filter(o => !same(o.name, name)); this.save(); }
   forget(): void { this.all = { v: 2, told: {}, with: [] }; this.trip = {}; this.save(); }

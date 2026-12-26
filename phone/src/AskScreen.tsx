@@ -7,7 +7,7 @@ import { Guide } from './guide.ts';
 import { GuidePanel } from './GuidePanel.tsx';
 import { S } from './look.ts';
 import { Markdown } from './Markdown.tsx';
-import { Refused, type Node } from './node.ts';
+import { Refused, type Heard, type Node } from './node.ts';
 import { play, useMicrophone, usePlace } from './phone.ts';
 import { told } from './place.ts';
 import { PlacePanel } from './PlacePanel.tsx';
@@ -69,19 +69,26 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
 
   const [text, setText] = useState(''), [wrong, setWrong] = useState(''), [writing, setWriting] = useState(false);
   const ask = (question: string, how: { spoken?: boolean } = {}) => { setText(''); setWrong(''); void session.ask(question, how); };
-  /** The words said; null where they were a command. While guided, whose voice it was too. */
-  const written = async (wav: Uint8Array): Promise<string | null> => {
+  /** Something said aloud: while guided, who is there, taken and said back; else a question. */
+  const say = (words: string, by: Heard | null = null) => {
+    const back = guide.current?.shown.get().on ? company.told(words, locale().split('-')[0]!, by) : null;
+    if (back === null) { ask(words, { spoken: true }); return; }
+    setText(''); setWrong(''); session.stop(); reading.read(back);
+  };
+  const saying = useRef(say); saying.current = say;
+  /** The words said, and whose voice; null where they were a command. */
+  const written = async (wav: Uint8Array): Promise<{ words: string; by: Heard | null } | null> => {
     const h = guided ? await node.heard(wav).catch(() => null) : null;
     if (h) company.heard(h);
     if (h?.command === 'stop' || h?.command === 'wait') { guide.current?.hold(true); return null; }
     if (h?.command === 'resume') { guide.current?.hold(false); return null; }
-    if (h?.command === 'listen') return '';      // the name alone
-    return h?.text || node.transcribe(wav);      // not taken for a question there: written down as any
+    if (h?.command === 'listen') return { words: '', by: h };      // the name alone
+    return { words: h?.text || await node.transcribe(wav), by: h };      // not taken for a question there: written down as any
   };
   const { mic, toggle } = useMicrophone(r => {
     if (!r.heard) { setWrong('No speech was heard: tap Speak and say it again.'); return; }
     setWriting(true);
-    written(r.wav()).then(said => { if (said) ask(said, { spoken: true }); else if (said === '') setWrong('No speech was heard: tap Speak and say it again.'); },
+    written(r.wav()).then(said => { if (said?.words) say(said.words, said.by); else if (said) setWrong('No speech was heard: tap Speak and say it again.'); },
       (e: Error) => setWrong('The question was not written down: ' + e.message)).finally(() => setWriting(false));
   }, setWrong);
   const speak = () => {
@@ -114,7 +121,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
     };
     show();
     const gone = [guiding.shown.watch(show), session.shown.watch(show), car.pressed(p => {
-      if (p.command === 'ask') void session.ask(p.question, { spoken: true });
+      if (p.command === 'ask') saying.current(p.question);
       else if (p.command === 'next') guiding.skip();
       else if (p.command === 'more') guiding.further();
       else guiding.hold(p.command === 'hold');
@@ -152,7 +159,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
       {!giving && <View style={S.bar}>
         <TextInput style={S.input} multiline accessibilityLabel="Your question" placeholder={session.follows ? 'Ask more about it' : 'Ask Louise'} placeholderTextColor="#7f909d" value={text} onChangeText={setText} />
         {options?.voice.input.available && !text.trim() && <Button says={mic === 'off' ? 'Speak' : 'Done'} kind={mic === 'recording' ? 'recording' : 'primary'} disabled={writing} press={speak} />}
-        {busy ? <Button says="Stop" press={() => session.stop()} /> : !!text.trim() && <Button says="Ask" kind="primary" press={() => ask(text)} />}
+        {busy ? <Button says="Stop" press={() => session.stop()} /> : !!text.trim() && <Button says="Ask" kind="primary" press={() => (guided && company.told(text, locale().split('-')[0]!, null) !== null ? setText('') : ask(text))} />}
         {!busy && session.follows && !text.trim() && mic === 'off' && <Button says="New" label="Start a new conversation" press={() => { reading.stop(); session.forget(); }} />}
       </View>}
     </KeyboardAvoidingView>
