@@ -1,7 +1,9 @@
 # Gallica — the TEI set (TGB), what it holds and what a plugin must decide
 
 **Status: RESEARCHED 2026-12-26, nothing built.** Operator, 2026-12-26:
-"start from the TEI set". §6 holds the open question (the scans).
+"start from the TEI set"; the scans: "go with text only, each page linked to
+its scan" (§6, A). **STOPPED at the licence (§4): BnF's AI clause must be
+answered before any book archive is fetched.**
 
 ## 1. The origin form
 
@@ -13,19 +15,28 @@ the files: <https://transfert.bnf.fr/link/57372db1-8e1b-4761-bbbc-4f0e30c2e5eb>
 and asks for the file by its row; one session per folder, since tabs that
 share a session clash).
 
-The same books are offered in several groupings. Two were listed:
+The same books are offered in three groupings:
 
 | folder | files | size |
 |---|---|---|
 | `alphabet` (by author) | `a.tar` … `z.tar`, a `.json` beside each | ~40 GB |
 | `dewey` (by class) | `0.tar` … `9.tar`, a `.json` beside each | ~24 GB |
-| `siecles` (by century) | not listed: the server failed | ? |
+| **`siecles`** (by century; the one to take) | `16`, `17`, `19`, `unknown` as `.tar`, `18` as three `.zip`, a `.json` beside each | **~16 GB** |
 
 `TGB_metadata.csv` (dated 2018-04-23): 129,900 rows. 127,726 have a title and
 an ark, 125,524 a date, 105,192 an author; 2,174 have neither title nor ark.
-The archives are dated 2023-11/12. Whether a grouping is complete (the 24,708
-books with no author in `alphabet`, the size gap to `dewey`) is NOT checked: it
-is counted against the CSV before one is chosen.
+The archives are dated 2023-11/12.
+
+Counted from the `.json` indexes against the CSV (the archives themselves not
+opened; `dewey`'s indexes not fetched):
+
+| | entries | distinct books | CSV rows missing |
+|---|---|---|---|
+| `alphabet` | 112,449 | 105,253 | 24,708, every one without an author |
+| `siecles` | 126,270 | 126,270 | 3,699, every one without a date, 2,174 of them without an ark |
+
+`siecles` holds each book once and nearly all of them: it is the one to take.
+547 books are in `alphabet` only.
 
 Bigger, not taken: BnF Datalab's ~290,000 French monographs as plain OCR text,
 on request (datalab@bnf.fr), <https://api.bnf.fr/fr/node/222>.
@@ -64,25 +75,37 @@ of scans was found.
 
 ## 4. Licence
 
-BnF's files are under the "Conditions d'utilisation des contenus de Gallica":
-as search results report them, non-commercial reuse free with the source named,
-commercial reuse under a paid licence. gallica.bnf.fr answers 403 to this
-session, so the text has NOT been read. The plugin needs it byte-exact
-(`TERMS.txt`) and an acknowledgement before the first byte (invariant 9).
+Read 2026-12-26 from the operator's copy of BnF's "Conditions d'utilisation"
+(pasted text, not the page's bytes: `TERMS.txt` still needs the saved page).
+
+- Non-commercial reuse: free, the source named ("Source gallica.bnf.fr / BnF").
+  Commercial reuse: a paid licence.
+- Metadata: the Etalab open licence.
+- **AI: using Gallica's documents and data, "OCR notamment", in a project
+  whose object is processing by AI ("notamment la fouille de données") or
+  generative AI is free only "à des fins de recherche scientifique académique,
+  à but non lucratif". It is "payante pour les autres utilisations", under an
+  authorisation and a licence.** Contact: prestations.numeriques@bnf.fr.
+- Partner libraries' and third parties' documents have terms of their own.
+
+Louise embeds the text and gives it to a language model, so the clause reads on
+it, private use included. Whether it binds for public-domain works, or yields
+to the text-and-data-mining exceptions of EU and French law, is a lawyer's
+question and is not decided here. A third party's copy of the same OCR (Hugging
+Face, `PleIAs/French-PD-Books`) does not settle it.
 
 ## 5. Before a plugin is written
 
-1. The terms, saved from a browser by the operator.
-2. A grouping chosen by counting it against the CSV; duplicates and the 2,174
-   rows with no ark explained.
+1. BnF's authorisation, or the operator's statement that the use is academic
+   non-profit research (§4); then the terms page saved as a file.
+2. `siecles` checked against its own indexes once fetched.
 3. A drawn sample across centuries: OCR quality, share of books not worth
    embedding, tokens, and from them the embedding time.
-4. §6 decided: a record's fields are fixed for the collection's life.
 
-## 6. The question: the scans
+## 6. The scans — DECIDED: A (operator, 2026-12-26)
 
 | choice | pros | cons |
 |---|---|---|
-| **A. Text, each page linked to its scan** (recommended) | starts from one ~40 GB download; the reader reaches the original page | no picture searchable; the scan needs BnF online |
+| **A. Text, each page linked to its scan** (chosen) | starts from one ~16 GB download; the reader reaches the original page | no picture searchable; the scan needs BnF online |
 | B. A, and the scans of a chosen subset held | figures searchable and offline for that subset | a selection rule to write; a new figure path; days to weeks of fetching |
 | C. Every scan held | the whole original | ~210 days and ~3.3 TB at half size |
