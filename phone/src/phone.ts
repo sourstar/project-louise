@@ -1,5 +1,5 @@
 /** What the phone itself gives: the key kept, the microphone, the loudspeaker, the place. */
-import { createAudioPlayer, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioStream } from 'expo-audio';
+import { createAudioPlayer, getRecordingPermissionsAsync, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioStream } from 'expo-audio';
 import { fetch } from 'expo/fetch';
 import { File, Paths } from 'expo-file-system';
 import * as Location from 'expo-location';
@@ -7,6 +7,7 @@ import * as SecureStore from 'expo-secure-store';
 import * as Tasks from 'expo-task-manager';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, PermissionsAndroid } from 'react-native';
+import { car } from './car.ts';
 import type { Fetch } from './node.ts';
 import { heading, type Heading, type Position } from './place.ts';
 import type { Play } from './reading.ts';
@@ -47,9 +48,9 @@ export const play: Play = async (sound, stop) => {
 // ---- the microphone ------------------------------------------------------------------
 export type Mic = 'off' | 'connecting' | 'recording';
 /** Tapped, it records one question and gives it to `done`; tapped again, it ends there. */
-export function useMicrophone(done: (r: Recording) => void, failed: (why: string) => void, make = () => new Recording()): { mic: Mic; toggle: () => Promise<void> } {
+export function useMicrophone(done: (r: Recording) => void, failed: (why: string) => void, make = () => new Recording(), open = () => {}): { mic: Mic; toggle: () => Promise<void> } {
   const [mic, setMic] = useState<Mic>('off');
-  const now = useRef<Recording | null>(null), busy = useRef(false);
+  const now = useRef<Recording | null>(null), busy = useRef(false), awake = useRef(false);
   const end = () => {
     const r = now.current;
     now.current = null; setMic('off');
@@ -61,7 +62,7 @@ export function useMicrophone(done: (r: Recording) => void, failed: (why: string
     const r = now.current;
     if (!r) return;
     const over = r.add(b.data, b.sampleRate, b.channels);
-    if (r.awake) setMic('recording');
+    if (r.awake && !awake.current) { awake.current = true; setMic('recording'); open(); }
     if (over) latest.current();
   } });
   const toggle = async () => {
@@ -69,10 +70,10 @@ export function useMicrophone(done: (r: Recording) => void, failed: (why: string
     if (now.current) { end(); return; }
     busy.current = true;
     try {
-      const given = await requestRecordingPermissionsAsync();
+      const given = await getRecordingPermissionsAsync().then(g => (g.granted ? g : requestRecordingPermissionsAsync()));
       if (!given.granted) { failed('The microphone is not allowed: allow it for Louise in the phone\'s settings.'); return; }
-      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-      now.current = make(); setMic('connecting');
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, shouldPlayInBackground: guiding });
+      now.current = make(); awake.current = false; setMic('connecting');
       await stream.start();
     } catch (e) {
       now.current = null; setMic('off');
@@ -98,11 +99,12 @@ Tasks.defineTask<{ locations: Location.LocationObject[] }>(GUIDE, async ({ data 
 });
 
 const NOWHERE: Place = { position: null, heading: null, why: '' };
-/** Followed while `on` and the app is in front; while `guided`, with the screen locked too, each position given to it. */
-export function usePlace(on: boolean, guided: ((p: Position, h: Heading | null) => void) | null = null): Place {
+/** Followed while `on` and the app is in front; while `guided`, with the screen locked too, each position given to it.
+ *  `hears`: then a question may be asked on the locked screen too. */
+export function usePlace(on: boolean, guided: ((p: Position, h: Heading | null) => void) | null = null, hears = false): Place {
   const [place, setPlace] = useState(NOWHERE), [front, setFront] = useState(AppState.currentState !== 'background');
   useEffect(() => { const s = AppState.addEventListener('change', to => setFront(to === 'active')); return () => s.remove(); }, []);
-  const tell = useRef(guided); tell.current = guided;
+  const tell = useRef(guided), ears = useRef(hears); tell.current = guided; ears.current = hears;
   const locked = !!guided, runs = on && (front || locked);
   useEffect(() => {
     if (!on) { setPlace(NOWHERE); return; }
@@ -131,6 +133,8 @@ export function usePlace(on: boolean, guided: ((p: Position, h: Heading | null) 
             await Location.startLocationUpdatesAsync(GUIDE, { ...often, foregroundService: { notificationTitle: 'Louise is your guide',
               notificationBody: 'It follows where you are to tell of the places around you. Open Louise to end it.', killServiceOnDestroy: true } });
             hold({ remove: () => { if (followed === at) { followed = null; guiding = false; void Location.stopLocationUpdatesAsync(GUIDE).catch(() => {}); } } });
+            // the app is in front here, as Android asks of a microphone used later; refused, the open app is asked
+            if (ears.current && !gone && (await requestRecordingPermissionsAsync()).granted && !gone) { car.ear(true); hold({ remove: () => car.ear(false) }); }
           }
         }
       } catch (e) { say({ why: 'The position could not be read: ' + (e instanceof Error ? e.message : String(e)) }); }

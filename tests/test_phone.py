@@ -76,14 +76,20 @@ def test_what_the_car_shows_goes_to_the_car_alone():
     Media3 is in the app. Its behaviour is tested beside it (gradle, CarTest)."""
     car = PHONE / "modules/car/android"
     kotlin = {f.name: f.read_text(encoding="utf-8") for f in (car / "src/main").rglob("*.kt")}
-    assert set(kotlin) == {"Car.kt", "CarModule.kt", "CarService.kt", "GuidePlayer.kt", "MapPicture.kt"}
+    assert set(kotlin) == {"Car.kt", "CarModule.kt", "CarService.kt", "GuidePlayer.kt", "EarService.kt", "Awake.kt", "MapPicture.kt"}
     assert "if (!allowed(controller.packageName, controller.isTrusted)) MediaSession.ConnectionResult.reject()" in kotlin["CarService.kt"]
     for name, text in kotlin.items():
         assert not re.search(r"\bLog\.|println|java\.net|okhttp|https?://", text), name
     # what may be pressed there is what the app hears
-    said = set(re.findall(r'(?:Car\.press|pressed)\((?:if \(playWhenReady\) )?"(\w+)"', kotlin["CarService.kt"] + kotlin["GuidePlayer.kt"])) | {"hold"}
+    said = set(re.findall(r'(?:Car\.press|pressed)\((?:if \(playWhenReady\) )?"(\w+)"', kotlin["CarService.kt"] + kotlin["GuidePlayer.kt"] + kotlin["EarService.kt"])) | {"hold"}
     typed = re.search(r"command: ([^;]+);", (PHONE / "src/car.ts").read_text(encoding="utf-8")).group(1)
-    assert said == set(re.findall(r"'(\w+)'", typed)) == {"go", "hold", "next", "more", "ask"}
+    assert said == set(re.findall(r"'(\w+)'", typed)) == {"go", "hold", "next", "more", "ask", "speak"}
+    # the locked screen's service is this app's alone, holds no sound, and is there only with the guide
+    manifest = (car / "src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+    assert 'android:name=".EarService" android:exported="false" android:foregroundServiceType="microphone"' in manifest
+    assert not any(re.search(r"AudioRecord|MediaRecorder", t) for t in kotlin.values())
+    phone = (PHONE / "src/phone.ts").read_text(encoding="utf-8")
+    assert phone.count("car.ear(true)") == phone.count("remove: () => car.ear(false)") == 1
     ours = set(re.findall(r"androidx\.media3:[\w-]+:([\d.]+)", (car / "build.gradle").read_text(encoding="utf-8")))
     assert len(ours) == 1
     theirs = PHONE / "node_modules/expo-audio/android/build.gradle"

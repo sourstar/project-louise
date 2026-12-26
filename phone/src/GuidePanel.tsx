@@ -26,7 +26,7 @@ export function GuidePanel({ guide, company, start, stop }: { guide: Guide; comp
         <Button says="End the guide" press={stop} />
       </View>
       <CompanyPanel company={company} />
-      <Note>It tells of the places around you as you move, with the screen locked too: Android shows a notification while it follows you. Ask at any time; it goes on afterwards. In the car, Android Auto shows it among the media apps. Where you are goes to your node, and nobody else.</Note>
+      <Note>It tells of the places around you as you move, with the screen locked too: Android shows a notification while it follows you. Ask at any time; it goes on afterwards. On the locked screen, press Ask in Louise’s notification and speak after the tone: anyone holding the phone can, until you end the guide. In the car, Android Auto shows it among the media apps. Where you are goes to your node, and nobody else.</Note>
     </Panel>
   );
 }

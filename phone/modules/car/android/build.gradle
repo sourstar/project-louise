@@ -19,6 +19,8 @@ dependencies {
   // the version expo-audio brings: one Media3 in the app
   implementation "androidx.media3:media3-session:1.9.1"
   implementation "androidx.media3:media3-common:1.9.1"
+  // its headless task (Awake.kt); the version is the app's
+  implementation 'com.facebook.react:react-android'
   testImplementation 'junit:junit:4.13.2'
   testImplementation "org.robolectric:robolectric:4.16"
 }

@@ -295,7 +295,7 @@ and the compass value".
   - **The screen locked.** Android stops a locked app's timers, not its positions
     under a foreground service with a notification (expo-task-manager, named in
     §6's decision; no "all the time" permission): the guide takes every step when
-    a position comes. Asking by voice still needs the app open.
+    a position comes. Asking by voice there: below.
   - **What was told** is a file on the phone (`told.json`): it says where the
     reader has been, so it is in no backup, is not sent, and can be forgotten
     there. §6 keeps this on the node, for several listeners: that comes with them.
@@ -410,7 +410,29 @@ and the compass value".
     sources (its developer settings).
   - **NOT TRIED in a car.** Its rules are tested beside it (`CarTest.kt`,
     `gradlew :car:testDebugUnitTest`), not Android Auto's own screen.
-- **Not there yet:** the microphone with the screen locked, the car's
+- **Asking with the screen locked** (operator, 2026-12-26: "start the microphone
+  with the screen locked while we wait"). While the guide is on, a notification on
+  the locked screen has one button, "Ask", and the car's screen the same.
+  - **Android's rule** (its foreground service types): a locked app hears silence,
+    but under a service of the `microphone` kind begun while the app was open. So
+    it begins with the guide (`EarService.kt`) and ends with it; it holds no
+    microphone itself. That is opened by the button, for one question, by the same
+    code as "Speak". The permission refused, the guide goes on without the button.
+  - **What the screen would say is a tone** (`ear.ts`): speak now, heard, it did
+    not work. The first is left out of the recording (0.5 s).
+  - **Until it is answered** (5 minutes at most) the phone does not sleep and the
+    app's timers run, by React Native's "headless task" (`Awake.kt`): a lost
+    connection is opened again.
+  - Pros: no word is listened for, so nothing is heard that was not asked for, and
+    the battery is not spent on it. Cons: a button is pressed; two notifications
+    stand while the guide is on (Expo's for the positions is its own); whoever
+    holds the locked phone can ask, as its reader, until the guide ends.
+  - Not made: a wake word ("Louise, …") on the phone, which would keep the
+    microphone open for the whole drive; an earphone's button, which Android gives
+    as play and pause.
+  - **NOT TRIED on a phone:** the button, the tones over a car's Bluetooth, the
+    timers with the screen off.
+- **Not there yet:** the car's
   own microphone but through the assistant, models on the phone, the other pages.
 - **Packages:** Expo's own modules (audio, file system, location, secure store,
   task manager, build properties), safe-area-context, and the web interface's react-markdown

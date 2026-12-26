@@ -11,6 +11,7 @@ import { Session, speaks } from '../src/session.ts';
 import { about, direction, heading, point, told, where } from '../src/place.ts';
 import { Reading } from '../src/reading.ts';
 import { RATE, Recording } from '../src/recording.ts';
+import { Ear } from '../src/ear.ts';
 import { cut } from '../src/sentences.ts';
 
 const stream = (...parts: (string | Uint8Array)[]) => new ReadableStream<Uint8Array>({ start(c) { for (const p of parts) c.enqueue(typeof p === 'string' ? new TextEncoder().encode(p) : p); c.close(); } });
@@ -84,6 +85,23 @@ test('a recording waits for the car, ends after a silence, and is the WAV the no
   const v = new DataView(r.wav().buffer);
   assert.equal(v.getUint32(24, true), 16000); assert.equal(v.getUint32(40, true), 6.5 * 2 * RATE); assert.equal(v.byteLength, 44 + 13 * RATE);
   const other = new Recording(); other.add(tone(1, 9000, 48000, 2), 48000, 2); assert.equal(other.seconds, 1);
+});
+
+test('the tone that says speak is not the question', () => {
+  const r = new Recording(undefined, undefined, 0.5);
+  assert.equal(r.add(tone(2, 0), RATE, 1), false);
+  r.add(tone(.3, 9000), RATE, 1); r.add(tone(.2, 9000), RATE, 1);
+  assert.deepEqual([r.awake, r.heard, r.seconds], [true, false, 2]);
+  r.add(tone(1, 40), RATE, 1); r.add(tone(1, 9000), RATE, 1); assert.deepEqual([r.heard, r.seconds], [true, 4]);
+});
+
+test('asked on a locked screen, it is said by tones, and the phone sleeps once it is answered', () => {
+  const did: string[] = []; let now = 1000;
+  const ear = new Ear({ tone: t => did.push(t), awake: on => did.push(on ? 'awake' : 'asleep'), now: () => now });
+  ear.tone('failed'); ear.rest(false); assert.deepEqual(did, [], 'asked on the screen: nothing');
+  ear.begin(); ear.rest(false); ear.tone('speak');
+  now += 60_000; ear.rest(true); now += 4_000; ear.rest(false); assert.deepEqual(did, ['awake', 'speak'], 'between two steps');
+  now += 2_000; ear.rest(false); ear.rest(false); ear.tone('failed'); assert.deepEqual(did, ['awake', 'speak', 'asleep']);
 });
 
 test('the place and the compass in words', () => {

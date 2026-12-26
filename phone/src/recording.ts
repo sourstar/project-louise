@@ -6,11 +6,13 @@ const SILENCE_S = 1.5, MAX_S = 60, NOTHING_S = 8;
 /** Louder than this over the quietest heard so far counts as a voice. */
 const OVER_NOISE = 3, FLOOR = 0.006;
 
-/** `min`, `max`: seconds it does not end before, nor go on after. */
+/** `min`, `max`: seconds it does not end before, nor go on after. `deaf`: seconds left out once the
+ *  microphone gives sound, for the tone that says "speak". */
 export class Recording {
   private readonly min: number;
   private readonly max: number;
-  constructor(min = 0, max = MAX_S) { this.min = min; this.max = max; }
+  private deaf: number;
+  constructor(min = 0, max = MAX_S, deaf = 0) { this.min = min; this.max = max; this.deaf = deaf; }
   private readonly parts: Int16Array[] = [];
   private length = 0;
   private noise = Infinity;
@@ -35,6 +37,7 @@ export class Recording {
     }
     if (!n) return false;
     this.awake ||= sum > 0;
+    if (this.awake && this.deaf > 1e-6) { this.deaf -= n / RATE; return false; }
     this.parts.push(out); this.length += n;
     const seconds = n / RATE, level = Math.sqrt(sum / n) / 32768;
     if (this.awake && level > 0) this.noise = Math.min(this.noise, level);

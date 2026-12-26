@@ -11,7 +11,9 @@ object Car {
   /** The map of what is around, a picture; null while there is none. */
   var map: ByteArray? = null
     private set
-  /** The app's ear: go, hold, next, more, ask (with its question). Null while the app is not open. */
+  /** Whether the microphone may be opened with the screen locked: EarService is in the foreground. */
+  var hears = false
+  /** The app's ear: go, hold, next, more, ask (with its question), speak (the microphone). Null while the app is not open. */
   var app: ((command: String, question: String) -> Unit)? = null
   /** The car's player, while a car is connected. */
   var player: GuidePlayer? = null

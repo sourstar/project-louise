@@ -1,5 +1,7 @@
 package org.louise.car
 
+import android.app.Notification
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Looper
@@ -100,8 +102,45 @@ class CarTest {
     Car.show(Car.Shown("telling", "Marienplatz", ""))
     assertEquals(SessionResult.RESULT_SUCCESS, more())
     assertEquals(listOf("more"), heard)
+    fun ask() = library.onCustomCommand(session, car, CarService.ASK, Bundle.EMPTY).get().resultCode
+    assertEquals("the phone would hear silence", SessionError.ERROR_INVALID_STATE, ask())
+    Car.hears = true
+    assertEquals(SessionResult.RESULT_SUCCESS, ask())
+    assertEquals(listOf("more", "speak"), heard)
+    Car.hears = false
     made.destroy()
     assertNull(Car.player)
+  }
+
+  @Test fun `the locked screen has one button, that asks while the guide is on`() {
+    val made = Robolectric.buildService(EarService::class.java).create()
+    fun send(action: String?) = made.get().onStartCommand(Intent(made.get(), EarService::class.java).setAction(action), 0, 1)
+    send(EarService.ASK)
+    assertTrue("left by an app that ended", shadowOf(made.get()).isStoppedBySelf)
+    Car.show(Car.Shown("telling", "Marienplatz", "90 m"))
+    send(null)
+    assertTrue(Car.hears)
+    val seen = shadowOf(made.get()).lastForegroundNotification
+    assertEquals(Notification.VISIBILITY_PUBLIC, seen.visibility)
+    assertEquals(listOf("Ask"), seen.actions.map { it.title })
+    assertFalse("where the reader is, on a locked screen", seen.extras.toString().contains("Marienplatz"))
+    assertEquals(EarService.ASK, shadowOf(seen.actions[0].actionIntent).savedIntent.action)
+    send(EarService.ASK)
+    assertEquals(listOf("speak"), heard)
+    made.destroy()
+    assertFalse(Car.hears)
+  }
+
+  @Test fun `the phone sleeps again, by itself at the latest`() {
+    val app = org.robolectric.RuntimeEnvironment.getApplication()
+    Awake.on(app)
+    val lock = org.robolectric.shadows.ShadowPowerManager.getLatestWakeLock()
+    assertTrue(lock.isHeld)
+    Awake.off(app)
+    assertFalse(lock.isHeld)
+    Awake.on(app); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(Awake.LONGEST + 1))
+    assertFalse(org.robolectric.shadows.ShadowPowerManager.getLatestWakeLock().isHeld)
+    Awake.off(app)
   }
 
   @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun `the map is the picture of what is told, and goes with the guide`() {

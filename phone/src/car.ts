@@ -2,11 +2,16 @@
 import { requireOptionalNativeModule } from 'expo';
 import type { Drawing } from './map.ts';
 
-export interface Pressed { command: 'go' | 'hold' | 'next' | 'more' | 'ask'; question: string }
+/** What a locked screen cannot show. */
+export type Tone = 'speak' | 'heard' | 'failed';
+export interface Pressed { command: 'go' | 'hold' | 'next' | 'more' | 'ask' | 'speak'; question: string }
 interface Native {
   show(state: 'off' | 'held' | 'telling', title: string, says: string): void;
   connected(): boolean;
   map(drawing: string | null): void;
+  ear(open: boolean): void;
+  awake(on: boolean): void;
+  tone(name: Tone): void;
   addListener(event: 'command', heard: (p: Pressed) => void): { remove(): void };
 }
 const native = requireOptionalNativeModule<Native>('LouiseCar');
@@ -22,5 +27,10 @@ export const car = {
     const now = d ? JSON.stringify(d) : '';
     if (now !== drawn) { drawn = now; native?.map(now || null); }
   },
+  /** The microphone may be opened with the screen locked, from now on or no longer (EarService.kt). */
+  ear: (open: boolean): void => native?.ear(open),
+  /** While a question is answered the phone does not sleep, and the app's timers run (Awake.kt). */
+  awake: (on: boolean): void => native?.awake(on),
+  tone: (name: Tone): void => native?.tone(name),
   pressed(heard: (p: Pressed) => void): () => void { const s = native?.addListener('command', heard); return () => s?.remove(); },
 };

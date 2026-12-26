@@ -3,6 +3,7 @@ import { KeyboardAvoidingView, Linking, Pressable, ScrollView, Text, TextInput, 
 import type { Hit, Options } from '../../gui/src/types';
 import { car } from './car.ts';
 import { Company } from './company.ts';
+import { Ear } from './ear.ts';
 import { Guide } from './guide.ts';
 import { GuidePanel } from './GuidePanel.tsx';
 import { S } from './look.ts';
@@ -13,6 +14,7 @@ import { play, useMicrophone, usePlace } from './phone.ts';
 import { told } from './place.ts';
 import { PlacePanel } from './PlacePanel.tsx';
 import { Reading } from './reading.ts';
+import { Recording } from './recording.ts';
 import { Session, type Where } from './session.ts';
 import { useStore } from './store.ts';
 import { toldFile } from './told.ts';
@@ -33,15 +35,20 @@ function Source({ hit, label }: { hit: Hit; label: string }) {
   );
 }
 
+/** The tone that says "speak" is not the question. */
+const TONE_S = 0.5;
 const WHERE_MS = 5000, GUIDE_PLACES = 40;
 const locale = () => Intl.DateTimeFormat().resolvedOptions().locale;
 const PHASE = { none: '', searching: 'Searching…', answering: 'Writing the answer…', done: '', stopped: 'Stopped.' };
 
 export function AskScreen({ node, title, me, leave }: { node: Node; title: string; me: string | null; leave: () => void }) {
   const [voice, setVoice] = useState<{ speaking: boolean; failed?: string }>({ speaking: false });
-  const reading = useMemo(() => new Reading(node, play, setVoice), [node]);
-  const [here, setHere] = useState(false), [guided, setGuided] = useState(false), company = useMemo(() => new Company(toldFile, me), [me]), [giving, setGiving] = useState(false), waits = useRef(false), { others } = useStore(company.shown), guide = useRef<Guide | null>(null), map = useRef<CarMap | null>(null);
-  const place = usePlace(here || guided, guided ? (p, h) => { guide.current?.at(p, h); map.current?.at(p, h); } : null), [lost, setLost] = useState('');
+  const ear = useMemo(() => new Ear(car), []);
+  useEffect(() => () => ear.end(), [ear]);
+  const reading = useMemo(() => new Reading(node, play, v => { setVoice(v); if (v.failed) ear.tone('failed'); }), [node, ear]);
+  const [options, setOptions] = useState<Options | null>(null);
+  const [here, setHere] = useState(false), [guided, setGuided] = useState(false), company = useMemo(() => new Company(toldFile, me), [me]), [giving, setGiving] = useState(false), waits = useRef(false), atWork = useRef<() => boolean>(() => false), { others } = useStore(company.shown), guide = useRef<Guide | null>(null), map = useRef<CarMap | null>(null);
+  const place = usePlace(here || guided, guided ? (p, h) => { ear.rest(atWork.current()); guide.current?.at(p, h); map.current?.at(p, h); } : null, options?.voice.input.available ?? true), [lost, setLost] = useState('');
   const now = useRef({ here: here || guided, place }); now.current = { here: here || guided, place };
   const session = useMemo(() => {
     const where: Where = async stop => {
@@ -64,12 +71,12 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
   }, [node, reading]);
   useEffect(() => () => session.stop(), [session]);
   const s = useStore(session.shown);
-  const [options, setOptions] = useState<Options | null>(null);
   useEffect(() => { node.options().then(setOptions, () => {}); }, [node]);
   const label = (name: string) => options?.collections.find(c => c.name === name)?.label ?? name;
 
   const [text, setText] = useState(''), [wrong, setWrong] = useState(''), [writing, setWriting] = useState(false);
-  const ask = (question: string, how: { spoken?: boolean } = {}) => { setText(''); setWrong(''); void session.ask(question, how); };
+  const ask = (question: string, how: { spoken?: boolean } = {}) => { setText(''); setWrong(''); void session.ask(question, how).then(did => { if (did === 'failed' || did === 'nothing') ear.tone('failed'); }); };
+  const missed = (why: string) => { setWrong(why); ear.tone('failed'); };
   /** Something said aloud: while guided, who is there, taken and said back; else a question. */
   const say = (words: string, by: Heard | null = null) => {
     const back = guide.current?.shown.get().on ? company.told(words, locale().split('-')[0]!, by) : null;
@@ -87,16 +94,22 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
     return { words: h?.text || await node.transcribe(wav), by: h };      // not taken for a question there: written down as any
   };
   const { mic, toggle } = useMicrophone(r => {
-    if (!r.heard) { setWrong('No speech was heard: tap Speak and say it again.'); return; }
+    if (!r.heard) { missed('No speech was heard: tap Speak and say it again.'); return; }
+    ear.tone('heard');
     setWriting(true);
-    written(r.wav()).then(said => { if (said?.words) say(said.words, said.by); else if (said) setWrong('No speech was heard: tap Speak and say it again.'); },
-      (e: Error) => setWrong('The question was not written down: ' + e.message)).finally(() => setWriting(false));
-  }, setWrong);
-  const speak = () => {
+    written(r.wav()).then(said => { if (said?.words) say(said.words, said.by); else if (said) missed('No speech was heard: tap Speak and say it again.'); },
+      (e: Error) => missed('The question was not written down: ' + e.message)).finally(() => setWriting(false));
+  }, missed, () => new Recording(undefined, undefined, ear.on ? TONE_S : 0), () => ear.tone('speak'));
+  const speak = (unseen = false) => {
+    if (unseen) {
+      if (giving || writing) { car.tone('failed'); return; }
+      if (mic === 'off') ear.begin();
+    } else ear.end();
     if (mic === 'off') { session.stop(); void node.listening(); }       // the answer being read would be recorded
     setWrong('');
     void toggle();
   };
+  const speaking = useRef(speak); speaking.current = speak;
   const busy = s.phase === 'searching' || s.phase === 'answering';
   const recording = useRef(false); recording.current = mic !== 'off' || writing || giving;
   const guiding = useMemo(() => new Guide({
@@ -104,8 +117,9 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
     tell: tale => session.tell(tale, locale().split('-')[0]!),
     stop: () => { reading.stop(); session.stop(); }, memory: company,
     // read where it is, not as last drawn: a locked screen is not drawn
-    busy: () => recording.current || reading.speaking || ['searching', 'answering'].includes(session.shown.get().phase),
+    busy: () => atWork.current(),
   }), [node, session, reading, company]);
+  atWork.current = () => recording.current || reading.speaking || ['searching', 'answering'].includes(session.shown.get().phase);
   guide.current = guiding;
   /** A voice is being given: nothing is read aloud over it, and a guide goes on afterwards. */
   const give = (on: boolean) => {
@@ -129,6 +143,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
     show();
     const gone = [guiding.shown.watch(show), session.shown.watch(show), car.pressed(p => {
       if (p.command === 'ask') saying.current(p.question);
+      else if (p.command === 'speak') speaking.current(true);
       else if (p.command === 'next') guiding.skip();
       else if (p.command === 'more') guiding.further();
       else guiding.hold(p.command === 'hold');
@@ -165,7 +180,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
       </ScrollView>
       {!giving && <View style={S.bar}>
         <TextInput style={S.input} multiline accessibilityLabel="Your question" placeholder={session.follows ? 'Ask more about it' : 'Ask Louise'} placeholderTextColor="#7f909d" value={text} onChangeText={setText} />
-        {options?.voice.input.available && !text.trim() && <Button says={mic === 'off' ? 'Speak' : 'Done'} kind={mic === 'recording' ? 'recording' : 'primary'} disabled={writing} press={speak} />}
+        {options?.voice.input.available && !text.trim() && <Button says={mic === 'off' ? 'Speak' : 'Done'} kind={mic === 'recording' ? 'recording' : 'primary'} disabled={writing} press={() => speak()} />}
         {busy ? <Button says="Stop" press={() => session.stop()} /> : !!text.trim() && <Button says="Ask" kind="primary" press={() => (guided && company.told(text, locale().split('-')[0]!, null) !== null ? setText('') : ask(text))} />}
         {!busy && session.follows && !text.trim() && mic === 'off' && <Button says="New" label="Start a new conversation" press={() => { reading.stop(); session.forget(); }} />}
       </View>}

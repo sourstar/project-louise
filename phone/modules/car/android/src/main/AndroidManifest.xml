@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
   <application>
+    <service android:name=".EarService" android:exported="false" android:foregroundServiceType="microphone" />
     <!-- Android Auto shows an app that says it is one of its kinds: a media app is what a guide heard in the car is -->
     <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
     <meta-data android:name="androidx.car.app.TintableAttributionIcon" android:resource="@drawable/louise_car" />

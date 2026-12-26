@@ -24,7 +24,7 @@ class CarService : MediaLibraryService() {
     super.onCreate()
     val player = GuidePlayer(Looper.getMainLooper())
     Car.player = player
-    session = MediaLibrarySession.Builder(this, player, Library(packageName)).setMediaButtonPreferences(ImmutableList.of(MORE)).build()
+    session = MediaLibrarySession.Builder(this, player, Library(packageName)).setMediaButtonPreferences(ImmutableList.of(MORE, SPEAK)).build()
   }
 
   override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
@@ -48,12 +48,12 @@ class CarService : MediaLibraryService() {
     override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
       if (!allowed(controller.packageName, controller.isTrusted)) MediaSession.ConnectionResult.reject()
       else MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-        .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(TELL_MORE).build())
-        .setMediaButtonPreferences(ImmutableList.of(MORE)).build()
+        .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(TELL_MORE).add(ASK).build())
+        .setMediaButtonPreferences(ImmutableList.of(MORE, SPEAK)).build()
 
     override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle):
       ListenableFuture<SessionResult> =
-      Futures.immediateFuture(SessionResult(if (customCommand == TELL_MORE && Car.press("more")) SessionResult.RESULT_SUCCESS else SessionError.ERROR_INVALID_STATE))
+      Futures.immediateFuture(SessionResult(if (customCommand == TELL_MORE && Car.press("more") || customCommand == ASK && Car.hears && Car.press("speak")) SessionResult.RESULT_SUCCESS else SessionError.ERROR_INVALID_STATE))
 
     // -- the list: Android Auto takes only folders at the top, so the guide is in one
     override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?):
@@ -95,6 +95,9 @@ class CarService : MediaLibraryService() {
     const val LOUISE = "louise"
     val TELL_MORE = SessionCommand("org.louise.car.MORE", Bundle.EMPTY)
     val MORE: CommandButton = CommandButton.Builder(CommandButton.ICON_PLUS).setDisplayName("More of this").setSessionCommand(TELL_MORE).build()
+    /** The phone's microphone, for one question: the car's own is the assistant's alone. */
+    val ASK = SessionCommand("org.louise.car.SPEAK", Bundle.EMPTY)
+    val SPEAK: CommandButton = CommandButton.Builder(CommandButton.ICON_UNDEFINED).setCustomIconResId(R.drawable.louise_ask).setDisplayName("Ask").setSessionCommand(ASK).build()
     /** Android Auto; its developers' stand-in for a car is the same app. */
     val CARS = setOf("com.google.android.projection.gearhead")
   }
