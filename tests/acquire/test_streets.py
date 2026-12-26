@@ -146,7 +146,7 @@ def test_nothing_is_fetched_or_shown_before_the_licence_is_acknowledged(origin, 
     (base / "ack.json").unlink()
     with pytest.raises(streets.NotHeld, match="not acknowledged"):
         streets.held(base)
-    assert "not acknowledged" in asked.around(tmp_path, *HERE, 500)["why"]
+    assert asked.around(tmp_path, *HERE, 500)["why"] == "This node holds no street map yet.", "no folder and no command for a reader"
 
 
 def test_the_levels_a_car_needs_are_the_first_bytes_and_every_tile_of_them_is_read(origin, tmp_path):

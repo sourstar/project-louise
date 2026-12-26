@@ -2160,7 +2160,7 @@ and is not in the tables stays where it is.
 | `GET /api/node/bandwidth/stream`, `POST /api/node/bandwidth/override` | `/admin/network/bandwidth/…` | |
 | `GET /api/share/seeding/show?collection=` | `/admin/network/seeding/members` | one collection's torrents |
 | `GET /api/node/identity/show`, `POST /api/node/identity/set` † | `/admin/network/identity` | |
-| `GET /api/node/show` | `GET /admin/system` | gains `system`: the settings in force, the models and modes, health, refusals, the boot report and pins, and `run_modes` as the cards' |
+| `GET /api/node/show` | `GET /admin/system` | gains `system`: the settings in force, the models and modes, health, refusals, the boot report and pins, and `run_modes` as the cards'; `?part=system` gives `system` alone, without counting the collections' waiting work (*added 2026-12-26*) |
 | `GET /api/node/log`, `GET /api/node/cards` | `/admin/system/log`, `/admin/system/gpu` | the log; the cards, their models and memory, the name each model is shown by, the share of a card's memory in use and what of it is no model's |
 | `POST /api/node/models/set`, `/api/node/modes/set`, `/api/node/pins/clear` | `/admin/system/models`, `/modes`, `/pins/clear-failures` | JSON in and out, where a form was |
 | `GET /api/users` | `GET /admin/users`, `GET /admin/api/users` | gains the collections, annotations and voices to choose from |

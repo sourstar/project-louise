@@ -212,6 +212,34 @@ def test_an_origin_that_cuts_every_stream_is_fetched_in_closed_ranges(tmp_path, 
     assert not (collection.corpus_dir / "m.zip.part").exists()
 
 
+def _empty(monkeypatch) -> list[str]:
+    """An origin that answers every range 206 with no bytes in it; the ranges asked."""
+    import httpx
+    asked: list[str] = []
+
+    def answer(request):
+        asked.append(request.headers["range"])
+        assert len(asked) < 50, "asked for ever"
+        return httpx.Response(206, headers={"content-range": asked[-1].replace("=", " ") + "/1000"}, content=b"")
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    monkeypatch.setattr(transport_https, "_client_for", lambda url, **kw: client)
+    return asked
+
+
+@pytest.mark.parametrize("span", [False, True], ids=["fetch_ranged", "fetch_span"])
+def test_an_answer_with_no_bytes_ends_in_an_error_not_in_the_same_question_for_ever(tmp_path, monkeypatch, span):
+    from app.acquire.spec import Endpoint, RemoteFile, TransportError
+    asked, dest = _empty(monkeypatch), tmp_path / "f"
+    monkeypatch.setattr(zipdelta.HttpRangeReader, "total", lambda self: 1000)
+    endpoint, remote, https = Endpoint("https", "http://origin"), RemoteFile("f", 1000), transport_https.HttpsTransport()
+    with pytest.raises(TransportError, match="empty answer"):
+        if span:
+            https.fetch_span(endpoint, remote, dest, 0, 999)
+        else:
+            https.fetch_ranged(endpoint, remote, dest, 0)
+    assert len(asked) == transport_https.RANGE_ATTEMPTS and not dest.exists()
+
+
 def test_a_step_dropped_once_is_asked_again_and_a_partial_step_continues(tmp_path, mock_server,
                                                                        small_tail, small_steps):
     collection = _collection(tmp_path)

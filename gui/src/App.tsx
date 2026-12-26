@@ -36,32 +36,52 @@ class Safe extends Component<{ children: ReactNode }, { failed: string }> {
   }
 }
 
-// a page is an address, and a link loads it: ten addresses matched by hand need no router
-const [, NAME, ...REST] = location.pathname.slice(PAGES.length).split('/');
-const PART = REST.length ? undefined : PARTS[NAME];
+/** A page is an address: ten of them matched by hand need no router. */
+interface At { name: string; rest: string[]; part?: typeof PARTS[string] }
+function here(): At {
+  const [, name = '', ...rest] = location.pathname.slice(PAGES.length).split('/');
+  return { name, rest, part: rest.length ? undefined : PARTS[name] };
+}
+/** The tabs change without loading the interface again (operator, 2026-12-26: "The new web ui tabs take time to
+ *  load"): four requests one after the other become the page's own. But to Ask and from it: the voice's scripts
+ *  hold that page's elements and its microphone, so it is loaded, and left, whole. */
+const switches = (from: At, to: string): boolean => !!from.part && to in PARTS && to !== 'login' && from.name !== 'login';
 
-function Page({ me }: { me: Me }) {
-  if (NAME === 'read' && REST.length === 2) {
-    return <ReaderPage collection={decodeURIComponent(REST[0])} id={decodeURIComponent(REST[1])}
+function Page({ me, at: { name, rest, part } }: { me: Me; at: At }) {
+  if (name === 'read' && rest.length === 2) {
+    return <ReaderPage collection={decodeURIComponent(rest[0])} id={decodeURIComponent(rest[1])}
                        hl={new URLSearchParams(location.search).get('hl') ?? ''} />;
   }
-  if (!NAME || (NAME === 'ask' && !REST.length)) return <AskPage />;
-  if (!PART) return <p>There is no page at this address. <a href={PAGES + '/ask'}>Ask</a></p>;
-  if (PART.admin && me.role === 'user') return <p>This page is the node's administration, for its admins. <a href={PAGES + '/ask'}>Ask</a></p>;
-  return <Safe><Suspense fallback={<div className="note">loading…</div>}>{PART.page(me)}</Suspense></Safe>;
+  if (!name || (name === 'ask' && !rest.length)) return <AskPage />;
+  if (!part) return <p>There is no page at this address. <a href={PAGES + '/ask'}>Ask</a></p>;
+  if (part.admin && me.role === 'user') return <p>This page is the node's administration, for its admins. <a href={PAGES + '/ask'}>Ask</a></p>;
+  return <Safe key={name}><Suspense fallback={<div className="note">loading…</div>}>{part.page(me)}</Suspense></Safe>;
 }
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
-  const [failed, setFailed] = useState('');
+  const [failed, setFailed] = useState(''), [at, setAt] = useState(here);
   useEffect(() => {
+    const moved = () => setAt(was => { const now = here(); return now.name === was.name ? was : now; });       // Help's sections are the same page
+    addEventListener('popstate', moved);
+    return () => removeEventListener('popstate', moved);
+  }, []);
+  useEffect(() => {
+    const { name } = here();
     api.me().then(who => {
       // Help says how to log in, so it is read before it
-      if (who.login_required && NAME !== 'login' && NAME !== 'help') { api.toLogin(); return; }
+      if (who.login_required && name !== 'login' && name !== 'help') { api.toLogin(); return; }
       setMe(who);
     }, (e: Error) => setFailed(e.message));
   }, []);
   if (failed) return <main><p>The node did not answer: {failed}. <button onClick={() => location.reload()}>Try again</button></p></main>;
   if (!me) return null;
-  return <Shell me={me} at={NAME === 'read' ? 'ask' : NAME || 'ask'} title={PART?.title ?? 'Ask'}><Page me={me} /></Shell>;
+  const go = (page: string): boolean => {
+    if (!switches(at, page)) return false;
+    if (page !== at.name || location.hash) history.pushState(null, '', `${PAGES}/${page}`);
+    scrollTo(0, 0);
+    setAt(here());
+    return true;
+  };
+  return <Shell me={me} at={at.name === 'read' ? 'ask' : at.name || 'ask'} title={at.part?.title ?? 'Ask'} go={go}><Page me={me} at={at} /></Shell>;
 }

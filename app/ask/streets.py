@@ -58,8 +58,9 @@ def around(louise_root: Path, lat: float, lon: float, radius_m: float) -> dict[s
     out: dict[str, Any] = {"radius_m": round(radius_m), "main": [], "streets": [], "rivers": [], "water": [], "credit": streets.CREDIT}
     try:
         held = streets.held(streets.base_of(louise_root))
-    except streets.NotHeld as e:
-        return {**out, "why": str(e)}
+    except streets.NotHeld:
+        # the reason in full, with its folder and its command, is the operator's: `louise node streets show`
+        return {**out, "why": "This node holds no street map yet."}
     lat = max(-85.0, min(85.0, lat))                                  # the map's own edge
     metres = EQUATOR_M * math.cos(math.radians(lat))                  # the world's width, here
     cx, cy = (lon + 180) / 360, (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2

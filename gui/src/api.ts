@@ -21,9 +21,21 @@ export function toLogin(): void {
   location.href = PAGES + '/login?next=' + encodeURIComponent(location.pathname + location.search);
 }
 
+/** A READ WHOSE CONNECTION IS CUT is asked again, twice: `fetch` rejects with a TypeError where no answer came at
+ *  all (operator, 2026-12-26: "System — not read Failed to fetch"). What changes something is never sent twice. */
+const AGAIN_MS = [400, 1500];
+async function reach(path: string, init: RequestInit): Promise<Response> {
+  for (let n = 0; ; n++) {
+    try { return await fetch(path, init); } catch (e) {
+      if (init.method !== 'GET' || !(e instanceof TypeError) || n === AGAIN_MS.length) throw e;
+      await new Promise(go => setTimeout(go, AGAIN_MS[n]));
+    }
+  }
+}
+
 async function request(method: string, path: string, body?: unknown, more: RequestInit = {}): Promise<Response> {
   const file = body instanceof Blob;          // sent as it is: a claims file, a bundle
-  const r = await fetch(path, {
+  const r = await reach(path, {
     method, ...more,
     headers: { ...CLIENT, ...(body === undefined ? {} : { 'Content-Type': file ? body.type : 'application/json' }) },
     ...(body === undefined ? {} : { body: file ? body : JSON.stringify(body) }),
@@ -168,7 +180,7 @@ export async function follow(id: number, says: (what: string) => void): Promise<
 // ---- the node: its modes, the Network, the System ------------------------------
 export const setRunMode = (state: string) => json('POST', '/api/control', { state });
 export const setNodeMode = (mode: string) => json<{ changed?: boolean }>('POST', '/api/mode', { mode });
-export const nodeShown = () => json<NodeShown>('GET', '/api/node/show');
+export const nodeShown = () => json<NodeShown>('GET', '/api/node/show?part=system');
 export const gpu = () => json<Gpu>('GET', '/api/node/cards');
 export const nodeLog = () => json<{ events: NodeEvent[] }>('GET', '/api/node/log');
 export const setModels = (given: Record<string, string>) => json<{ changed: string[] }>('POST', '/api/node/models/set', given);

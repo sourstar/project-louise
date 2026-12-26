@@ -301,6 +301,9 @@ and the compass value".
     there. §6 keeps this on the node, for several listeners: that comes with them.
   - **Moving, the direction is the way it goes** (GPS), not the compass, for "on
     the right" in a question too.
+  - **NOT VERIFIED: that a tale is heard with the screen locked.** By expo-audio's
+    source it is (`shouldPlayInBackground` while guiding, under the positions'
+    foreground service); it stands as unverified until heard on a phone.
   - **NOT MEASURED, NOT TRIED on a phone:** the time from a place to its first
     word, how often the sources speak of one, the locked screen, the battery.
 - **The storyteller** (operator, 2026-12-26: "start the storyteller style while

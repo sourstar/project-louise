@@ -303,6 +303,8 @@ def test_the_network_s_acts(client):
 
 def test_node_show_says_what_the_system_page_says(client):
     got = client.get("/api/node/show").json()
+    alone = client.get("/api/node/show?part=system").json()
+    assert set(alone) == {"system"} and set(alone["system"]) == set(got["system"])
     assert "collections" in got and "mode" in got, "node show's own keys stay"
     assert {"models", "modes", "settings", "health", "refusals", "boot_report", "model_pins"} <= set(got["system"])
     assert isinstance(client.get("/api/node/log", params={"limit": 5}).json()["events"], list)

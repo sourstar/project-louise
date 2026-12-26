@@ -42,13 +42,16 @@ async function logOut(name: string) {
 }
 
 /** Every page's frame. A person logged in as nobody (a guest) sees what the node leaves open. */
-export function Shell({ me, at, title, children }: { me: Me; at: string; title: string; children: ReactNode }) {
+/** `go`: to another page in place; false where it is loaded, as the link says. */
+export function Shell({ me, at, title, go, children }: { me: Me; at: string; title: string; go: (page: string) => boolean; children: ReactNode }) {
   const { said } = useStore(toasts);
   useEffect(() => {
     document.title = `${title} — ${me.title}`;
+  }, [me, title]);
+  useEffect(() => {
     // the reader's own times, only while they record them (07 §7.4, the debug log)
     if (me.debug) api.recording().then(d => { if (d.recording) addScript(debugUrl); }, () => {});
-  }, [me, title]);
+  }, [me]);
   const admin = me.role !== 'user' && !me.login_required;
   const links = [...(me.login_required ? [] : ['Ask', 'Library']), ...(admin ? ['Archive', 'Network', 'System', 'Users'] : []),
     ...(me.login_required ? [] : ['Connect']), ...(me.debug ? ['Debug'] : []), 'Help'];
@@ -60,7 +63,8 @@ export function Shell({ me, at, title, children }: { me: Me; at: string; title: 
         <div className="menu">
           {links.map(name => {
             const page = name.toLowerCase();
-            return <a key={page} href={`${PAGES}/${page}`} className={page === at ? 'active' : undefined} aria-current={page === at ? 'page' : undefined}>{name}</a>;
+            return <a key={page} href={`${PAGES}/${page}`} className={page === at ? 'active' : undefined} aria-current={page === at ? 'page' : undefined}
+              onClick={e => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && go(page)) e.preventDefault(); }}>{name}</a>;
           })}
           <Theme />
           {me.role && me.role !== 'guest' && (

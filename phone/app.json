@@ -12,7 +12,7 @@
       "package": "org.louise.phone",
       "versionCode": 9,
       "allowBackup": false,
-      "adaptiveIcon": { "foregroundImage": "./assets/adaptive.png", "backgroundColor": "#0e141b" },
+      "adaptiveIcon": { "foregroundImage": "./assets/adaptive.png", "backgroundColor": "#f6f4ec" },
       "permissions": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "RECORD_AUDIO", "POST_NOTIFICATIONS"],
       "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW", "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.VIBRATE"]
     },

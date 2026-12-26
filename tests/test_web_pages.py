@@ -1911,3 +1911,14 @@ def test_without_the_server_s_list_the_chat_fields_stay_typed(models_page, monke
     monkeypatch.setattr(api, "_models_at", lambda url, timeout=3.0: [])
     html = client.get("/admin/system", headers={"X-Admin-Token": "sekrit"}).text
     assert '<input name="chat_large"' in html and '<select name="chat_large"' not in html
+
+
+def test_servers_that_do_not_answer_cost_the_system_page_one_timeout(monkeypatch):
+    import threading
+    together = threading.Barrier(3, timeout=20)          # broken, a BrokenBarrierError, where they are asked one by one
+    monkeypatch.setattr(config, "CHAT_URL", "http://chat")
+    monkeypatch.setattr(config, "TRANSLATE_URL", "http://translate")
+    monkeypatch.setattr(config, "RERANK_URL", "http://rerank")
+    monkeypatch.setattr(collections_mod, "load_all", lambda *a, **kw: [])
+    monkeypatch.setattr(web, "_ping", lambda url: together.wait() >= 0 and url == "http://chat")
+    assert [(h["names"], h["ok"]) for h in web._health_pings()] == [(["CHAT_URL"], True), (["TRANSLATE_URL"], False), (["RERANK_URL"], False)]

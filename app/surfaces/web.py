@@ -4466,7 +4466,11 @@ def _health_pings() -> list[dict]:
         own = getattr(c, "reranker", None)
         if own is not None:
             endpoints.setdefault(own.url, []).append(f"{c.name}.rerank")
-    return [{"names": names, "url": url, "ok": _ping(url)} for url, names in endpoints.items()]
+    # all at once: each that does not answer costs its whole timeout, and one after
+    # the other they were the System page's wait (operator, 2026-12-26)
+    with ThreadPoolExecutor(max(1, min(16, len(endpoints)))) as pool:
+        answers = list(pool.map(_ping, endpoints))
+    return [{"names": names, "url": url, "ok": ok} for (url, names), ok in zip(endpoints.items(), answers)]
 
 
 def _recent_events(con, limit: int = 50) -> list[dict]:
@@ -4779,13 +4783,18 @@ def system_shown() -> dict:
     what they may be set to, each server's answer, what was refused and why."""
     collections = collections_mod.load_all()
     from .api import _models_at
+    # asked beside the pings: two servers that do not answer cost one timeout, not two
+    with ThreadPoolExecutor(1) as beside:
+        asked = beside.submit(_models_at, config.CHAT_URL, timeout=1.5) if config.CHAT_URL else None
+        health = _health_pings()
+        names = asked.result() if asked else []
     return {
         "models": _node_models(),
-        "server_models": _models_at(config.CHAT_URL, timeout=1.5) if config.CHAT_URL else [],
+        "server_models": names,
         "tts_steps_range": platform_config.TTS_STEPS,
         "modes": _node_modes(),
         "settings": _effective_config(),
-        "health": _health_pings(),
+        "health": health,
         "refusals": collections_mod.faults(),
         "boot_report": [{**r, "label": display_names.label(r["collection"])}
                         for r in spaces.report_boot_status(collections)],

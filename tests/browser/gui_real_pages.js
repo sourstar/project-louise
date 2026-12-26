@@ -29,6 +29,12 @@ const check = (ok, what, detail) => { console.log((ok ? 'PASS ' : 'FAIL ') + wha
     check(!bad, name + ' says nothing unread', bad && bad[0]);
     check(await page.evaluate(n => document.querySelector('nav a.active').textContent.toLowerCase() === n && document.title.toLowerCase().startsWith(n + ' — '), name), name + ' is the menu\'s and the title\'s');
   }
+  await page.evaluate(() => { window.held = true; document.querySelector('nav a[href="/app/users"]').click(); });
+  check(await until(() => window.held && location.pathname === '/app/users' && !!document.querySelector('#lists') && document.title.startsWith('Users')), 'a tab changes in place');
+  await page.evaluate(() => history.back());
+  check(await until(() => window.held && location.pathname === '/app/help' && !!document.querySelector('#overview')), 'and back');
+  await page.evaluate(() => document.querySelector('nav a[href="/app/ask"]').click());
+  check(await until(() => !window.held && !!document.getElementById('q')), 'Ask is loaded whole: the voice holds its elements');
   await page.goto(address + '/app/library');
   await until(() => !!document.querySelector('[data-collection=gutenberg]'));
   const press = (sel, says) => page.evaluate(([s, t]) => [...document.querySelectorAll(s)].find(b => b.textContent.startsWith(t)).click(), [sel, says]);

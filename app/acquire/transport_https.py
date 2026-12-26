@@ -182,8 +182,8 @@ def _stream_range(url: str, headers: dict, f, start: int, end: int,
     returns or raises (a chunk each until 2026-12-26: a million fsyncs for the
     street map's 70 GB); returns the bytes written, which may be fewer
     than asked when the origin closed early — the caller asks for the rest.
-    Zero progress after `attempts` transient faults is the transport's
-    error; a 200 is RangeUnsupported, as everywhere — except to a range that
+    Zero progress after `attempts` transient faults — an answer with no bytes
+    is one — is the transport's error, and 0 is never returned; a 200 is RangeUnsupported, as everywhere — except to a range that
     IS the whole file (`whole`), which an origin may answer 200 with exactly
     those bytes."""
     from . import backoff
@@ -225,7 +225,11 @@ def _stream_range(url: str, headers: dict, f, start: int, end: int,
                     finally:
                         if unsynced:
                             os.fsync(f.fileno())
-            return written
+            if written:
+                return written
+            # an answer with no bytes in it: the callers ask until they have the file, so a 0
+            # returned here would ask the origin for the same range for ever (the review of 2026-12-26)
+            r_.episode(f"an empty answer to Range {start}-{end}")
         except httpx.TransportError as e:         # a timeout, a drop, a reset: transient
             if written:
                 return written                    # progress stands; the caller asks for the rest

@@ -763,10 +763,14 @@ def refs_listing():
 
 
 @app.get("/api/node/show", dependencies=[Depends(auth.require_admin)])
-def node_show_route():
+def node_show_route(part: Literal["system"] | None = None):
     """07 §7.3's `node show` over HTTP (07 §7.4): the mode and overrides in
     force, each collection's state and stage, the last round, the jobs — and
-    what the System page shows beside them, under `system`."""
+    what the System page shows beside them, under `system`. `part=system`:
+    that alone, for the page: the rest counts every collection's waiting work
+    (3 to 4 s of the node's 13 collections on 2026-12-26, `system` 0.1 to 0.2 s)."""
+    if part == "system":
+        return {"system": web.system_shown()}
     from ..node import node_show
     return {**node_show.show(), "system": web.system_shown()}
 
