@@ -126,7 +126,7 @@ function Pins({ p, reload }: { p: SystemShown['model_pins']; reload: Reload }) {
           onClick={() => void attempt('not cleared', async () => { await api.clearPins(); await reload(); })}>clear these failures</button></div>
       </>}
       {p.stuck.length > 0 && <Note className="wrong">Left pinned, the restore retried every minute: {p.stuck.map(x => `${x.model} @ ${x.server} (${plural(x.restore_attempts, 'attempt')})`).join(', ')}</Note>}
-      {p.pins.length ? <Table head={['model', 'pinned before', 'held by']} rows={p.pins.map(x => ({ cells: [`${x.model} @ ${x.server}`, x.prior ? 'yes — left so' : 'no — unpinned after', x.holders.map(h => <div key={h} className="use">{h}</div>)] }))} />
+      {p.pins.length ? <Table head={['model', 'pinned before', 'held by']} rows={p.pins.map(x => ({ cells: [`${x.model} @ ${x.server}`, x.prior ? 'yes — left so' : 'no — unpinned after', Object.keys(x.holders).sort().map(h => <div key={h} className="use">{h}</div>)] }))} />
         : <Note>Nothing held now.</Note>}
     </Section>
   );
