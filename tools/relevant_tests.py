@@ -34,7 +34,7 @@ when:
      a route that renders one (the path a test requests, `/admin/system/gpu`);
   4. it names any other changed file — a note it reads, a deploy script, a
      model's YAML — by its path or its file name;
-  5. the guards (tests/test_invariant_*.py, tests/test_no_hard_links.py), which
+  5. the guards (`GUARDS`: tests/test_invariant_*.py, test_stage_rules, …), which
      scan the whole tree, for any changed Python file under app/, tools/ or
      deploy/;
   6. it reaches a PLUGIN through the registry, for any changed Python file
@@ -113,7 +113,10 @@ FULL = re.compile(r"^(tests/conftest\.py|conftest\.py|requirements[^/]*\.txt|con
                   r"|pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini)$")
 #: the guards: they scan every module of the tree (the hard-link scan too: the
 #: staging of 6d3ab6b4 found the pilot's ("link", "pick", …) the picks had not run)
-GUARDS: tuple[str, ...] | str = ("tests/test_invariant_*.py", "tests/test_no_hard_links.py")
+#: and the ones that hold every module to a written rule (2026-12-26: a wait with
+#: no bound in app/surfaces/web.py was GREEN twice, test_stage_rules in neither list)
+GUARDS: tuple[str, ...] | str = ("tests/test_invariant_*.py", "tests/test_no_hard_links.py", "tests/test_stage_rules.py",
+                                 "tests/test_layout.py", "tests/test_names_are_bound.py", "tests/test_reader_gives.py")
 #: where a changed Python file wakes the guards
 GUARDED = ("app/", "tools/", "deploy/")
 #: modules nearly everything imports: counted by the names a change touches
