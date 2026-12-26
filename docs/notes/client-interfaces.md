@@ -410,6 +410,15 @@ and the compass value".
     sources (its developer settings).
   - **NOT TRIED in a car.** Its rules are tested beside it (`CarTest.kt`,
     `gradlew :car:testDebugUnitTest`), not Android Auto's own screen.
+- **What is searched** (operator, 2026-12-26: "I don't have all the options in the
+  ask page and I cannot select the collections"). The web Ask page's choices, from
+  the same `GET /api/ask/options` and in the same words (`choices.ts`): collections,
+  annotations, search only or with the summary, Quality or Speed, text or images,
+  the answer's language, and behind "More settings" the languages searched, the
+  counts and the legs. One line says them; they are kept on the phone. A question
+  said aloud is always answered; the guide takes the collections and the
+  annotations alone. Not there: the sources translated, the PDF and its paper,
+  the follow-up questions, the choice of the voice.
 - **Asking with the screen locked** (operator, 2026-12-26: "start the microphone
   with the screen locked while we wait"). While the guide is on, a notification on
   the locked screen has one button, "Ask", and the car's screen the same.

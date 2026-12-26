@@ -1,5 +1,6 @@
 /** The app's own logic on the app itself (tests/test_phone.py): node real.ts ADDRESS TOKEN */
 import assert from 'node:assert/strict';
+import { Choices } from '../src/choices.ts';
 import { Company } from '../src/company.ts';
 import { Guide } from '../src/guide.ts';
 import { Node, Refused, type Fetch } from '../src/node.ts';
@@ -48,10 +49,13 @@ let quiet = () => {};
 const silence = new Promise<void>(done => { quiet = done; });
 const reading = new Reading(node, async s => { played.push(s.byteLength); }, s => { assert.equal(s.failed, undefined); if (!s.speaking) quiet(); });
 let near = '';
+// the choices as the app sends them: the node takes every word of them
+const choices = new Choices({ read: () => null, write() {} }, 'de-DE');
+choices.offered(await node.options());
 const session = new Session(node, reading, async stop => {
   const got = await node.places({ latitude: 48.1373, longitude: 11.5755, accuracy: 5, heading: 0, lang: 'de-DE' }, stop);
   return near = got.said ?? '';
-});
+}, choices);
 await session.ask(said, { spoken: true });
 const s = session.shown.get();
 assert.equal(s.phase, 'done', s.notice);

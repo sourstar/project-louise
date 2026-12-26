@@ -33,6 +33,10 @@ export const speaks = (hits: Hit[], names: string[]) => {
 /** What is read aloud, told as it is written. */
 export interface Voice { grew(text: string): void; ended(text: string): void; stop(): void }
 
+/** What is searched and how, in the node's words (choices.ts). */
+export interface Asks { search(tale: boolean): object; answer(tale: boolean): object; answers(spoken: boolean): boolean }
+const PLAIN: Asks = { search: () => ({}), answer: () => ({}), answers: () => true };
+
 /** Where the reader is, in a sentence: '' where they do not share it. Never rejects. */
 export type Where = (stop: AbortSignal) => Promise<string>;
 
@@ -41,9 +45,10 @@ export class Session {
   private readonly node: Node;
   private readonly voice: Voice;
   private readonly where: Where;
+  private readonly asks: Asks;
   private turns: Turn[] = [];
   private live: { stop: AbortController; jobs: string[] } | null = null;
-  constructor(node: Node, voice: Voice, where: Where = async () => '') { this.node = node; this.voice = voice; this.where = where; }
+  constructor(node: Node, voice: Voice, where: Where = async () => '', asks: Asks = PLAIN) { this.node = node; this.voice = voice; this.where = where; this.asks = asks; }
 
   get follows(): boolean { return this.turns.length > 0; }
 
@@ -86,7 +91,7 @@ export class Session {
       const history = tale ? (tale.goes ? this.turns.slice(-TURNS) : tale.before ? understood(tale.before) : []) : [...this.turns.slice(here.length - TURNS), ...here];
       if (near) this.shown.set({ near });
       let result: SearchAnswer | null = null;
-      const searched = await this.run(live, 'search', { search: { query: q, history: tale ? [] : history, kind: tale ? 'facts' : 'auto' } }, (kind, data) => {
+      const searched = await this.run(live, 'search', { search: { ...this.asks.search(!!tale), query: q, history: tale ? [] : history, kind: tale ? 'facts' : 'auto' } }, (kind, data) => {
         if (kind !== 'result') return;
         const d = data as { result: SearchAnswer; search_id: string | null };
         searchId = d.search_id;
@@ -100,8 +105,9 @@ export class Session {
         if (!speaks(got.hits ?? [], tale.names)) { this.live = null; this.shown.set({ notice: '' }); return 'nothing'; }
         this.shown.set({ ...fresh, ...got });
       }
+      if (!tale && !this.asks.answers(spoken)) { this.shown.set({ phase: 'done', notice: '' }); this.live = null; return 'told'; }
       this.shown.set({ phase: 'answering' });
-      const ended = await this.run(live, 'answer', { answer: { messages: [...history, { role: 'user', content: q }], search_id: searchId, kind: tale ? 'facts' : 'auto', ...(tale ? { style: 'tale' } : {}), ...(lang ? { answer_lang: lang } : {}) } }, (kind, data) => {
+      const ended = await this.run(live, 'answer', { answer: { ...this.asks.answer(!!tale), messages: [...history, { role: 'user', content: q }], search_id: searchId, kind: tale ? 'facts' : 'auto', ...(tale ? { style: 'tale' } : {}), ...(lang ? { answer_lang: lang } : {}) } }, (kind, data) => {
         if (kind === 'read') this.shown.set({ read: (data as { count: number }).count });
         if (kind !== 'delta') return;
         raw += (data as { text: string }).text;

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { Hit, Options } from '../../gui/src/types';
 import { car } from './car.ts';
+import { Choices } from './choices.ts';
+import { ChoicesPanel } from './ChoicesPanel.tsx';
 import { Company } from './company.ts';
 import { Ear } from './ear.ts';
 import { Guide } from './guide.ts';
@@ -17,7 +19,7 @@ import { Reading } from './reading.ts';
 import { Recording } from './recording.ts';
 import { Session, type Where } from './session.ts';
 import { useStore } from './store.ts';
-import { toldFile } from './told.ts';
+import { choicesFile, toldFile } from './told.ts';
 import { Button, Note, Panel } from './ui.tsx';
 import { VoicePanel } from './VoicePanel.tsx';
 
@@ -43,6 +45,7 @@ const PHASE = { none: '', searching: 'Searching…', answering: 'Writing the ans
 
 export function AskScreen({ node, title, me, leave }: { node: Node; title: string; me: string | null; leave: () => void }) {
   const [voice, setVoice] = useState<{ speaking: boolean; failed?: string }>({ speaking: false });
+  const choices = useMemo(() => new Choices(choicesFile, locale()), []);
   const ear = useMemo(() => new Ear(car), []);
   useEffect(() => () => ear.end(), [ear]);
   const reading = useMemo(() => new Reading(node, play, v => { setVoice(v); if (v.failed) ear.tone('failed'); }), [node, ear]);
@@ -67,11 +70,11 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
         return '';
       } finally { clearTimeout(t); stop.removeEventListener('abort', end); }
     };
-    return new Session(node, reading, where);
-  }, [node, reading]);
+    return new Session(node, reading, where, choices);
+  }, [node, reading, choices]);
   useEffect(() => () => session.stop(), [session]);
   const s = useStore(session.shown);
-  useEffect(() => { node.options().then(setOptions, () => {}); }, [node]);
+  useEffect(() => { node.options().then(o => { choices.offered(o); setOptions(o); }, () => {}); }, [node, choices]);
   const label = (name: string) => options?.collections.find(c => c.name === name)?.label ?? name;
 
   const [text, setText] = useState(''), [wrong, setWrong] = useState(''), [writing, setWriting] = useState(false);
@@ -156,6 +159,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <ScrollView contentContainerStyle={S.scroll} keyboardShouldPersistTaps="handled">
         <View style={[S.row, { justifyContent: 'space-between' }]}><Text style={S.h1} accessibilityRole="header">{title}</Text><Button says="Disconnect" press={leave} /></View>
+        {options && !giving && <ChoicesPanel choices={choices} offered={options} />}
         <VoicePanel node={node} lang={locale().split('-')[0]!} guided={guided} others={others.map(o => o.name)} busy={give} />
         {!guided && !giving && <PlacePanel on={here} setOn={setHere} place={place} />}
         {!giving && <GuidePanel guide={guiding} company={company} start={() => { company.begin(); setGuided(true); guiding.set(true); }} stop={() => { guiding.set(false); drawing.gone(); setGuided(false); }} />}

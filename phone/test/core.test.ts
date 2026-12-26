@@ -11,6 +11,7 @@ import { Session, speaks } from '../src/session.ts';
 import { about, direction, heading, point, told, where } from '../src/place.ts';
 import { Reading } from '../src/reading.ts';
 import { RATE, Recording } from '../src/recording.ts';
+import { Choices } from '../src/choices.ts';
 import { Ear } from '../src/ear.ts';
 import { cut } from '../src/sentences.ts';
 
@@ -102,6 +103,29 @@ test('asked on a locked screen, it is said by tones, and the phone sleeps once i
   ear.begin(); ear.rest(false); ear.tone('speak');
   now += 60_000; ear.rest(true); now += 4_000; ear.rest(false); assert.deepEqual(did, ['awake', 'speak'], 'between two steps');
   now += 2_000; ear.rest(false); ear.rest(false); ear.tone('failed'); assert.deepEqual(did, ['awake', 'speak', 'asleep']);
+});
+
+test('what is searched is chosen as on the web page, kept, and asked in its words', async () => {
+  let file: unknown = { off: ['b', 'gone'], limit: 99, searchIn: 'images', lang: 'xx', mode: 'nonsense' };
+  const kept = { read: () => file, write: (all: object) => { file = JSON.parse(JSON.stringify(all)); } };
+  const offered = { collections: ['a', 'b', 'c'].map(name => ({ name, label: name.toUpperCase() })), annotations: [{ name: 'n', label: 'N' }], image_search: false,
+    result_languages: [{ code: 'de', name: 'Deutsch' }, { code: 'it', name: 'Italiano' }], limits: { results: { default: 10, max: 50 }, rerank_depth: { default: 50, max: 300 } } } as never;
+  const c = new Choices(kept, 'de-DE'); c.offered(offered);
+  assert.deepEqual(c.search(false), { collections: ['a', 'c'], annotations: null, speed: false, search_in: 'text', limit: 10, rerank_depth: 50, all_languages: 'main', quick: false, mode: 'hybrid', show_in: null });
+  assert.equal(c.says(), '2 of 3 collections · quality');
+  c.flip('off', 'a'); assert.equal(c.says(), 'C · quality'); c.flip('off', 'c'); assert.equal(c.says(), 'C · quality', 'the last one stays');
+  c.flip('annotationsOff', 'n'); c.choose({ speed: true, lang: 'it', how: 'search', languages: 'all' });
+  assert.deepEqual(c.answer(false), { collections: ['c'], annotations: [], speed: true, search_in: 'text', limit: 10, rerank_depth: 50, all_languages: 'all', answer_lang: 'it', default_lang: 'de' });
+  assert.deepEqual(c.answer(true), { collections: ['c'], annotations: [] }, 'the guide: the scope alone');
+  const again = new Choices(kept, 'en'); again.offered(offered);
+  assert.equal(again.says(), 'C · search only · speed · Italiano'); assert.equal(again.shown.get().languages, 'main');
+  const jobs: string[] = [];
+  const node = { startJob: async (b: { kind: string }) => { jobs.push(b.kind); return b.kind; }, cancelJob: async () => {},
+    events: async () => new Response('id: 1\nevent: result\ndata: {"search_id":"s","result":{"lists":[]}}\n\nid: 2\nevent: end\ndata: {"state":"done"}\n\n').body! };
+  const s = new Session(node as never, { grew() {}, ended() {}, stop() {} }, undefined, again);
+  await s.ask('whale'); assert.deepEqual([jobs, s.shown.get().phase], [['search'], 'done']);
+  await s.ask('whale', { spoken: true }); assert.deepEqual(jobs, ['search', 'search', 'answer'], 'said aloud, it is answered');
+  again.choose({ off: ['a', 'b', 'c'] }); again.offered(offered); assert.deepEqual(again.shown.get().off, []);
 });
 
 test('the place and the compass in words', () => {

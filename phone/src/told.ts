@@ -4,8 +4,13 @@
 import { File, Paths } from 'expo-file-system';
 import type { Kept } from './company.ts';
 
-const file = () => new File(Paths.document, 'told.json');
-export const toldFile: Kept = {
+const own = (name: string): Kept => {
+ const file = () => new File(Paths.document, name);
+ return {
   read() { try { const f = file(); return f.exists ? JSON.parse(f.textSync()) as unknown : null; } catch { return null; } },
   write(all) { try { const f = file(); f.create({ overwrite: true }); f.write(JSON.stringify(all)); } catch { /* a full phone: it is known until the app ends */ } },
+ };
 };
+export const toldFile = own('told.json');
+/** What the reader chose to search (choices.ts). */
+export const choicesFile = own('choices.json');
