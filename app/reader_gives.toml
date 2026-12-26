@@ -300,7 +300,8 @@ kind = "reads"
 what = "the places around a position, from the collections whose records say where they are (`/api/ask/places`)"
 at = ["app/ask/api.py:places"]
 asks = ["places_mod.around"]
-through = ["app/ask/places.py:around: for c in _collections()",
+through = ["app/ask/places.py:around: indexes = _indexes(root)",
+           "app/ask/places.py:_indexes: for c in _collections()",
            "app/ask/places.py:_collections: query_service.resolve_collections(None)",
            "app/ask/query_service.py:resolve_collections: withheld_reason(c) is None"]
 [way.heeds]
@@ -493,9 +494,22 @@ at = ["app/ask/api.py:streets"]
 
 [[way]]
 name = "the-way-there"
-kind = "none"
-what = "the line a car drives to a place, from the node's own roads: reference data, no collection's (06 §6.5); its terms are asked by app/refs/roads.py `held`. The place's name, position and what it lies in are read as `places` reads them"
+kind = "reads"
+what = "the way to a place by its name (`/api/ask/route`): the place's name, position and what it lies in, from the collections `around` reads; the line itself is of the node's own roads, reference data and no collection's (06 §6.5), its terms asked by app/refs/roads.py `held`"
 at = ["app/ask/api.py:route"]
+asks = ["route_mod.to"]
+through = ["app/ask/route.py:to: places.called(collections_root",
+           "app/ask/places.py:called: indexes = _indexes(root)",
+           "app/ask/places.py:_indexes: for c in _collections()",
+           "app/ask/places.py:_collections: query_service.resolve_collections(None)",
+           "app/ask/query_service.py:resolve_collections: withheld_reason(c) is None"]
+[way.heeds]
+hidden = "app/ask/query_service.py:resolve_collections: collections_mod.hidden_here(c)"
+private = "app/ask/query_service.py:resolve_collections: collections_mod.is_private(c)"
+terms = "app/ask/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
+tested = "app/ask/query_service.py:withheld_reason: copy_state.withholds(collection)"
+[way.unheeded]
+red = "not: a name and where it is, no text"
 
 [[way]]
 name = "the-question-itself"
