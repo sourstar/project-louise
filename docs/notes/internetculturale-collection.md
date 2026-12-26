@@ -2,7 +2,8 @@
 
 **DESIGN ONLY** (operator, 2026-12-26: "Harvest both formats, licensing CC
 BY-NC-SA 3.0 IT for non commercial purposes and ai training forbidden", then
-"Just design it for now"). Nothing is built and nothing is harvested.
+"Just design it for now"; the same day: "Drop the ai training . Decision 2 A").
+Nothing is built and nothing is harvested.
 
 *Measured* below means counted that day, from a cloud container and not from
 the node, over 1,200 records: 100 at each of 12 offsets, in both formats. The
@@ -60,32 +61,22 @@ did not answer (connection reset): read it from the node before building.
 - metadata: **CC0 1.0** — all this collection would hold;
 - digital objects, web resolution: Creative Commons attribution,
   non-commercial, share-alike (the page links BY-NC-SA 3.0 IT); commercial use
-  by agreement with the owner;
-- **nothing about AI training.**
+  by agreement with the owner.
 
-**What the operator decided:** CC BY-NC-SA 3.0 IT, non-commercial, AI training
-forbidden. The two are recorded apart, because the first is the origin's
-statement and the second is ours:
+**What the operator decided:** CC BY-NC-SA 3.0 IT, non-commercial. (A ban on AI
+training was asked for and dropped the same day; the origin states none.)
 
 | where | what |
 |---|---|
 | `license.class` | **yellow**: stricter than CC0 needs, which 06 §6.1 allows; one acknowledgement before any use |
 | `LICENSE-TERMS` | the origin's terms, taken from the page as the Louvre's are (`app/plugins/louvre/terms.py`), and the text of BY-NC-SA 3.0 IT. No word of ours in it (invariant 9) |
+| `credits`, the corpus entry's `license` (09 §9.3) | CC BY-NC-SA 3.0 IT, the field that already exists: no format change |
 | `corpus_attribution` | Internet Culturale and the holding library, as the terms ask; each record names its library |
-| the operator's conditions | non-commercial, no AI training — decision D1 |
 
-**What the conditions can and cannot do** (not legal advice):
-
-- They bind this node, and they can be put to whoever takes a copy. They
-  cannot take CC0 away from the metadata: anyone may harvest the same records
-  from ICCU without them.
-- For BY-NC-SA material (scans, OCR) the licence itself forbids adding terms
-  that restrict what it grants. "No AI training" could there be a request, not
-  a licence term. A text-and-data-mining reservation belongs to the rights
-  holder, which we are not.
-- **"AI training" needs a definition in the text**: fitting or fine-tuning a
-  model's weights. Embedding, indexing and answering from the records are not
-  that; otherwise the condition would forbid Louise itself.
+This is stricter than the origin for the metadata: the terms carried beside it
+still say CC0, and anyone may harvest the same records from ICCU under that. It
+is the origin's own licence for the scans and OCR (§8), so adding them later
+changes nothing here.
 
 ## 4. Acquisition: the OAI-PMH transport
 
@@ -159,30 +150,31 @@ One short text per record: title, authors, subjects, description, publisher,
 date, library. Image lists and scan data are held, never embedded.
 
 **Newspaper issues repeat**: 395 of the 1,200 are single issues, whose text
-differs only by date. Decision D2. The encoder is the default, Nemotron
+differs only by date. **Every issue is held; one text per title is embedded**
+(operator, 2026-12-26: "Decision 2 A").
+
+- The title is the issue's catalogue identifier (`dc:identifier` in `mag`):
+  the sample's 395 issues are 16 titles, each with one identifier shared by its
+  issues. Re-counted on the harvest; an issue without one stands alone.
+- The hit is the title, with its issues listed by date; an issue is reached by
+  title and date, through its fields, not by its own vector.
+- Keyword search follows the same rule, so one title does not fill a page.
+- Cons accepted: a mechanism to build ("one vector for many records"), and an
+  issue whose own description differs is found by its title's text alone.
+  How many differ is counted too.
+
+The encoder is the default, Nemotron
 (invariant 7). Token counts are measured on the harvest, not guessed here.
 
-## 7. Decisions for the operator
+## 7. Decisions
 
-**D1 — where the non-commercial and no-AI-training conditions are written.**
+| | decided (operator, 2026-12-26) |
+|---|---|
+| formats | `mag` and `pico`, both |
+| licence | CC BY-NC-SA 3.0 IT, non-commercial; no AI-training condition |
+| newspaper issues | every issue held, one text embedded per title |
 
-| choice | pros | cons |
-|---|---|---|
-| **A. A notice in our own name**, beside the collection and in its description *(recommended)* | true to who says what; no format change | a peer's software does not enforce it; needs a home in the SHARD if it is to travel |
-| B. A new Codex field, `license.use` | travels, hashed, shown before the acknowledgement | a Codex version and a wire-format change; still not enforceable on CC0 data |
-| C. Inside `LICENSE-TERMS` | travels today | puts our words in the origin's mouth; breaks invariant 9 |
-
-Unanswered: A.
-
-**D2 — newspaper issues.**
-
-| choice | pros | cons |
-|---|---|---|
-| **A. Hold every issue, embed one text per title** *(recommended)* | far fewer near-identical vectors; results not flooded | a stage must learn "one vector for many records"; an issue is found by title and date |
-| B. Embed every issue | no new mechanism | possibly hundreds of thousands of near-duplicates filling the results |
-| C. Leave issues out | smallest | forbidden by invariant 11 |
-
-Unanswered: A, once the harvest has counted them.
+None is open.
 
 ## 8. Not in this design: scans and OCR
 
@@ -206,5 +198,5 @@ counted on the harvest, and the OCR's quality measured. The links are kept in
    object, the record with two datestamps, the one with no title. A coverage
    test: every field of both formats reaches the record.
 4. The harvest on the node, under `deploy/supervise-pass.sh`.
-5. Counts on the whole harvest (issues, OCR, IIIF, tokens), then D2, then
-   `hold collection new`.
+5. Counts on the whole harvest (issues and what they share, OCR, IIIF, tokens),
+   then one vector per periodical title (§6), then `hold collection new`.
