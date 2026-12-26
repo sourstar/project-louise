@@ -448,6 +448,12 @@ and the compass value".
         to set, nothing asked of Google or told to it. Cons: an app that does not
         mark its voice as navigation is not known and is only talked over more
         quietly; the way Maps takes is not known, so the stories go by the position.
+        "Go with Google Maps" (operator, the same day) opens it with the place the
+        node found, or with the words typed; Google learns where to at that press
+        and at no other. Louise finds her own way there beside it, for the stories.
+        Maps' own next turn (asked by the operator the same day): no interface gives
+        it. It stands in Maps' notification, which an app may read only with access to
+        every notification on the phone. Not built.
       - Where the reader goes is kept nowhere on the phone, and never in a log of
         the node.
       - BRouter (MIT, one jar) with its ready road files, 10 GB for the world.

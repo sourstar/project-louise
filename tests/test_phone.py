@@ -63,6 +63,10 @@ def test_the_place_goes_to_the_node_alone_and_only_while_asked():
     assert "if (!now.current.here) return '';" in source["AskScreen.tsx"]
     assert {n for n, t in source.items() if "foregroundService" in t} == {"phone.ts"}
     assert "else await Location.stopLocationUpdatesAsync(GUIDE);" in source["phone.ts"], "an ended app is not followed"
+    # where to goes to Google Maps at the reader's own press alone (operator, 2026-12-26: "add the Go with Google Maps button")
+    assert {n for n, t in source.items() if "google.navigation" in t} == {"guidance.ts"}
+    assert {n for n, t in source.items() if "inMaps(" in t} == {"GuidePanel.tsx"}
+    assert source["GuidePanel.tsx"].count("inMaps(") == 1 and source["GuidePanel.tsx"].count("maps()") == 0 and source["GuidePanel.tsx"].count("press={maps}") == 1
     # what was told says where the reader has been: written by one file, sent by none
     assert {n for n, t in source.items() if "expo-file-system" in t} == {"phone.ts", "told.ts"}
     assert "node" not in re.sub(r"/\*.*?\*/", "", source["told.ts"], flags=re.S)

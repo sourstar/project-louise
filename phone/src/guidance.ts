@@ -6,6 +6,11 @@ import type { Play } from './reading.ts';
 /** It shows the way still, this long after it last spoke: a motorway has few turns. */
 const SHOWS = 45 * 60_000;
 
+/** Google Maps, driving there: the place where it is known, or the words typed. Google learns where to, and nothing
+ *  else: opened at the reader's own press and at no other time. */
+export const inMaps = (to: { latitude: number; longitude: number } | string): string =>
+  `google.navigation:mode=d&q=${typeof to === 'string' ? encodeURIComponent(to) : `${to.latitude},${to.longitude}`}`;
+
 export class Guidance {
   private on = false;
   private last = -Infinity;
@@ -17,6 +22,8 @@ export class Guidance {
     this.on = on; this.last = this.now();
     for (const w of [...this.waiting]) w();
   }
+  /** The way was given to it: from now on it shows it. */
+  given(): void { this.last = this.now(); }
   /** Whether it shows the way: the turns are not said twice. */
   get shows(): boolean { return this.on || this.now() - this.last < SHOWS; }
 
