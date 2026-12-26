@@ -407,12 +407,30 @@ def test_a_busy_model_that_is_parked_anyway_fails_and_a_request_too_short_is_not
 
 def test_a_park_that_reaches_the_server_before_the_request_does_is_not_counted_against_it(localai):
     """Found writing these tests: with no lead the first park could arrive while the model was still idle,
-    be rightly accepted, and the run called a failure."""
+    be rightly accepted, and the run called a failure.
+
+    The lead gives that order on a quiet machine; on a loaded one 0.15 s gives none (a full suite beside
+    others', 2026-12-26: `{(200, 'parked'): 1, (409, 'model_busy'): 29}`). So the first park is held here
+    until the long request has reached the stand-in, the order the lead is there to give, and what is tested
+    is the tool given that order, not the scheduler."""
     stand_in, server = localai
     stand_in.slow = 0.6
+
+    class LeadGiven(tool.Server):
+        first = True
+
+        def park(self, model):
+            if self.first:
+                self.first = False
+                deadline = time.monotonic() + 10.0
+                while not stand_in.running and time.monotonic() < deadline:
+                    time.sleep(0.005)
+                assert stand_in.running, "the long request never reached the stand-in"
+            return super().park(model)
+
     for _ in range(3):
         stand_in.state = "loaded"
-        passed, lines = tool.busy(server, "copy", sentences=64, lead=0.15)
+        passed, lines = tool.busy(LeadGiven(server.base), "copy", sentences=64, lead=0.15)
         assert passed, "\n".join(lines)
         assert "(200, 'parked')" not in lines[0]
 
