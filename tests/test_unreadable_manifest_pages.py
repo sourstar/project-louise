@@ -67,7 +67,7 @@ def _get_routes():
             if "GET" in (getattr(r, "methods", None) or ()):
                 yield path
     # the streams answer for ever (server-sent events): not a page
-    streams = ("/admin/network/bandwidth/stream", "/api/events")
+    streams = ("/admin/network/bandwidth/stream", "/api/node/bandwidth/stream", "/api/events")
     return sorted({p for p in walk(app.routes)
                    if "{" not in p and p not in streams
                    and not p.startswith(("/docs", "/openapi", "/redoc"))})
