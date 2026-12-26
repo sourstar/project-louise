@@ -246,3 +246,20 @@ def test_the_worker_builds_one_only_where_the_file_says_so(monkeypatch, tmp_path
     (tmp_path / "platform.toml").write_text('[node]\nbuild_place_index = "yes"\n', encoding="utf-8")
     with pytest.raises(ValueError, match="true or false"):
         platform_config.load()
+
+
+def test_the_keys_are_sorted_in_a_small_cache(tmp_path, monkeypatch):
+    """The node, 2026-12-26: 4,027 parts read, then a MemoryError. SQLite sorts
+    in twice its cache, beside the pages it holds, under DATA_LIMIT."""
+    said: list[str] = []
+    real = sqlite3.connect
+
+    def connect(*a, **kw):
+        con = real(*a, **kw)
+        con.set_trace_callback(said.append)
+        return con
+    monkeypatch.setattr(place_index.sqlite3, "connect", connect)
+    place_index.build([("r", _part(tmp_path / "p.jsonl.zst", MUNICH))], "wikidata", tmp_path / "index")
+    before = said[:next(i for i, s in enumerate(said) if s.startswith("CREATE INDEX places_key"))]
+    assert [s for s in before if "cache_size" in s][-1] == f"PRAGMA cache_size=-{place_index.SORT_KIB}"
+    assert (place_index.WRITE_KIB + 2 * place_index.SORT_KIB) * 1024 < place_index.DATA_LIMIT / 2

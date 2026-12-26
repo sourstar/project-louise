@@ -43,6 +43,11 @@ FILE = "places.sqlite"
 READERS = 3
 #: what each process of a build may allocate: READERS and the one that writes
 DATA_LIMIT = 1 << 30
+#: SQLite's page cache, KiB: while the places are written, and while their keys
+#: are sorted. A sort takes twice its cache beside the pages held: at 256 MiB it
+#: met DATA_LIMIT after every part was read (the node, 2026-12-26). 12 M keys,
+#: measured: 536 MiB and 24 s at 256, 80 MiB and 16 s at 32
+WRITE_KIB, SORT_KIB = 262_144, 32_768
 _SCHEMA = """
 CREATE TABLE places (id INTEGER PRIMARY KEY, key TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,
                      links INTEGER NOT NULL, names TEXT NOT NULL, inside TEXT NOT NULL);
@@ -153,7 +158,7 @@ def build(parts: list[tuple[str, str]], plugin: str, dest: Path, *, stop=None) -
         tmp.unlink(missing_ok=True)              # a stopped build's
         con = sqlite3.connect(tmp)
         try:
-            con.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-262144;" + _SCHEMA)
+            con.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;" + f"PRAGMA cache_size=-{WRITE_KIB};" + _SCHEMA)
             n = 0
             for f in files:
                 if stop is not None and stop():
@@ -161,6 +166,8 @@ def build(parts: list[tuple[str, str]], plugin: str, dest: Path, *, stop=None) -
                 for n, r in enumerate(_places(f), n + 1):
                     con.execute("INSERT INTO places VALUES (?,?,?,?,?,?,?)", (n, *r))
                     con.execute("INSERT INTO around VALUES (?,?,?,?,?)", (n, r[1], r[1], r[2], r[2]))
+            con.commit()
+            con.execute(f"PRAGMA cache_size=-{SORT_KIB}")
             con.execute("CREATE INDEX places_key ON places(key)")
             con.commit()
         finally:
