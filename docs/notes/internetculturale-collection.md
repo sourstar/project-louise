@@ -235,8 +235,17 @@ of their own).
 | `1877-`, `1877-?` | `1877/..` |
 | `sec. XVI`, `16. sec.`, `1501-1600` | `1501/1600` |
 | `prima metà 18. sec.` · `seconda metà 18. sec.` | `1701/1750` · `1751/1800` |
-| `inizio`, `fine`, `metà` of a century | the whole century: the origin gives no years |
+| `inizio` · `metà` · `fine 18. sec.` | `1701/1733` · `1734/1767` · `1768/1800`: its thirds (below) |
+| `fine 18. sec.-inizio 19. sec.` | `1768/1833`: from the first part's start to the second's end |
+| `metà XIX secolo dal 1840 al 1860` | `1840/1860`: stated years win over the words |
 | `s.d.`, `191951-5-1`, `seconda metà 06. sec.` | not read; the words kept |
+
+**Early, mid and late are the thirds of the range they qualify** (operator,
+2026-12-26), a century, a decade or any other: of n years, `inizio` is the first
+n/3 rounded, `fine` the last n/3 rounded, `metà` what lies between (a century 33,
+34, 33; a decade 3, 4, 3). `prima metà` and `seconda metà` are halves, as written.
+It is a convention, not the origin's statement, so a hit shows the origin's words
+and the span serves filters and sorting.
 
 `mag` goes first for a reason: `pico` gives some 1971 issues the date `VI` or
 `VII`, which `mag` has as 1971.
