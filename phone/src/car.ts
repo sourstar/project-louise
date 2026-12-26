@@ -1,5 +1,6 @@
 /** ANDROID AUTO (modules/car): what the car shows, and what is pressed or said there. */
 import { requireOptionalNativeModule } from 'expo';
+import { Guidance } from './guidance.ts';
 import type { Drawing } from './map.ts';
 
 /** What a locked screen cannot show. */
@@ -13,9 +14,13 @@ interface Native {
   awake(on: boolean): void;
   tone(name: Tone): void;
   addListener(event: 'command', heard: (p: Pressed) => void): { remove(): void };
+  addListener(event: 'guidance', heard: (g: { on: boolean }) => void): { remove(): void };
 }
 const native = requireOptionalNativeModule<Native>('LouiseCar');
 let last = '', drawn = '';
+/** A navigation app beside Louise, Google Maps say (Guidance.kt). */
+export const guidance = new Guidance();
+native?.addListener('guidance', g => guidance.set(g.on));
 export const car = {
   show(state: 'off' | 'held' | 'telling', title: string, says: string): void {
     const now = JSON.stringify([state, title, says]);

@@ -8,6 +8,8 @@ import type { Voice } from './session.ts';
 export type Play = (sound: ArrayBuffer, stop: AbortSignal) => Promise<void>;
 const IN_FLIGHT = 2;
 
+/** Nothing said over a reading takes longer. */
+const OVER = 30_000;
 export class Reading implements Voice {
   private readonly node: Node;
   private readonly play: Play;
@@ -15,6 +17,8 @@ export class Reading implements Voice {
   private now: { id: string; at: number; text: string; ended: boolean; pieces: string[]; stop: AbortController; more: () => void } | null = null;
   private overs: Promise<void> = Promise.resolve();
   private broken: AbortController | null = null;
+  private said: AbortController | null = null;
+  private since = 0;
   constructor(node: Node, play: Play, says: (state: { speaking: boolean; failed?: string }) => void) { this.node = node; this.play = play; this.says = says; }
 
   get speaking(): boolean { return this.now !== null; }
@@ -22,7 +26,14 @@ export class Reading implements Voice {
   ended(text: string): void { this.take(text, true); }
   /** Said over whatever is being read, one after another; the sentence it broke into is read again from its start. */
   over(sound: ArrayBuffer): Promise<void> {
-    const over = this.overs.then(async () => { this.broken?.abort(); await this.play(sound, new AbortController().signal); }).catch(() => {});
+    // another app that takes the sound for good leaves it unended: the next one, or the time, ends it
+    if (Date.now() - this.since > OVER) this.said?.abort();
+    const over = this.overs.then(async () => {
+      this.broken?.abort();
+      const mine = this.said = new AbortController(), late = setTimeout(() => mine.abort(), OVER);
+      this.since = Date.now();
+      try { await this.play(sound, mine.signal); } finally { clearTimeout(late); this.said = null; }
+    }).catch(() => {});
     this.overs = over;
     return over;
   }

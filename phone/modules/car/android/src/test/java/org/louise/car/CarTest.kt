@@ -187,4 +187,21 @@ class CarTest {
     assertNull(player.mediaMetadata.artworkData)
     assertEquals(listOf("250 m", "1 km", "8 km"), listOf(250, 1000, 8000).map(MapPicture::distance))
   }
+
+  @Test fun `a navigation app that speaks is told of, music is not, and one that never ends is let go`() {
+    val app = org.robolectric.RuntimeEnvironment.getApplication()
+    val sound = org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowAudioManager>(app.getSystemService(android.media.AudioManager::class.java))
+    fun of(usage: Int) = android.media.AudioAttributes.Builder().setUsage(usage).build()
+    val music = of(android.media.AudioAttributes.USAGE_MEDIA)
+    val way = of(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+    val told = mutableListOf<Boolean>()
+    fun plays(vararg a: android.media.AudioAttributes) { sound.setActivePlaybackConfigurationsFor(a.toList(), true); shadowOf(Looper.getMainLooper()).idle() }
+    Guidance.listen(app) { told += it }
+    plays(music); assertEquals(listOf<Boolean>(), told)
+    plays(music, way); plays(way); plays(music); assertEquals(listOf(true, false), told)
+    plays(way); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(Guidance.LONGEST + 1))
+    assertEquals(listOf(true, false, true, false), told)
+    plays(music); assertEquals(4, told.size); plays(way); assertEquals(5, told.size)
+    Guidance.end(); plays(music); assertEquals(5, told.size)
+  }
 }

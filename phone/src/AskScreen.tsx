@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { Hit, Options } from '../../gui/src/types';
-import { car } from './car.ts';
+import { car, guidance } from './car.ts';
 import { Choices } from './choices.ts';
 import { ChoicesPanel } from './ChoicesPanel.tsx';
 import { Company } from './company.ts';
@@ -159,7 +159,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
   }), [node, reading]);
   const going = useMemo(() => new Way({
     // a question being recorded would have it in it: the map shows the turn
-    turns: (all, passed, speed) => { if (choices.shown.get().turns && !recording.current) turning.at(all, passed, speed, locale().split('-')[0]!); },
+    turns: (all, passed, speed) => { if (choices.shown.get().turns && !guidance.shows && !recording.current) turning.at(all, passed, speed, locale().split('-')[0]!); },
     other: () => turning.clear(),
     route: (from, to, stop) => node.route(from, to, locale(), stop).catch((e: unknown) => { throw e instanceof Refused && e.status === 404 ? new Error('it is too old for this') : e; }),
     answered: a => {

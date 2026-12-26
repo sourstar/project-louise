@@ -7,7 +7,7 @@ import * as SecureStore from 'expo-secure-store';
 import * as Tasks from 'expo-task-manager';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, PermissionsAndroid } from 'react-native';
-import { car } from './car.ts';
+import { car, guidance } from './car.ts';
 import type { Fetch } from './node.ts';
 import { heading, type Heading, type Position } from './place.ts';
 import type { Play } from './reading.ts';
@@ -26,7 +26,7 @@ export const keep = (k: Kept | null) => (k ? SecureStore.setItemAsync('node', JS
 // ---- the loudspeaker ---------------------------------------------------------------
 let count = 0;
 let guiding = false;                 // the guide is on: it is heard with the screen locked too
-export const play: Play = async (sound, stop) => {
+export const play: Play = guidance.yields(async (sound, stop) => {
   const file = new File(Paths.cache, `said-${++count % 8}.wav`);     // the player takes a file: the last eight, written over
   file.create({ overwrite: true });
   file.write(new Uint8Array(sound));
@@ -43,7 +43,7 @@ export const play: Play = async (sound, stop) => {
       player.play();
     });
   } finally { player.remove(); }
-};
+});
 
 // ---- the microphone ------------------------------------------------------------------
 export type Mic = 'off' | 'connecting' | 'recording';

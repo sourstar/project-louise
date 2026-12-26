@@ -10,9 +10,9 @@ class CarModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("LouiseCar")
-    Events("command")
-    OnCreate { main.post { Car.app = { command, question -> sendEvent("command", mapOf("command" to command, "question" to question)) } } }
-    OnDestroy { main.post { Car.app = null; Car.show(Car.Shown()); appContext.reactContext?.let { EarService.close(it); Awake.off(it) } } }
+    Events("command", "guidance")
+    OnCreate { main.post { Car.app = { command, question -> sendEvent("command", mapOf("command" to command, "question" to question)) }; appContext.reactContext?.let { Guidance.listen(it) { on -> sendEvent("guidance", mapOf("on" to on)) } } } }
+    OnDestroy { main.post { Car.app = null; Guidance.end(); Car.show(Car.Shown()); appContext.reactContext?.let { EarService.close(it); Awake.off(it) } } }
     Function("show") { state: String, title: String, says: String -> main.post { Car.show(Car.Shown(state, title, says)) }; Unit }
     /** Whether a car is connected: a map is drawn for nobody else. */
     Function("connected") { Car.player != null }

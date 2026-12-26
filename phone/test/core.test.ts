@@ -5,6 +5,7 @@ import { Node, type Answer, type Asked } from '../src/node.ts';
 import { nodeOf } from '../src/pair.ts';
 import { Guide, next, reach, tale, type Around, type Did, type Memory, type Near, type Tale } from '../src/guide.ts';
 import { Company } from '../src/company.ts';
+import { Guidance } from '../src/guidance.ts';
 import { said, Turns, type Turn } from '../src/turns.ts';
 import { Voices } from '../src/voices.ts';
 import { far, goal, wayTo } from '../src/goal.ts';
@@ -501,4 +502,15 @@ test('the way: its turns, going against it, and far from its end only joined aga
   assert.ok(Math.abs(offset(east(0), asked.at(-1)!)[0] - 18_000) < 5); assert.equal(w.rest()!.length, 44); w.at(fix(17_500)); assert.ok(Math.abs(g().turn!.in_m - 22_500) < 60 && g().turn!.name === 'far'); assert.ok(Math.abs(g().left_s - 2069) < 40);
   // against it: found again, though on its line
   const n = asked.length; now += 11_000; w.at({ ...fix(17_400), course: 270 }); now += 6_000; w.at({ ...fix(17_300), course: 270 }); await settle(); assert.ok(asked.length > n);
+});
+
+test('beside Google Maps: silent while it speaks, the sentence read again, and its turns not said twice', async () => {
+  let now = 10_000_000, ends = () => {}; const g = new Guidance(() => now), played: string[] = [];
+  const play = g.yields((s, stop) => new Promise(done => { played.push(new TextDecoder().decode(s)); ends = done; stop.addEventListener('abort', () => { played.push('cut'); done(); }); }));
+  const say = (t: string) => new TextEncoder().encode(t).buffer as ArrayBuffer; let over = 0;
+  assert.equal(g.shows, false); const stop = new AbortController();
+  void play(say('A'), stop.signal).then(() => { over++; }); await settle(); g.set(true); await settle(); assert.deepEqual(played, ['A', 'cut']); assert.equal(g.shows, true);
+  g.set(false); await settle(); assert.deepEqual(played, ['A', 'cut', 'A']); assert.equal(over, 0); ends(); await settle(); assert.equal(over, 1);
+  g.set(true); void play(say('B'), stop.signal).then(() => { over++; }); await settle(); assert.equal(played.length, 3, 'it waits for the end'); stop.abort(); await settle(); assert.deepEqual([over, played.length], [2, 3]);
+  g.set(false); await settle(); assert.equal(played.length, 3); now += 46 * 60_000; assert.equal(g.shows, false);
 });

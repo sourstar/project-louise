@@ -440,6 +440,14 @@ and the compass value".
         found again from there, at most every 10 s. More than 30 km from its end only
         to a point 15 km on, which takes a second or two, and the old way from
         there. 120 m from its end it is over.
+      - **Beside Google Maps** (operator, the same day: "The app should ideally run
+        together with google maps"), or any navigation app: while it speaks Louise
+        is silent and then reads the sentence again (`guidance.ts`, Guidance.kt), and
+        for 45 minutes after it last spoke she says no turns of her own. Android
+        says that something plays as navigation, not whose nor what. Pros: nothing
+        to set, nothing asked of Google or told to it. Cons: an app that does not
+        mark its voice as navigation is not known and is only talked over more
+        quietly; the way Maps takes is not known, so the stories go by the position.
       - Where the reader goes is kept nowhere on the phone, and never in a log of
         the node.
       - BRouter (MIT, one jar) with its ready road files, 10 GB for the world.

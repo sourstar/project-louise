@@ -76,7 +76,7 @@ def test_what_the_car_shows_goes_to_the_car_alone():
     Media3 is in the app. Its behaviour is tested beside it (gradle, CarTest)."""
     car = PHONE / "modules/car/android"
     kotlin = {f.name: f.read_text(encoding="utf-8") for f in (car / "src/main").rglob("*.kt")}
-    assert set(kotlin) == {"Car.kt", "CarModule.kt", "CarService.kt", "GuidePlayer.kt", "EarService.kt", "Awake.kt", "MapPicture.kt"}
+    assert set(kotlin) == {"Car.kt", "CarModule.kt", "CarService.kt", "GuidePlayer.kt", "EarService.kt", "Awake.kt", "MapPicture.kt", "Guidance.kt"}
     assert "if (!allowed(controller.packageName, controller.isTrusted)) MediaSession.ConnectionResult.reject()" in kotlin["CarService.kt"]
     for name, text in kotlin.items():
         assert not re.search(r"\bLog\.|println|java\.net|okhttp|https?://", text), name
