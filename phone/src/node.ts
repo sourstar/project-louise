@@ -29,6 +29,8 @@ export interface Voiceprint {
   consents?: Record<string, { text: string; sha256: string }>; companion_consents?: Record<string, { text: string; sha256: string }>;
   companions?: { id: string; name: string; again: boolean }[]; sentences?: Record<string, string[]>;
 }
+/** The voices a reader may choose from; `account`: null where they have none. */
+export interface Offered { voices: { name: string; voice: string; language: string | null }[]; default: string | null; account: { name: string; voice: string | null } | null }
 export type JobKind = 'search' | 'answer';
 
 const job = (id: string) => '/api/ask/relay/' + encodeURIComponent(id);
@@ -40,6 +42,8 @@ export class Node {
   readonly address: string;
   private readonly token: string;
   private readonly fetch: Fetch;
+  /** Said with each sentence, for a reader with no account to keep it (voices.ts). */
+  voice: string | null = null;
   constructor(address: string, token: string, fetch: Fetch) { this.address = address; this.token = token; this.fetch = fetch; }
 
   private async request(method: string, path: string, body?: { type: string; data: string | Uint8Array<ArrayBuffer> }, signal?: AbortSignal,
@@ -100,9 +104,12 @@ export class Node {
     await this.request('POST', '/api/ask/voiceprint' + (companion === null ? '' : '/companions'), multipart([['consent', consent], ...(companion === null ? [] : [['name', companion] as [string, string]]), ...clips.map(c => ['clip', c] as [string, Uint8Array])]));
   }
   async forgetVoice(companion: string | null = null): Promise<void> { await this.request('DELETE', '/api/ask/voiceprint' + (companion === null ? '' : '/companions/' + encodeURIComponent(companion))); }
+  voices() { return this.json<Offered>('GET', '/api/ask/voices'); }
+  /** Kept with the reader's account; null: the node's own choice. */
+  chooseVoice(voice: string | null) { return this.json<Offered>('POST', '/api/ask/voice', { voice }); }
   /** One piece of a reading; null where nothing of it is said (a citation alone). */
   async speak(piece: { text: string; lang: string | null; context: string; reading: string; n: number; last: boolean }, signal: AbortSignal): Promise<ArrayBuffer | null> {
-    const body = { input: piece.text, ...(piece.lang ? { language: piece.lang } : { context: piece.context.slice(0, 2000) }) };
+    const body = { input: piece.text, ...(this.voice && { voice: this.voice }), ...(piece.lang ? { language: piece.lang } : { context: piece.context.slice(0, 2000) }) };
     try {
       const r = await this.request('POST', '/v1/audio/speech', { type: 'application/json', data: JSON.stringify(body) }, signal,
         { 'Louise-Reading': `${piece.reading}/${piece.n}${piece.last ? '/last' : ''}` });

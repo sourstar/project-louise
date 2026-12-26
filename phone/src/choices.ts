@@ -9,10 +9,11 @@ export interface Chosen {
   how: 'summary' | 'search'; speed: boolean; searchIn: 'text' | 'images' | 'both';
   lang: string | null;                      // the answer's language; null: the question's
   mode: 'hybrid' | 'fts' | 'dense' | 'catalog'; limit: number; depth: number;
+  voice: string | null;                     // for a reader with no account (voices.ts); null: the node's
   languages: 'main' | 'extended' | 'all';   // never kept: a request, made each time
 }
 export interface File { read(): unknown; write(all: object): void }
-const FIRST: Chosen = { off: [], annotationsOff: [], how: 'summary', speed: false, searchIn: 'text', lang: null, mode: 'hybrid', limit: 10, depth: 50, languages: 'main' };
+const FIRST: Chosen = { off: [], annotationsOff: [], how: 'summary', speed: false, searchIn: 'text', lang: null, mode: 'hybrid', limit: 10, depth: 50, voice: null, languages: 'main' };
 const one = <T,>(v: unknown, of: readonly T[], or: T): T => (of.includes(v as T) ? v as T : or);
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string') : []);
 /** null: every one, which is what the node takes for "all"; []: none. */
@@ -30,7 +31,7 @@ export class Choices {
     const n = (v: unknown, or: number) => (Number.isInteger(v) && (v as number) > 0 ? v as number : or);
     this.shown.set({ off: names(k.off), annotationsOff: names(k.annotationsOff), how: one(k.how, ['summary', 'search'], 'summary'), speed: k.speed === true,
       searchIn: one(k.searchIn, ['text', 'images', 'both'], 'text'), lang: typeof k.lang === 'string' ? k.lang : null,
-      mode: one(k.mode, ['hybrid', 'fts', 'dense', 'catalog'], 'hybrid'), limit: n(k.limit, FIRST.limit), depth: n(k.depth, FIRST.depth) });
+      mode: one(k.mode, ['hybrid', 'fts', 'dense', 'catalog'], 'hybrid'), limit: n(k.limit, FIRST.limit), depth: n(k.depth, FIRST.depth), voice: typeof k.voice === 'string' ? k.voice : null });
   }
 
   /** What the node offers: a choice it does not know goes back to the first. */

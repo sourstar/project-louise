@@ -10,7 +10,7 @@ const Chip = ({ says, on, press, role }: { says: string; on: boolean; press: () 
   <Pressable accessibilityRole={role} accessibilityState={{ checked: on }} accessibilityLabel={says} onPress={press} style={[S.button, on && S.primary]}>
     <Text style={S.text}>{on ? '✓ ' : ''}{says}</Text></Pressable>
 );
-function Pick<T extends string | number | null>({ title, value, of, pick }: { title: string; value: T; of: [T, string][]; pick: (v: T) => void }) {
+export function Pick<T extends string | number | null>({ title, value, of, pick }: { title: string; value: T; of: [T, string][]; pick: (v: T) => void }) {
   return (
     <View accessibilityRole="radiogroup" accessibilityLabel={title} style={{ gap: 6 }}>
       <Note>{title}</Note>

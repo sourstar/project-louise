@@ -456,7 +456,12 @@ and the compass value".
   counts and the legs. One line says them; they are kept on the phone. A question
   said aloud is always answered; the guide takes the collections and the
   annotations alone. Not there: the sources translated, the PDF and its paper,
-  the follow-up questions, the choice of the voice.
+  the follow-up questions.
+- **The voice that reads aloud** (operator, 2026-12-26: "How do I select a voice in the
+  app?", then "A", to add it). The voices `GET /api/ask/voices` offers the reader, or
+  Louise's own choice; tapped, it says its name. Kept with the account, so the web page
+  and the app read in the same one; with no account, on the phone. Pros: one choice for
+  every client. Cons: two people sharing an account share the voice.
 - **Asking with the screen locked** (operator, 2026-12-26: "start the microphone
   with the screen locked while we wait"). While the guide is on, a notification on
   the locked screen has one button, "Ask", and the car's screen the same.

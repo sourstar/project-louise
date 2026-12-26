@@ -5,6 +5,7 @@ import { Node, type Answer, type Asked } from '../src/node.ts';
 import { nodeOf } from '../src/pair.ts';
 import { Guide, next, reach, tale, type Around, type Did, type Memory, type Near, type Tale } from '../src/guide.ts';
 import { Company } from '../src/company.ts';
+import { Voices } from '../src/voices.ts';
 import { far, goal, wayTo } from '../src/goal.ts';
 import { Way, type Route } from '../src/way.ts';
 import { CarMap, draw, ground, named, offset, radius, joined, stretch, type Drawing, type Streets } from '../src/map.ts';
@@ -428,4 +429,22 @@ test('the way on the map: what is left of it, cut to the picture, and its end', 
   const seen = draw(at, 0, [{ key: 'c', name: 'Colmar', distance_m: 200, side: null, ...east(200) }], null, () => false, 0, null, { line: line([0, 0], [200, 0]), name: 'Colmar' });
   assert.equal(seen.goal?.name, '', 'named once');
   assert.equal(draw(at, 0, [], null, () => false).way, undefined);
+});
+
+test('the voice: kept with the account, or on the phone where there is none; refused, the one before stays', async () => {
+  const list = [{ name: 'Ada', voice: 'p:1', language: 'en' }, { name: 'Bert', voice: 'p:2', language: null }];
+  let kept: object = {}; const file = { read: () => kept, write: (o: object) => { kept = o; } };
+  let account: { name: string; voice: string | null } | null = { name: 'ada', voice: 'p:2' }, refuse = false; const asked: [string, string?][] = [];
+  const node = new Node('http://n', 't', async (url, init) => {
+    asked.push([url.slice(8), init.body as string | undefined]);
+    if (init.method === 'POST' && url.endsWith('/voice')) { if (refuse) return Response.json({ detail: 'not enabled' }, { status: 403 }); account!.voice = JSON.parse(init.body as string).voice; }
+    return url.endsWith('/speech') ? new Response(new Uint8Array(1)) : Response.json({ voices: list, default: 'p:1', account });
+  });
+  const speak = async () => { await node.speak({ text: 'Hi.', lang: null, context: '', reading: 'r', n: 0, last: true }, new AbortController().signal); return JSON.parse(asked.at(-1)![1]!).voice; };
+  const v = new Voices(node, new Choices(file, 'de')); await v.load(); assert.equal(v.shown.get().now, 'p:2');
+  assert.equal(await v.choose('p:1'), true); assert.deepEqual([asked.at(-1), v.shown.get().now, await speak()], [['/api/ask/voice', '{"voice":"p:1"}'], 'p:1', undefined], 'the node knows it by the account');
+  refuse = true; assert.equal(await v.choose('p:2'), false); assert.deepEqual([v.shown.get().now, /not enabled/.test(v.shown.get().failed)], ['p:1', true]);
+  account = null; await v.load(); const n = asked.length; assert.equal(v.shown.get().now, null); await v.choose('p:2'); assert.equal(asked.length, n); assert.equal(await speak(), 'p:2');
+  const again = new Voices(node, new Choices(file, 'de')); await again.load(); assert.equal(again.shown.get().now, 'p:2', 'the next day');
+  list.pop(); await again.load(); assert.deepEqual([again.shown.get().now, await speak()], [null, undefined], 'a voice the node lost');
 });

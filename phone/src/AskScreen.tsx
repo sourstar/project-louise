@@ -24,6 +24,8 @@ import { Button, Note, Panel } from './ui.tsx';
 import { VoicePanel } from './VoicePanel.tsx';
 import { ended, goal, unknown, wayTo } from './goal.ts';
 import { Way } from './way.ts';
+import { Voices } from './voices.ts';
+import { VoicesPanel } from './VoicesPanel.tsx';
 
 function Source({ hit, label }: { hit: Hit; label: string }) {
   const [open, setOpen] = useState(false);
@@ -48,6 +50,8 @@ const PHASE = { none: '', searching: 'Searching…', answering: 'Writing the ans
 export function AskScreen({ node, title, me, leave }: { node: Node; title: string; me: string | null; leave: () => void }) {
   const [voice, setVoice] = useState<{ speaking: boolean; failed?: string }>({ speaking: false });
   const choices = useMemo(() => new Choices(choicesFile, locale()), []);
+  const voices = useMemo(() => new Voices(node, choices), [node, choices]);
+  useEffect(() => { void voices.load(); }, [voices]);
   const ear = useMemo(() => new Ear(car), []);
   useEffect(() => () => ear.end(), [ear]);
   const reading = useMemo(() => new Reading(node, play, v => { setVoice(v); if (v.failed) ear.tone('failed'); }), [node, ear]);
@@ -190,6 +194,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
       <ScrollView contentContainerStyle={S.scroll} keyboardShouldPersistTaps="handled">
         <View style={[S.row, { justifyContent: 'space-between' }]}><Text style={S.h1} accessibilityRole="header">{title}</Text><Button says="Disconnect" press={leave} /></View>
         {options && !giving && <ChoicesPanel choices={choices} offered={options} />}
+        {!giving && <VoicesPanel voices={voices} hear={name => { if (!atWork.current() || voice.speaking) reading.read(name); }} />}
         <VoicePanel node={node} lang={locale().split('-')[0]!} guided={guided} others={others.map(o => o.name)} busy={give} />
         {!guided && !giving && <PlacePanel on={here} setOn={setHere} place={place} />}
         {!giving && <GuidePanel guide={guiding} way={going} company={company} start={startGuide} stop={() => { going.end(); guiding.set(false); drawing.gone(); setGuided(false); }} />}

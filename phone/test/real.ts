@@ -72,6 +72,9 @@ assert.equal(session.shown.get().phase, 'done', session.shown.get().notice);
 // the streets under a car's map: this node holds none, and says so
 const ground = await node.streets({ latitude: 48.1373, longitude: 11.5755, radius_m: 1000 }, new AbortController().signal);
 assert.deepEqual([ground.main, ground.credit, /holds no street map/.test(ground.why ?? '')], [[], '© OpenStreetMap', true]);
+// the voices to choose from, and one it does not have
+assert.equal((await node.voices()).account?.name, 'ada');
+await assert.rejects(node.chooseVoice('no-such'), (e: unknown) => e instanceof Refused && [400, 403].includes(e.status));
 // where to: the place is found by its name; this node holds no roads, and says so; a name it does not know
 const goes: object[] = [], way = new Way({ route: (from, to, stop) => node.route(from, to, 'de-DE-u-mu-celsius', stop), answered: a => { goes.push(a); } });
 for (const to of ['Frauenkirche', 'Atlantis']) {
