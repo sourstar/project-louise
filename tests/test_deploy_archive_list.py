@@ -1,6 +1,7 @@
 """What the deploy's archive holds (München, 2026-12-26: 93f77b8b stopped on
 a test that reads .gitattributes, which was not in it; the phone app's
-folder, which tests/test_phone.py reads, was not either)."""
+folder, which tests/test_phone.py reads, was not either; nor, for 0a8d577,
+CLAUDE.md, which tests/test_moe_record_replay.py reads, and pytest.ini)."""
 from __future__ import annotations
 
 import re
@@ -12,8 +13,8 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = (REPO / "deploy/16f/deploy-louise-madlad-t5.sh").read_text(encoding="utf-8")
 #: at the top of the repository, and why no deploy needs it
-NOT_SENT = {".env.example", ".scratch_probe.py", "CLAUDE.md", "LICENSE", "README.md", "calibration.live.json",
-            "docker-compose.yaml", "pytest.ini", "tests_campaign"}
+NOT_SENT = {".env.example", ".scratch_probe.py", "LICENSE", "README.md", "calibration.live.json",
+            "docker-compose.yaml", "tests_campaign"}
 
 
 def _list(name: str) -> set[str]:

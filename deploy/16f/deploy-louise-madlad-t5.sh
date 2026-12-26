@@ -3,7 +3,8 @@
 # without its one-off steps: the bundles are on tank already, contribute.sh is
 # retired). /tmp/louise-src.tgz = git archive <sha> app tests tools docs
 # calibration describe native gui phone deploy requirements.txt requirements-dev.txt requirements-build.txt
-# constraints.txt Dockerfile .dockerignore .gitignore .gitattributes platform.toml.example (native/ and
+# constraints.txt Dockerfile .dockerignore .gitignore .gitattributes platform.toml.example
+# pytest.ini CLAUDE.md (native/ and
 # requirements-build.txt since D + E: the image compiles louise_cdc and the textifier);
 # /tmp/louise-commit = <sha>.
 #   ssh root@<node> bash -s < deploy-louise-tip.sh
@@ -42,7 +43,7 @@ set -euo pipefail
 trap 'rc=$?; echo "deploy: stopped at line $LINENO (exit $rc): $BASH_COMMAND" >&2' ERR
 ROOT=/mnt/ssd4/apps/louise-rag
 TREE="app tests tools docs calibration describe native gui phone"
-FILES="requirements.txt requirements-dev.txt requirements-build.txt constraints.txt Dockerfile .dockerignore .gitignore .gitattributes platform.toml.example"
+FILES="requirements.txt requirements-dev.txt requirements-build.txt constraints.txt Dockerfile .dockerignore .gitignore .gitattributes platform.toml.example pytest.ini CLAUDE.md"
 TGZ=/tmp/louise-src.tgz
 COMMIT=$(cat /tmp/louise-commit)
 HOLD=/root/supervise/louise.hold
