@@ -14,7 +14,6 @@ the old web interface goes; then they come here. An act refused by a rule is
 409, one that does not read 400."""
 from __future__ import annotations
 
-import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -119,7 +118,7 @@ def config_apply(body: ConfigApply):
     display_names.invalidate()
     also = out.get("also") or {}
     mode = _mode_now(name) if "embed" in values or "embed" in also else None
-    applied_now = _scope_now(held, mode) if mode else True
+    applied_now = db.embed_mode_now(held, mode) if mode else True
     if mode or "share" in values or "share" in also or {"locked", "state"} & set(values):
         _digest()
     notes = node_state.embedding_blockers(name, mode) if mode and mode != "off" else []
@@ -139,22 +138,6 @@ def _mode_now(name: str) -> str | None:
     (invariant 10); None where the collection is not served."""
     after = collections_mod.by_name(name)
     return None if after is None else collections_mod.desired_embed_mode(after)[0]
-
-
-def _scope_now(collection, mode: str) -> bool:
-    """The embed mode in the manifest at once; False where it is busy: the
-    worker applies the file within a round."""
-    try:
-        con = db.connect(collection)
-        con.execute("PRAGMA busy_timeout=2000")
-        scope = db.get_scope(con)
-        scope["embed_mode"] = mode
-        db.set_scope(con, scope)
-        db.log_event(con, "info", "control", f"embed mode -> {mode!r} for {collection.name!r} via the API "
-                                             f"(written to its file: permanent)")
-        return True
-    except (sqlite3.OperationalError, db.NoManifest):
-        return False
 
 
 @router.post("/api/hold/collection/lock")

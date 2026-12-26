@@ -151,7 +151,7 @@ def test_a_busy_manifest_does_not_lose_the_setting(client, config_dir, monkeypat
 
     def busy(*a, **k):
         raise sqlite3.OperationalError("database is locked")
-    monkeypatch.setattr(admin_api.db, "set_scope", busy)
+    monkeypatch.setattr(db, "set_scope", busy)
     r = _apply(client, embed="off")
     assert r.status_code == 200 and r.json()["applied_now"] is False
     assert _file(config_dir)["embed"] == "off"
