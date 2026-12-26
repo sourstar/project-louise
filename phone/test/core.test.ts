@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { events, follow } from '../src/job.ts';
 import { Node, type Answer, type Asked } from '../src/node.ts';
 import { nodeOf } from '../src/pair.ts';
-import { about, direction, heading, point, where } from '../src/place.ts';
+import { about, direction, heading, point, told, where } from '../src/place.ts';
 import { Reading } from '../src/reading.ts';
 import { RATE, Recording } from '../src/recording.ts';
 import { cut } from '../src/sentences.ts';
@@ -89,4 +89,8 @@ test('the place and the compass in words', () => {
   assert.deepEqual([0, 359, 45, 180, 270, 348.74, 348.76].map(point), ['N', 'N', 'NE', 'S', 'W', 'NNW', 'N']);
   assert.equal(direction(heading({ trueHeading: 359.7, magHeading: 1, accuracy: 3 })), '0° N');
   assert.equal(heading({ trueHeading: -1, magHeading: 90, accuracy: 3 }).north, 'magnetic');
+  const h = (accuracy: number, north: 'true' | 'magnetic' = 'true') => ({ degrees: 90, north, accuracy });
+  assert.equal(told(p, h(3), 1000)?.heading, 90);
+  assert.equal(told(p, h(1), 1000)?.heading, null); assert.equal(told(p, h(3, 'magnetic'), 1000)?.heading, null); assert.equal(told(p, null, 1000)?.heading, null);
+  assert.equal(told(p, null, 121_000), null); assert.equal(told(null, h(3), 0), null);
 });

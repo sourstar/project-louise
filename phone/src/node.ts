@@ -54,6 +54,10 @@ export class Node {
     if (!r.body) throw new Error('the node gave no stream');
     return r.body;
   }
+  /** What is around a position, by the node's own collections: `said` is one sentence of it. */
+  places(p: { latitude: number; longitude: number; accuracy: number | null; heading: number | null; lang?: string }, signal: AbortSignal) {
+    return this.request('POST', '/api/ask/places', { type: 'application/json', data: JSON.stringify(p) }, signal).then(r => r.json() as Promise<{ said: string | null; why?: string }>);
+  }
   /** The microphone is open: the node keeps the question's models ready. */
   listening() { return this.request('POST', '/api/ask/active?starting=mic').then(() => {}, () => {}); }
   async transcribe(wav: Uint8Array, signal?: AbortSignal): Promise<string> {

@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
-from app.ask import condense
+from app.ask import auth, condense
 from app.hold.codex import CodexError
 
 router = APIRouter(prefix="/api/ask", tags=["ask"])
@@ -231,6 +231,26 @@ async def lookup(body: LookupBody, request: Request) -> JSONResponse:
     from app.ask import lookup as lookup_mod
     who, admin = query_trace.viewer_of(request)
     return _answer(query_trace.run, "ask:lookup", who, admin, body.id, lookup_mod.lookup, body.id)
+
+
+class PlacesBody(BaseModel):
+    """A position, as a phone's GPS and compass give it. In the body, never in
+    the address: an address is written to access logs."""
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    #: degrees from true north the reader faces, and the position's error in metres
+    heading: float | None = Field(None, ge=0, le=360)
+    accuracy: float | None = Field(None, ge=0)
+    #: the names' language
+    lang: str | None = Field(None, max_length=16)
+
+
+@router.post("/places", dependencies=[Depends(auth.require_named_client)])
+def places(body: PlacesBody) -> JSONResponse:
+    """What is around the reader (app/ask/places.py). Not traced: a position is nobody's log line."""
+    from app.ask import places as places_mod
+    return _answer(places_mod.around, body.latitude, body.longitude, heading=body.heading,
+                   accuracy=body.accuracy, lang=body.lang)
 
 
 class TraverseBody(BaseModel):

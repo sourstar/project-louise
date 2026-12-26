@@ -1,0 +1,165 @@
+"""WHAT IS AROUND A POSITION (app/ask/places.py, app/hold/place_index.py;
+docs/notes/client-interfaces.md §9)."""
+from __future__ import annotations
+
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+
+from app.ask import places
+from app.engines import collections as collections_mod
+from app.hold import collection as col, place_index
+from app.pack import records as pack_records
+from app.plugins.wikidata.source import index_place
+from app.store import config
+from tests.test_public_api import client  # noqa: F401 — the fixture
+
+
+def _st(value: dict, rank: str = "normal", **more) -> dict:
+    return {"rank": rank, "mainsnak": {"snaktype": "value", "datavalue": {"value": value}}, **more}
+
+
+def entity(q: str, lat, lon, links: int = 1, inside: str | None = None, **labels) -> dict:
+    claims = {"P625": [_st({"latitude": lat, "longitude": lon, "globe": "http://www.wikidata.org/entity/Q2"})]}
+    if inside:
+        claims["P131"] = [_st({"id": inside})]
+    return {"id": q, "claims": claims, "sitelinks": {f"w{i}": {} for i in range(links)},
+            "labels": {k: {"language": k, "value": v} for k, v in labels.items()}}
+
+
+MUNICH = [entity("Q1726", 48.1372, 11.5755, 0, None, en="Munich", de="München"),
+          entity("Q1", 48.5, 11.0, 90, None, en="Munich", de="München"),
+          entity("Q2", 48.6, 11.0, 20, "Q1", en="Altstadt"),
+          entity("Q3", 48.1373, 11.5755, 40, "Q2", en="Marienplatz"),
+          entity("Q4", 48.1386, 11.5731, 60, "Q2", en="Munich Frauenkirche", de="Frauenkirche"),
+          entity("Q5", 48.14, 11.58, 5, "Q2") | {"claims": {}}]
+
+
+def _part(path, entities) -> str:
+    pack_records.write_shard(path, [{"uid": f"wikidata:{e['id'][1:]}", "native_id": int(e["id"][1:]), "lang": "mul",
+                                     "title": e["id"], "extra": e} for e in entities], frame_records=2)
+    return str(path)
+
+
+def held(monkeypatch, tmp_path, *names: str, entities=MUNICH, root: str = "r1"):
+    """Collections of wikidata's plugin held under a root of their own, each with one part."""
+    louise = tmp_path / "held"
+    monkeypatch.setenv("LOUISE_ROOT", str(louise))
+    monkeypatch.setattr(config, "CACHE_DIR", str(tmp_path / "fast"))
+    cs = [SimpleNamespace(name=n, plugin="wikidata") for n in names]
+    monkeypatch.setattr(collections_mod, "load_all", lambda: [*cs, SimpleNamespace(name="books", plugin="gutenberg")])
+    snaps = {}
+    for n in names:
+        tree = col.shard_dir_of(louise / "collections", n)
+        (tree / "records").mkdir(parents=True, exist_ok=True)
+        _part(tree / f"records/{root}.jsonl.zst", entities)
+        snaps[tree] = SimpleNamespace(snapshot_id="2026-11", shards=(SimpleNamespace(path=f"records/{root}.jsonl.zst", root=root),))
+    return louise / "collections", snaps, cs
+
+
+def munich(monkeypatch, tmp_path) -> None:
+    """A node that knows Munich (tests/test_phone.py asks it)."""
+    with monkeypatch.context() as m:
+        root, snaps, cs = held(m, tmp_path, "wikidata")
+        place_index.maintain(root, snaps.get, log=lambda _: None)
+        index = place_index.held(next(iter(snaps)))
+    monkeypatch.setattr(places, "_collections", lambda: cs)
+    monkeypatch.setattr(place_index, "held", lambda tree: index)
+
+
+# ---- what an entity says of its place ----------------------------------------------------
+
+def test_a_place_is_the_best_ranked_one_on_earth_with_an_article():
+    e = entity("Q9", "48.1", "11.5", 3, "Q1", en="A", mul="A", de="A", fr="B")
+    assert index_place(e) == ("wikidata:Q9", 48.1, 11.5, 3, {"en": "A", "fr": "B", "mul": "A"}, ["wikidata:Q1"])
+    old = _st({"id": "Q7"}, qualifiers={"P582": [{}]})
+    e["claims"]["P131"].insert(0, old)
+    e["claims"]["P625"].append(_st({"latitude": 1, "longitude": 2}, "preferred"))
+    e["claims"]["P625"].append(_st({"latitude": 3, "longitude": 4}, "deprecated"))
+    assert index_place(e)[1:3] == (1.0, 2.0) and index_place(e)[5] == ["wikidata:Q1"]
+    moon = entity("Q8", 1, 2, 3, en="Crater")
+    moon["claims"]["P625"][0]["mainsnak"]["datavalue"]["value"]["globe"] = "http://www.wikidata.org/entity/Q405"
+    nowhere = entity("Q8", 1, 2, 3, en="X")
+    nowhere["claims"]["P625"][0]["mainsnak"] = {"snaktype": "somevalue"}
+    for none in (moon, nowhere, entity("Q8", 1, 2, 0, en="X"), entity("Q8", 1, 2, 3), entity("Q8", 91, 2, 3, en="X"), {}):
+        assert index_place(none) is None
+
+
+# ---- the index --------------------------------------------------------------------------------
+
+def test_sisters_have_one_index_and_a_new_snapshot_s_takes_the_old_one_s_place(monkeypatch, tmp_path):
+    root, snaps, _ = held(monkeypatch, tmp_path, "wikidata", "wikidata-nemo")
+    built = []
+    real = place_index.build
+    monkeypatch.setattr(place_index, "build", lambda *a, **kw: built.append(1) or real(*a, **kw))
+    a, b = snaps
+    place_index.maintain(root, snaps.get, log=lambda m: None)
+    place_index.maintain(root, snaps.get, log=lambda m: None)
+    assert len(built) == 1 and place_index.held(a) == place_index.held(b) != None  # noqa: E711
+    old = place_index.held(a)
+    _, new, _ = held(monkeypatch, tmp_path, "wikidata", "wikidata-nemo", root="r2")
+    place_index.maintain(root, new.get, stop=iter([False, True, True]).__next__, log=lambda m: None)
+    assert place_index.held(a) == old, "the old one answers until the new one is whole"
+    place_index.maintain(root, new.get, log=lambda m: None)
+    place_index.maintain(root, new.get, log=lambda m: None)
+    assert place_index.held(a) == place_index.held(b) != old and not old.exists()
+
+
+def test_a_failed_build_is_said_once_and_a_part_still_coming_waited_for(monkeypatch, tmp_path):
+    root, snaps, _ = held(monkeypatch, tmp_path, "wikidata")
+    (tree, snap), said, failed = next(iter(snaps.items())), [], {}
+    part = tree / snap.shards[0].path
+    data = part.read_bytes()
+    part.unlink()
+    assert place_index.maintain(root, snaps.get, log=said.append, failed=failed) == [] and said == []
+    part.write_bytes(b"not a part")
+    for _ in range(2):
+        place_index.maintain(root, snaps.get, log=said.append, failed=failed)
+    assert len(said) == 1 and "could not be built" in said[0] and place_index.held(tree) is None
+    part.write_bytes(data)
+    got = place_index.maintain(root, snaps.get, log=said.append, isolated=True)
+    assert got and place_index.held(tree) is not None, "in a process of its own"
+
+
+def test_the_look_is_the_r_tree_s_and_the_key_s(monkeypatch, tmp_path):
+    munich(monkeypatch, tmp_path)
+    p = place_index.held(tmp_path)
+    con = sqlite3.connect(p)
+    plan = lambda sql, *a: " / ".join(r[3] for r in con.execute("EXPLAIN QUERY PLAN " + sql, a))  # noqa: E731
+    look = plan(places._AROUND, 1, 2, 3, 4)
+    assert "VIRTUAL TABLE INDEX" in look and "SCAN p" not in look and "TEMP B-TREE" not in look
+    assert "USING INDEX places_key" in plan("SELECT names, inside FROM places WHERE key = ?", "x")
+
+
+# ---- the answer ----------------------------------------------------------------------------------
+
+def test_what_is_around_is_named_measured_and_sided(monkeypatch, tmp_path):
+    munich(monkeypatch, tmp_path)
+    got = places.around(48.1373, 11.5755, heading=0, accuracy=5, lang="de-DE")
+    assert [(p["key"], p["name"], p["side"]) for p in got["places"]] == [
+        ("wikidata:Q3", "Marienplatz", None), ("wikidata:Q4", "Frauenkirche", "to the left")]
+    assert got["places"][1]["distance_m"] == 230 and got["inside"] == ["Altstadt", "München"]
+    assert got["said"] == ("I am in Altstadt, München. Around me, the nearest and best known first: Marienplatz (0 m); "
+                           "Frauenkirche (230 m, to the left).")
+    assert places.around(48.1373, 11.5755, heading=300)["places"][1]["side"] == "ahead"
+    assert places.around(48.1373, 11.5755, heading=300, accuracy=400)["places"][1]["side"] is None
+    assert places.around(48.1373, 11.5755)["places"][1]["name"] == "Munich Frauenkirche"
+    assert "30 km" in places.around(0, 0)["why"]
+
+
+@pytest.mark.parametrize("lat, lon, lat2, lon2, d, b", [
+    (0, 179.99, 0, -179.99, 2224, 90), (0, -179.99, 0, 179.99, 2224, 270), (89.99, 0, 89.99, 180, 2224, 0), (48, 11, 48.01, 11, 1112, 0)])
+def test_the_meridian_and_the_pole_are_places_like_others(lat, lon, lat2, lon2, d, b):
+    assert round(places.distance_m(lat, lon, lat2, lon2)) == d and round(places.bearing(lat, lon, lat2, lon2)) == b
+    assert any(s <= lat2 <= n and w <= lon2 <= e for s, n, w, e in places._boxes(lat, lon, 3000))
+
+
+def test_the_route(client, monkeypatch, tmp_path):  # noqa: F811
+    at = {"latitude": 48.1373, "longitude": 11.5755, "heading": 0, "accuracy": 5, "lang": "de"}
+    h = {"X-Louise-Client": "test"}
+    none = client.post("/api/ask/places", json=at, headers=h)
+    assert none.status_code == 200 and none.json()["said"] is None and none.json()["why"] == places.NONE
+    munich(monkeypatch, tmp_path)
+    assert client.post("/api/ask/places", json=at, headers=h).json()["inside"] == ["Altstadt", "München"]
+    assert client.post("/api/ask/places", json={**at, "latitude": 91}, headers=h).status_code == 422

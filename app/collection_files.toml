@@ -861,6 +861,13 @@ kind = "derived"
 names = []
 
 [[file]]
+path = ".<shard>.place-index/"
+what = "where the records are, a spatial index per content of the parts, and which of them answers, where no fast drive is named"
+writer = "hold.place_index"
+kind = "derived"
+names = []
+
+[[file]]
 path = "state/bundles/.replaced/"
 what = "the bundles a weights refit re-keyed in place, as they were, set aside under the old id"
 writer = "hold.refit"

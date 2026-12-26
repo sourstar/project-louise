@@ -245,8 +245,8 @@ and the compass value".
 
 - **It does:** connect from the node's Connect page; ask by typing or speaking;
   the answer as it is written, read aloud when the question was spoken; its
-  sources; follow-up questions; stop; the position and the compass, shown on
-  request.
+  sources; follow-up questions; stop; the position and the compass, on request,
+  and then used in every question.
 - **Where things are.** `src/node.ts` is the only file that asks the node.
   `job.ts`, `session.ts`, `sentences.ts`, `reading.ts`, `recording.ts`,
   `place.ts` and `pair.ts` know nothing of the phone, and the tests run them as
@@ -257,7 +257,19 @@ and the compass value".
   Bluetooth gives zeros for its first seconds (hands-free-voice.md).
 - **The compass** says true north once there is a position, magnetic before, and
   says so when the phone reports it uncalibrated.
-- **Not there yet:** the position in a question and the guide (§6), anything with
+- **The position in a question** (operator, 2026-12-26: "use the GPS position in
+  questions"). The node keeps an index of the places its collections state
+  (`app/hold/place_index.py`: wikidata's P625, an entity with an article
+  somewhere; SQLite's R*Tree) and answers `POST /api/ask/places` with what is
+  around. The phone sends the sentence it gets before the question, as an earlier
+  turn, and the step that rewrites a follow-up (`condense.py`) makes "what
+  happened here?" searchable. The search and answer routes are unchanged. The cost: that
+  step is one call of the chat model per question, bounded at 8 s, while the
+  position is on. Not the phone's own geocoder: Android's sends the position to
+  Google. NOT MEASURED: the time to build the index from wikidata's records, its
+  size, and how well the chat model rewrites "here", which its instructions do not
+  name; to be read on the node.
+- **Not there yet:** the guide (§6), anything with
   the screen locked, Android Auto, models on the phone, the other pages.
 - **Packages:** Expo's own modules (audio, file system, location, secure store,
   build properties), safe-area-context, and the web interface's react-markdown

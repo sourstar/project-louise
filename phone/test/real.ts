@@ -24,10 +24,16 @@ const played: number[] = [];
 let quiet = () => {};
 const silence = new Promise<void>(done => { quiet = done; });
 const reading = new Reading(node, async s => { played.push(s.byteLength); }, s => { assert.equal(s.failed, undefined); if (!s.speaking) quiet(); });
-const session = new Session(node, reading);
+let near = '';
+const session = new Session(node, reading, async stop => {
+  const got = await node.places({ latitude: 48.1373, longitude: 11.5755, accuracy: 5, heading: 0, lang: 'de-DE' }, stop);
+  return near = got.said ?? '';
+});
 await session.ask(said, { spoken: true });
 const s = session.shown.get();
 assert.equal(s.phase, 'done', s.notice);
+assert.equal(near, 'I am in Altstadt, München. Around me, the nearest and best known first: Marienplatz (0 m); Frauenkirche (230 m, to the left).');
+assert.equal(s.near, near);
 assert.deepEqual(s.hits.map(h => h.place), [1, 2]);
 assert.equal(s.answer, 'Captain Ahab hunts the white whale [1]. He dies in the attempt at the end [2].');
 await silence;

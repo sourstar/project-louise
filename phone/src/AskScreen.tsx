@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { Hit, Options } from '../../gui/src/types';
 import { S } from './look.ts';
 import { Markdown } from './Markdown.tsx';
-import type { Node } from './node.ts';
-import { play, useMicrophone } from './phone.ts';
+import { Refused, type Node } from './node.ts';
+import { play, useMicrophone, usePlace } from './phone.ts';
+import { told } from './place.ts';
 import { PlacePanel } from './PlacePanel.tsx';
 import { Reading } from './reading.ts';
-import { Session } from './session.ts';
+import { Session, type Where } from './session.ts';
 import { useStore } from './store.ts';
 import { Button, Note, Panel } from './ui.tsx';
 
@@ -25,12 +26,33 @@ function Source({ hit, label }: { hit: Hit; label: string }) {
   );
 }
 
+const WHERE_MS = 5000;
 const PHASE = { none: '', searching: 'Searching…', answering: 'Writing the answer…', done: '', stopped: 'Stopped.' };
 
 export function AskScreen({ node, title, leave }: { node: Node; title: string; leave: () => void }) {
   const [voice, setVoice] = useState<{ speaking: boolean; failed?: string }>({ speaking: false });
   const reading = useMemo(() => new Reading(node, play, setVoice), [node]);
-  const session = useMemo(() => new Session(node, reading), [node, reading]);
+  const [here, setHere] = useState(false), place = usePlace(here), [lost, setLost] = useState('');
+  const now = useRef({ here, place }); now.current = { here, place };
+  const session = useMemo(() => {
+    const where: Where = async stop => {
+      setLost('');
+      if (!now.current.here) return '';
+      const at = told(now.current.place.position, now.current.place.heading, Date.now());
+      if (!at) { setLost('there is no recent position'); return ''; }
+      const bound = new AbortController(), end = () => bound.abort(), t = setTimeout(end, WHERE_MS);
+      stop.addEventListener('abort', end);
+      try {
+        const got = await node.places({ ...at, lang: Intl.DateTimeFormat().resolvedOptions().locale }, bound.signal);
+        if (!got.said) setLost(got.why ?? 'the node knows no place around you');
+        return got.said ?? '';
+      } catch (e) {
+        if (!stop.aborted) setLost(bound.signal.aborted ? 'the node took too long' : e instanceof Refused && e.status === 404 ? 'this node is too old to use it' : e instanceof Error ? e.message : String(e));
+        return '';
+      } finally { clearTimeout(t); stop.removeEventListener('abort', end); }
+    };
+    return new Session(node, reading, where);
+  }, [node, reading]);
   useEffect(() => () => session.stop(), [session]);
   const s = useStore(session.shown);
   const [options, setOptions] = useState<Options | null>(null);
@@ -57,8 +79,11 @@ export function AskScreen({ node, title, leave }: { node: Node; title: string; l
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <ScrollView contentContainerStyle={S.scroll} keyboardShouldPersistTaps="handled">
         <View style={[S.row, { justifyContent: 'space-between' }]}><Text style={S.h1} accessibilityRole="header">{title}</Text><Button says="Disconnect" press={leave} /></View>
-        <PlacePanel />
+        <PlacePanel on={here} setOn={setHere} place={place} />
         {!!s.question && <Text style={[S.text, S.bold]}>{s.question}</Text>}
+        {!!s.near && <Note>{s.near}</Note>}
+        {!!s.searchedAs && <Note>Searched as: {s.searchedAs}</Note>}
+        {!!lost && !!s.question && <Note wrong>Asked without your position: {lost}</Note>}
         {!!says && <View accessibilityLiveRegion="polite"><Note>{says}</Note></View>}
         {!!(wrong || s.notice || voice.failed) && <View accessibilityLiveRegion="polite"><Note wrong>{wrong || s.notice || `It could not be read aloud: ${voice.failed}`}</Note></View>}
         {!!s.answer && <Panel title="Answer">

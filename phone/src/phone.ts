@@ -83,7 +83,7 @@ export function useMicrophone(done: (r: Recording) => void, failed: (why: string
 // ---- the place: GPS and compass -----------------------------------------------------------
 export interface Place { position: Position | null; heading: Heading | null; why: string }
 const NOWHERE: Place = { position: null, heading: null, why: '' };
-/** Followed while `on` and the app is in front; nothing of it leaves the phone. */
+/** Followed while `on` and the app is in front. */
 export function usePlace(on: boolean): Place {
   const [place, setPlace] = useState(NOWHERE), [front, setFront] = useState(AppState.currentState !== 'background');
   useEffect(() => { const s = AppState.addEventListener('change', to => setFront(to === 'active')); return () => s.remove(); }, []);

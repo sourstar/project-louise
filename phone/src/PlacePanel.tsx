@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { C, S } from './look.ts';
-import { usePlace } from './phone.ts';
+import type { Place } from './phone.ts';
 import { about, direction, reliable, where } from './place.ts';
 import { Button, Note, Panel } from './ui.tsx';
 
@@ -13,11 +13,10 @@ const Needle = ({ degrees }: { degrees: number }) => (
   </View>
 );
 
-export function PlacePanel() {
-  const [on, setOn] = useState(false), [now, setNow] = useState(Date.now());
-  const { position, heading, why } = usePlace(on);
+export function PlacePanel({ on, setOn, place: { position, heading, why } }: { on: boolean; setOn: (on: boolean) => void; place: Place }) {
+  const [now, setNow] = useState(Date.now());
   useEffect(() => { if (!on) return; const t = setInterval(() => setNow(Date.now()), 5000); return () => clearInterval(t); }, [on]);
-  if (!on) return <Button says="Show where I am" press={() => { setNow(Date.now()); setOn(true); }} />;
+  if (!on) return <Button says="Use where I am" press={() => { setNow(Date.now()); setOn(true); }} />;
   return (
     <Panel title="Where you are">
       <Text style={S.text} selectable>{position ? where(position) : why ? 'no position' : 'looking for the satellites…'}</Text>
@@ -26,9 +25,9 @@ export function PlacePanel() {
       <View style={S.row}>
         {heading && <Needle degrees={heading.degrees} />}
         <View style={{ flex: 1 }}><Text style={S.text}>{heading ? direction(heading) : 'no compass reading'}</Text>{heading && <Note>{reliable(heading)}</Note>}</View>
-        <Button says="Hide" press={() => setOn(false)} />
+        <Button says="Stop" press={() => setOn(false)} />
       </View>
-      <Note>Read while this is shown, and kept on this phone: it is not sent to the node.</Note>
+      <Note>Ask “what happened here?” or “what is that on the right?”. While this is open, each question tells your node where you are, and nobody else.</Note>
     </Panel>
   );
 }

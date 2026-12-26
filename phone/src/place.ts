@@ -15,5 +15,10 @@ export function about(p: Position, now: number): string {
 export const heading = (h: { trueHeading: number; magHeading: number; accuracy: number }): Heading =>
   h.trueHeading >= 0 ? { degrees: h.trueHeading, north: 'true', accuracy: h.accuracy } : { degrees: h.magHeading, north: 'magnetic', accuracy: h.accuracy };
 export const direction = (h: Heading): string => `${Math.round(h.degrees) % 360}° ${point(h.degrees)}`;
+/** A position this old is where the reader was. */
+const OLD_MS = 120_000;
+/** What the node is told of the place: a heading only from true north and a calibrated compass. */
+export const told = (p: Position | null, h: Heading | null, now: number) => (p && now - p.at < OLD_MS
+  ? { latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy, heading: h && h.north === 'true' && h.accuracy > 1 ? h.degrees : null } : null);
 export const reliable = (h: Heading): string =>
   h.accuracy <= 1 ? 'not reliable: move the phone in a figure of eight' : `from ${h.north} north`;

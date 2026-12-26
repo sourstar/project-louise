@@ -1,0 +1,231 @@
+"""WHERE A COLLECTION'S RECORDS ARE, indexed for "what is around me"
+(docs/notes/client-interfaces.md §9; operator, 2026-12-26: "use the GPS
+position in questions"): the spatial index the guide in the car asked for
+(docs/notes/wikidata-plugins.md, `search_nearby(position, radius)`).
+
+A collection whose plugin gives `index_place(extra)` (wikidata: P625) gets
+one SQLite file of the places its CURRENT snapshot holds: a point in an
+R*Tree (SQLite's own module, the standard structure for this), its names,
+how many sitelinks it has, and what it lies in. Read from the collection's
+own records alone; what it answers is a look at ask time (app/ask/places.py).
+
+Derived, never exchanged (invariant 6): under `LOUISE_CACHE_DIR`, beside the
+collection's shard where no fast drive is named. KEYED ON THE CONTENT of the
+snapshot's parts, so sisters holding the same records have ONE index, built
+once (02 §2.7). A new snapshot's is built whole, then takes the old one's
+place: until then the old one answers.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from app.store import derived
+
+KIND = "place-index"
+#: moves when what a place holds changes: every index is built again
+VERSION = 1
+FILE = "places.sqlite"
+#: frames decoded at once: wikidata's are up to ~173 MB each
+READERS = 4
+_SCHEMA = """
+CREATE TABLE places (id INTEGER PRIMARY KEY, key TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,
+                     links INTEGER NOT NULL, names TEXT NOT NULL, inside TEXT NOT NULL);
+CREATE VIRTUAL TABLE around USING rtree(id, lat0, lat1, lon0, lon1);
+"""
+
+
+def of(plugin: str) -> bool:
+    """Whether this plugin's records say where they are."""
+    from app.engines import collections as collections_mod
+    return callable(getattr(collections_mod.PLUGIN_REGISTRY.get(plugin), "index_place", None))
+
+
+def key_of(snap) -> str:
+    """The parts' own content addresses, and this index's version."""
+    h = hashlib.blake2b(f"places/{VERSION}".encode(), digest_size=16)
+    for root in sorted(str(s.root) for s in snap.shards):
+        h.update(root.encode())
+    return h.hexdigest()
+
+
+def base(shard_tree: Path) -> Path:
+    """Every collection's on the fast drive, so sisters meet there."""
+    own = derived.place(KIND, Path(shard_tree))
+    return own.parent if own is not None else Path(shard_tree).parent / f".{Path(shard_tree).name}.{KIND}"
+
+
+def _pointer(shard_tree: Path) -> Path:
+    return base(shard_tree) / f"{derived.tag(Path(shard_tree))}.now"
+
+
+def held(shard_tree: Path) -> Path | None:
+    """The index that answers for the collection of this shard now: its
+    current snapshot's, or the one before while that is built. None: none yet."""
+    try:
+        p = base(shard_tree) / _pointer(shard_tree).read_text(encoding="utf-8").strip() / FILE
+    except OSError:
+        return None
+    return p if p.is_file() else None
+
+
+def _answers(shard_tree: Path, key: str) -> None:
+    now = _pointer(shard_tree)
+    if held(shard_tree) != now.parent / key / FILE:
+        tmp = now.with_name(f".{now.name}.{os.getpid()}")
+        tmp.write_text(key, encoding="utf-8")
+        os.replace(tmp, now)
+
+
+def index_part(path: str, plugin: str) -> list[tuple]:
+    """A task of `build`: the places of one part."""
+    from app.engines import collections as collections_mod
+    from app.pack import records as pack_records
+    source = collections_mod.PLUGIN_REGISTRY[plugin]
+    mark: bytes = source.PLACE_MARK
+    p, out = Path(path), []
+    index = pack_records.read_index(p)
+    for f in range(len(index.frames)):
+        for raw in pack_records.read_frame(p, index, f):
+            if mark not in raw:                  # nine records in ten: never decoded
+                continue
+            r = json.loads(raw)
+            got = source.index_place(r.get("extra") or {})
+            if got is not None:
+                key, lat, lon, links, names, inside = got
+                out.append((key, lat, lon, links, json.dumps(names, ensure_ascii=False), json.dumps(inside)))
+    return out
+
+
+def build(parts: list[str], plugin: str, dest: Path, *, stop=None) -> dict[str, Any]:
+    """The index of these parts at `dest`, if it is not there yet: a part a
+    task on the parse pool, written in one file that is moved into place
+    whole. `stop()`, asked between parts, ends it with nothing published."""
+    from app.engines import parallel
+    dest = Path(dest)
+    if (dest / FILE).is_file():
+        return {"skipped": "built", "place": str(dest)}
+    tasks = [(p, plugin) for p in parts]
+    with derived.building(dest):
+        if (dest / FILE).is_file():
+            return {"skipped": "built", "place": str(dest)}
+        dest.mkdir(parents=True, exist_ok=True)
+        tmp = dest / f"{FILE}.tmp"
+        tmp.unlink(missing_ok=True)              # a stopped build's
+        con = sqlite3.connect(tmp)
+        try:
+            con.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;" + _SCHEMA)
+            n = 0
+            results = parallel.each_part(index_part, tasks, limit=READERS)
+            for i, rows in enumerate(results):
+                if stop is not None and stop():
+                    results.close()
+                    return {"stopped": f"after {i} of {len(tasks)} part(s)", "place": str(dest)}
+                con.executemany("INSERT INTO places VALUES (?,?,?,?,?,?,?)", ((n + k, *r) for k, r in enumerate(rows, 1)))
+                con.executemany("INSERT INTO around VALUES (?,?,?,?,?)",
+                                ((n + k, r[1], r[1], r[2], r[2]) for k, r in enumerate(rows, 1)))
+                n += len(rows)
+            con.execute("CREATE INDEX places_key ON places(key)")
+            con.commit()
+        finally:
+            con.close()
+        with open(tmp, "rb") as f:
+            os.fsync(f.fileno())
+        os.replace(tmp, dest / FILE)
+    return {"places": n, "parts": len(tasks), "place": str(dest)}
+
+
+def _build_child(parts: list[str], plugin: str, dest: str) -> None:
+    """`build_isolated`'s process: the parent watched (a worker gone ends it),
+    into the place the PARENT resolved."""
+    from app.engines import parallel
+    parallel.name_process(parallel.PLACES_COMM)
+    parallel.watch_parent()
+    build(parts, plugin, Path(dest))
+
+
+def build_isolated(parts: list[str], plugin: str, dest: Path, *, stop=None, poll_s: float = 1.0) -> dict[str, Any]:
+    """`build` in a PROCESS OF ITS OWN, as a claim index's
+    (`claim_index.build_isolated`, whose reasons are these): its memory lives
+    and dies with it, and `stop()` ends it within a second."""
+    import multiprocessing
+    p = multiprocessing.get_context("spawn").Process(target=_build_child, args=(parts, plugin, str(dest)),
+                                                     name="place-index-build", daemon=False)
+    p.start()
+    while p.exitcode is None:
+        p.join(poll_s)
+        if p.exitcode is None and stop is not None and stop():
+            p.terminate()
+            p.join(10)
+            return {"stopped": "the worker stopped during the build", "place": str(dest)}
+    if p.exitcode != 0 or not (dest / FILE).is_file():
+        raise RuntimeError(f"the build's process exited {p.exitcode} and wrote no index")
+    return {"built": True, "place": str(dest)}
+
+
+def maintain(root: Path, snapshot_of, *, stop=None, log=print, failed: dict[str, str] | None = None,
+             isolated: bool = False) -> list[dict[str, Any]]:
+    """The place index of every collection held under `root` that says where
+    its records are, where its current snapshot (`snapshot_of(shard tree)`)
+    has none; then the indexes no collection names are removed. Idempotent,
+    one at a time, `stop()` asked between parts; a failed build is said once
+    and left until the snapshot changes; under the collection's write lock,
+    and left to the next pass where another writer has it (as
+    `claim_index.maintain`)."""
+    from app.engines import collections as collections_mod
+    from app.hold import claim_index, collection as col
+    failed = {} if failed is None else failed
+    out: list[dict[str, Any]] = []
+    named: dict[Path, set[str]] = {}
+    whole = True                                 # every collection's index is its current snapshot's
+    for c in collections_mod.load_all():
+        if stop is not None and stop():
+            return out
+        if not of(c.plugin):
+            continue
+        tree = col.shard_dir_of(Path(root), c.name)
+        try:
+            snap = snapshot_of(tree)
+        except Exception:   # noqa: BLE001 — an unreadable snapshot is its own check's to name
+            snap = None
+        if snap is None:
+            whole = False
+            continue
+        dest = base(tree) / key_of(snap)
+        named.setdefault(dest.parent, set()).update((dest.name, _pointer(tree).name))
+        if (dest / FILE).is_file():              # built, or a sister's: the same records
+            _answers(tree, dest.name)
+            continue
+        whole = False
+        if str(dest) in failed:
+            continue
+        parts = [str(tree / s.path) for s in snap.shards if (tree / s.path).is_file()]
+        if len(parts) < len(snap.shards):        # still coming: an index of half of it would be kept as whole
+            continue
+        try:
+            got = claim_index._under_its_lock(root, c.name, lambda: (
+                build_isolated(parts, c.plugin, dest, stop=stop) if isolated else build(parts, c.plugin, dest, stop=stop)))
+        except claim_index._NotNow:
+            continue
+        except Exception as e:   # noqa: BLE001 — said once; the snapshot's next version is tried
+            failed[str(dest)] = f"{type(e).__name__}: {e}"
+            log(f"[places] {c.name}: the place index of {snap.snapshot_id} could not be built ({failed[str(dest)]}); "
+                f"a position is answered without it")
+            continue
+        if "stopped" in got:
+            return out
+        _answers(tree, dest.name)
+        log(f"[places] {c.name}: place index of {snap.snapshot_id} built: a position is answered with what is around it")
+        out.append({"collection": c.name, **got})
+    if whole:
+        for parent, names in named.items():
+            for old in parent.iterdir():
+                if old.name in names or old.name.startswith("."):
+                    continue
+                shutil.rmtree(old, ignore_errors=True) if old.is_dir() else old.unlink(missing_ok=True)
+    return out

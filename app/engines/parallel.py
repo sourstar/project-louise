@@ -251,6 +251,7 @@ INDEX_COMM = "louise-index"         # a reading's year index, built in a child (
 COUNT_COMM = "louise-count"         # Wikisource readings' counts (app/refs/wikisource_readings.py)
 RELOCATE_COMM = "louise-relocate"   # a relocation's children (app/hold/relocate.py)
 CLAIMS_COMM = "louise-claims"       # a claim index's child (app/hold/claim_index.py)
+PLACES_COMM = "louise-places"       # a place index's child (app/hold/place_index.py)
 METHOD_COMM = "louise-method"       # an annotation method's child (app/hold/annotation_methods.py)
 PREVIEW_COMM = "louise-preview"     # a figure preview's child (app/ask/preview_child.py)
 #: any other child that watches its parent (`watch_parent`): named, not placed

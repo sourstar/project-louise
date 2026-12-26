@@ -35,6 +35,8 @@ WORK: dict[str, tuple[str, str]] = {
                      "discovery's own gate (`taken`, `discovery._looks`) and the old run's unit's from a "
                      "derived ledger under the same rule (`held_hash`); each walks with her own cursor "
                      "(her refs, her deletions)"),
+    "place-index": (SHARED, "app/hold/place_index.py: keyed on the content of the snapshot's parts "
+                            "(`key_of`); a sister with the same parts is answered by the same file"),
     "embed-chunks": (SHARED, "app/hold/chunk_text.py take (a document her writer's table holds whole "
                              "for the same record is taken from there, not cut again; its text stays "
                              "there, B2: app/engines/chunk_text.py resolve)"),
