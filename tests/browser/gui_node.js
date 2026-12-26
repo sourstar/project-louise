@@ -79,6 +79,8 @@ async function start({ dir, gui, width = 1200, height = 900 }) {
     return !!b;
   }, [within, says]);
   /** Asked and answered: the bodies of the requests that were not a GET to an address. */
+  // a box closes as its request leaves: what was sent is looked at once `n` of them are here
+  node.arrived = async (p, n = 1) => { for (const t0 = Date.now(); node.sent(p).length < n && Date.now() - t0 < 6000;) await new Promise(r => setTimeout(r, 25)); return node.sent(p).length >= n; };
   node.sent = p => node.calls.filter(c => c.path === p && c.method !== 'GET').map(c => c.body);
   node.dialog = () => node.text('[role=dialog]');
   node.choose = (sel, value) => h.select(sel, value);

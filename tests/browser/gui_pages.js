@@ -3,7 +3,7 @@
 const { start } = require('./gui_node');
 const [dir, gui] = process.argv.slice(2);
 (async () => {
-  const node = await start({ dir, gui }), { check, until, press, sent, page } = node;
+  const node = await start({ dir, gui }), { check, until, press, sent, arrived, page } = node;
   node.pages();
   const toast = says => until(t => [...document.querySelectorAll('.toast')].some(x => x.textContent.includes(t)), says);
   const main = () => node.text('main');
@@ -51,7 +51,7 @@ const [dir, gui] = process.argv.slice(2);
   await press('#sys-mode', 'query mode');
   check(await toast('switched') && JSON.stringify(sent('/api/mode')) === '[{"mode":"query"}]', 'the mode is switched');
   await press('#sys-pins', 'clear these failures');
-  check(await until(() => true) && sent('/api/node/pins/clear').length === 1, 'the failures are set aside');
+  check(await arrived('/api/node/pins/clear') && sent('/api/node/pins/clear').length === 1, 'the failures are set aside');
 
   // ---- Users ----
   node.api['/api/users/ada'] = ({ body, json }) => json({ ...node.read('users.json').users[0], ...body });
@@ -61,7 +61,7 @@ const [dir, gui] = process.argv.slice(2);
   await press('[data-user=ada]', 'admin');
   check(await toast('saved to users.toml') && JSON.stringify(sent('/api/users/ada')) === '[{"role":"admin"}]', 'a box is saved at once', sent('/api/users/ada'));
   await page.type('[name=first_name]', 'Ada'); await page.evaluate(() => document.activeElement.blur());
-  check(await until(() => true) && JSON.stringify(sent('/api/users/ada').at(-1)) === '{"first_name":"Ada"}', 'a name when it is left');
+  check(await arrived('/api/users/ada', 2) && JSON.stringify(sent('/api/users/ada').at(-1)) === '{"first_name":"Ada"}', 'a name when it is left');
   check(await page.evaluate(() => [...document.querySelectorAll('[data-list=voices] input')].map(i => i.checked + ',' + i.disabled).join(' ')) === 'false,false true,true', 'the default voice is on for everybody');
   await node.choose('#user-pick', ''); await until(() => !document.querySelector('[data-user]'));
   await page.evaluate(() => document.querySelector('[data-list=hide_collections] input').click());
