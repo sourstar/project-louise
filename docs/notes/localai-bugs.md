@@ -1922,6 +1922,7 @@ staged `*.series` files are records of engines built before, and P1–P8 above a
 | `0066` `0066-fix-llama-cpp-an-empty-KV-cache-places-a-task-from-c.patch` | 1061 | fix(llama-cpp): an empty KV cache places a task from cell 0 (byte-exact embeddings) |
 | `0067` `0067-fix-llama-cpp-RDNA4-flash-attention-accumulates-V-softmax-in-float.patch` | 1062 | fix(llama-cpp): RDNA4 flash attention accumulates V*softmax in float |
 | `0068` `0068-fix-llama-cpp-the-tekken-pixtral-split-runs-without-.patch` | 1063 | fix(llama-cpp): the tekken / pixtral split runs without std::regex, so a long run cannot overflow the stack |
+| `0069` `0069-fix-llama-cpp-context-on-demand-keeps-a-multimodal-p.patch` | 1064 | fix(llama-cpp): context on demand keeps a multimodal projector that reads images with the weights |
 
 ## Patches retired into the base
 

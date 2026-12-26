@@ -28,7 +28,7 @@ def _added() -> list[str]:
 
 def test_the_one_series_carries_it() -> None:
     entries = [l.strip() for l in (PATCHES / "series").read_text(encoding="utf-8").splitlines()]
-    assert entries[-1] == MAIL
+    assert MAIL in entries
 
 
 def test_the_mail_creates_the_inner_patch_on_unicode_cpp_only() -> None:
