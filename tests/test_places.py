@@ -2,10 +2,12 @@
 docs/notes/client-interfaces.md §9)."""
 from __future__ import annotations
 
+import os
 import sqlite3
 import subprocess
 import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +19,8 @@ from app.pack import records as pack_records
 from app.plugins.wikidata.source import index_place
 from app.store import config
 from tests.test_public_api import client  # noqa: F401 — the fixture
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 def _st(value: dict, rank: str = "normal", **more) -> dict:
@@ -176,6 +180,22 @@ def test_no_process_of_a_build_goes_past_its_bound():
     run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
     assert run.stdout.strip() == "refused", run.stderr
     assert (place_index.READERS + 1) * place_index.DATA_LIMIT <= 4 << 30
+
+
+def test_the_worker_s_own_build_has_room_for_what_the_worker_imports(tmp_path):
+    """A child of the worker imports the worker, 1.3 GB as the kernel counts
+    it: more than the whole bound, which is for the build's own (the node,
+    2026-12-26). As the worker starts it: its module the main one, several
+    parts, so the pool's children too."""
+    parts = [(f"r{i}", _part(tmp_path / f"{i}.jsonl.zst", [e])) for i, e in enumerate(MUNICH[1:5])]
+    main = tmp_path / "as_the_worker.py"
+    main.write_text("import mmap, app.node.worker\nfrom pathlib import Path\nfrom app.hold import place_index\n"
+                    # however little the worker's libraries reserve where this runs
+                    "reserved = mmap.mmap(-1, place_index.DATA_LIMIT, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)\n"
+                    f"if __name__ == '__main__':\n    print(place_index.build_isolated({parts!r}, 'wikidata', Path({str(tmp_path / 'index')!r})))\n")
+    run = subprocess.run([sys.executable, str(main)], capture_output=True, text=True, timeout=120, cwd=REPO,
+                         env={**os.environ, "PYTHONPATH": str(REPO)})
+    assert "'places': 4" in run.stdout, run.stderr[-2000:]
 
 
 def test_the_look_is_the_r_tree_s_and_the_key_s(monkeypatch, tmp_path):

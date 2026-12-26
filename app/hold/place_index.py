@@ -18,7 +18,7 @@ place: until then the old one answers.
 RESUMED, BOUNDED (München's review, 2026-12-26, before its first deploy):
 each part's places are a file of their own under `parts/`, moved into place
 when the part is read, so a stopped build loses the parts being read and no
-other; and no process of the build may hold more than `DATA_LIMIT`, by the
+other; and no process of the build may take more than `DATA_LIMIT`, by the
 kernel (RLIMIT_DATA, which the pool's children inherit): past it the build
 fails, said once — it never brings the container to its memory cap.
 """
@@ -43,7 +43,7 @@ VERSION = 2
 FILE = "places.sqlite"
 #: parts read at once: wikidata's frames are up to ~173 MB each, and one is held whole
 READERS = 3
-#: what each process of a build may allocate: READERS and the one that writes
+#: what each process of a build may allocate past what it starts with: READERS and the one that writes
 DATA_LIMIT = 1 << 30
 #: SQLite's page cache, KiB: while the places are written, and while their keys
 #: are sorted. A sort takes twice its cache beside the pages held: at 256 MiB it
@@ -202,10 +202,18 @@ def build(parts: list[tuple[str, str]], plugin: str, dest: Path, *, stop=None) -
 
 
 def bounded() -> None:
-    """This process and those it starts: `DATA_LIMIT` each."""
+    """This process and those it starts: `DATA_LIMIT` each PAST WHAT IT HOLDS
+    ALREADY, as the parse lane's and the claim index's. The kernel counts what
+    is reserved: a child imports its parent's main module again, and the
+    worker's, with its libraries' thread stacks and arenas, comes to 1.3 GB of
+    which 160 MB are used. An absolute 1 GB left it no thread (the node,
+    2026-12-26: "can't start new thread"). Those it starts import the same."""
     import resource
+    from app.engines import parallel
     hard = resource.getrlimit(resource.RLIMIT_DATA)[1]
-    want = DATA_LIMIT if hard == resource.RLIM_INFINITY else min(DATA_LIMIT, hard)
+    want = (parallel._vm_data() or 0) + DATA_LIMIT
+    if hard != resource.RLIM_INFINITY:
+        want = min(want, hard)
     resource.setrlimit(resource.RLIMIT_DATA, (want, hard))
 
 
