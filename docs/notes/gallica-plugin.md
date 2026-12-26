@@ -1,6 +1,6 @@
 # Gallica — the TEI set (TGB), what it holds and what a plugin must decide
 
-**Status: RESEARCHED 2026-12-26, nothing built.** Operator, 2026-12-26:
+**Status: the parser built 2026-12-26 (§2.2); not registered, no collection.** Operator, 2026-12-26:
 "start from the TEI set"; the scans: "go with text only, each page linked to
 its scan" (§6, A). The licence (§4): the operator chose B, "You confirm this is
 academic, non-profit research", so the work goes on under the free research
@@ -91,6 +91,26 @@ Nemotron-3-Embed-1B-BF16's tokenizer over the whole body, before any cleaning.
 - BnF states an OCR rate per book in its IIIF manifest ("Taux OCR"); it is not
   in the TEI. Median 99.93 % over 29 books drawn, four under 95 %, lowest 61 %.
 
+### 2.2 The parser — `app/plugins/gallica/tei.py`
+
+Bytes in, one `Book` out: the header's facts, the sections, and each page's
+scan number, printed number and place in the text, so a result can open the
+scan of its own page. Checked on 467 books drawn from the 1600s, 1800s, 1900s
+and undated, 41 of them not well-formed: every character of every body kept,
+in order, and every page break kept. 3 MB of TEI a second on one core. Which
+page's words an offset cuts is checked on the test's books
+(tests/test_gallica_tei.py).
+
+The header's elements were listed over 1,945 books. Kept: title, authors and
+contributors with role and BnF authority number, publisher, the year and the
+date as catalogued, the series with its volume, the ark, the catalogue id, the
+page numbers. Dropped: markup, and the set's own publisher line ("TGB"). A
+header element not on the list is said as an issue. The Dewey class is not in
+the TEI: it is in `TGB_metadata.csv` and is to be read from there.
+
+Left for the source: the record's keys, the native id (the file's number,
+an integer; the ark is not), acquisition from the GoAnywhere share, the terms.
+
 ## 3. The scans
 
 **Not in the set: text only, no image and no figure element.** Each page is
@@ -130,7 +150,8 @@ Face, `PleIAs/French-PD-Books`) does not settle it.
 
 ## 5. Before a plugin is written
 
-1. The terms page saved as a file (§4).
+1. The terms page's own bytes (§4): twice sent as a shortcut that holds only
+   the address.
 2. `siecles` checked against its own indexes once fetched whole.
 3. What is done with the ~5 % of near-empty books: held, embedded or not.
 
