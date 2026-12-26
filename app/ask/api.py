@@ -241,8 +241,8 @@ class PlacesBody(BaseModel):
     #: degrees from true north the reader faces, and the position's error in metres
     heading: float | None = Field(None, ge=0, le=360)
     accuracy: float | None = Field(None, ge=0)
-    #: the names' language
-    lang: str | None = Field(None, max_length=16)
+    #: the names' language, as a phone says it: with its settings, "en-DE-u-fw-mon-mu-celsius" (operator's phone, 2026-12-26)
+    lang: str | None = Field(None, max_length=128)
     #: how many places: a guide takes more, to go on from one to the next
     limit: int = Field(8, ge=1, le=50)
 

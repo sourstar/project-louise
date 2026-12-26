@@ -47,7 +47,7 @@ export class Node {
     if (r.ok) return r;
     const said = (await r.json().catch(() => ({}))) as { detail?: unknown; clip?: number | null; error?: { message?: string } | string };
     const why = said.detail ?? (typeof said.error === 'object' ? said.error?.message : said.error);
-    throw new Refused(typeof why === 'string' ? why : why ? JSON.stringify(why) : `HTTP ${r.status}`, r.status, said.clip ?? null);
+    throw new Refused(typeof why === 'string' ? why : Array.isArray(why) ? why.map(w => `${(w.loc ?? []).at(-1) ?? 'the request'}: ${w.msg ?? 'refused'}`).join('; ') : why ? JSON.stringify(why) : `HTTP ${r.status}`, r.status, said.clip ?? null);
   }
   private async json<T>(method: string, path: string, body?: unknown): Promise<T> {
     const r = await this.request(method, path, body === undefined ? undefined : { type: 'application/json', data: JSON.stringify(body) });
@@ -72,7 +72,9 @@ export class Node {
   }
   /** What is around a position, by the node's own collections: `said` is one sentence of it. */
   places(p: { latitude: number; longitude: number; accuracy: number | null; heading: number | null; lang?: string; limit?: number }, signal: AbortSignal) {
-    return this.request('POST', '/api/ask/places', { type: 'application/json', data: JSON.stringify(p) }, signal).then(r => r.json() as Promise<Around & { said: string | null }>);
+    // the language alone: a phone's says its week and its thermometer too, "en-DE-u-fw-mon-mu-celsius", and is refused as too long
+    const lang = p.lang?.replace(/-[a-z0-9]-.*$/i, '');
+    return this.request('POST', '/api/ask/places', { type: 'application/json', data: JSON.stringify({ ...p, lang }) }, signal).then(r => r.json() as Promise<Around & { said: string | null }>);
   }
   /** The microphone is open: the node keeps the question's models ready. */
   listening() { return this.request('POST', '/api/ask/active?starting=mic').then(() => {}, () => {}); }

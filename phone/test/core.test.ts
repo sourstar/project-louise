@@ -295,6 +295,18 @@ test('the map: places lie where they are from the way ahead, the one told of fir
   assert.ok(Math.abs(offset({ latitude: 0, longitude: 179.999 }, { latitude: 0, longitude: -179.999 })[0] - 222.39) < 0.1, 'over the 180th meridian');
 });
 
+test('a phone whose language says its week and its thermometer is told its places; a refusal is in words', async () => {
+  const sent: string[] = []; let status = 200;
+  const node = new Node('http://n', 't', (async (_u: string, i: Asked) => {
+    sent.push(JSON.parse(String(i.body)).lang);
+    return { ok: status === 200, status, json: async () => (status === 200 ? { places: [], inside: [], said: 'x' } : { detail: [{ type: 'string_too_long', loc: ['body', 'lang'], msg: 'String should have at most 16 characters' }] }) };
+  }) as never);
+  const ask = (lang?: string) => node.places({ latitude: 1, longitude: 2, accuracy: null, heading: null, lang }, new AbortController().signal);
+  for (const lang of ['en-DE-u-fw-mon-mu-celsius', 'zh-Hant-TW', 'it', undefined]) await ask(lang);
+  assert.deepEqual(sent, ['en-DE', 'zh-Hant-TW', 'it', undefined]);
+  status = 422; await assert.rejects(ask('it'), { message: 'lang: String should have at most 16 characters' });
+});
+
 test('the streets lie under the marks: turned, scaled and moved with the reader', () => {
   const streets: Streets = { radius_m: 1000, main: [[0, 0, 0, 500]], streets: [[900, 900, 990, 990]], rivers: [], water: [[[0, 0, 100, 0, 100, 100, 0, 0]]], credit: '© O' };
   const from = { latitude: 48, longitude: 11 }, held = { from, streets };

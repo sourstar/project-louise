@@ -221,6 +221,7 @@ def test_the_route(client, monkeypatch, tmp_path):  # noqa: F811
     assert none.status_code == 200 and none.json()["said"] is None and none.json()["why"] == places.NONE
     munich(monkeypatch, tmp_path)
     assert client.post("/api/ask/places", json=at, headers=h).json()["inside"] == ["Altstadt", "München"]
+    assert client.post("/api/ask/places", json={**at, "lang": "en-DE-u-fw-mon-mu-celsius"}, headers=h).status_code == 200, "a phone's own"
     assert client.post("/api/ask/places", json={**at, "latitude": 91}, headers=h).status_code == 422
 
 
