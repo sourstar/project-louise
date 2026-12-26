@@ -28,7 +28,6 @@ import contextvars
 import json
 import re
 import os
-from collections import OrderedDict
 import sqlite3
 import secrets
 import shutil
@@ -48,7 +47,8 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from ..ask import auth, cancel, query_service, reader, relay, retrieval
+from ..ask import api as ask_api
+from ..ask import auth, cancel, kept, query_service, reader, relay, retrieval
 from ..engines import collections as collections_mod, discovery, gpu, llm, spaces
 from ..store import config, db, node_state, platform_config
 from .. import APP_DIR
@@ -211,6 +211,8 @@ TEMPLATES.env.filters["full_time"] = _full_time
 # lexical index…" quotes how long redoing the index takes at the rate measured)
 TEMPLATES.env.filters["eta"] = collection_card._human_eta
 
+#: on every new address that is not a GET (07 §7.4; `auth.require_named_client`)
+NAMED = [Depends(auth.require_named_client)]
 ask_router = APIRouter()
 admin_router = APIRouter(prefix="/admin", dependencies=[Depends(auth.require_admin)])
 
@@ -365,6 +367,27 @@ def _speaker_offered(request: Request) -> bool:
     return mic and bool(auth.account(v)) and speaker.settings() is not None
 
 
+@ask_router.get("/api/ask/options")
+def ask_options(request: Request):
+    """What the Ask page offers this reader (07 §7.4): the collections and
+    annotations to choose from, the languages, the limits, the voice."""
+    from ..ask import auth, voice
+    return {
+        "collections": [{"name": c.name, "label": display_names.label(c.name)} for c in collections_mod.load_public()],
+        "annotations": [{**a, "applies_to_labels": [display_names.label(n) for n in a["applies_to"]]}
+                        for a in _ask_annotations()],
+        "voice": voice.offered(admin=auth.admin(getattr(request.state, "viewer", None))),
+        "wake_name": voice.settings_or_none().wake_name or _wake_default(),
+        "speaker_offered": _speaker_offered(request),
+        "result_languages": [{"code": c, "name": n, "says": s} for c, n, s in RESULT_LANGUAGES],
+        "answer_default": _answer_default(),
+        "limits": {"results": {"default": retrieval.DEFAULT_RESULTS, "max": retrieval.MAX_RESULTS},
+                   "rerank_depth": {"default": retrieval.RERANK_TOP_N, "max": retrieval.MAX_RERANK_DEPTH}},
+        # the most earlier messages a search reads (05 §5.4 `history`)
+        "history": 2 * condense.TURNS,
+    }
+
+
 @ask_router.get("/ask", response_class=HTMLResponse)
 def ask_page(request: Request):
     from ..ask import auth, voice
@@ -391,6 +414,7 @@ def ask_page(request: Request):
 
 
 @ask_router.get("/ask/voice")
+@ask_router.get("/api/ask/voice")
 def ask_voice(request: Request):
     """What the Ask page offers of voice — `input` (the microphone), `output`
     (the answer read aloud) — each `available` or not, and `why` not in the
@@ -402,6 +426,7 @@ def ask_voice(request: Request):
 
 
 @ask_router.get("/ask/voices")
+@ask_router.get("/api/ask/voices")
 def ask_voices(request: Request):
     """The voices the reader may choose for the answer read aloud — the
     model server's voice profiles, by name — the one used when the reader
@@ -427,6 +452,7 @@ VOICE_REPORT_MAX = 4096
 
 
 @ask_router.post("/ask/voice/report")
+@ask_router.post("/api/ask/voice/report", dependencies=NAMED)
 async def ask_voice_report(request: Request):
     """What one recording of the Ask page's microphone gave (operator,
     2026-11-11: "when the phone is connected to the car the mic of louise
@@ -471,6 +497,7 @@ class FillersAskBody(BaseModel):
 
 
 @ask_router.post("/ask/voice/fillers")
+@ask_router.post("/api/ask/voice/fillers", dependencies=NAMED)
 def ask_voice_fillers_for(request: Request, body: FillersAskBody):
     """`GET /ask/voice/fillers` for a SPOKEN question, its text in the body —
     never in the URL, which the access log writes (architecture's read of
@@ -479,6 +506,7 @@ def ask_voice_fillers_for(request: Request, body: FillersAskBody):
 
 
 @ask_router.get("/ask/voice/fillers")
+@ask_router.get("/api/ask/voice/fillers")
 def ask_voice_fillers(request: Request, lang: str = "", voice: str | None = None):
     """THE PHRASES THAT COVER THE WAIT (docs/notes/hands-free-voice.md §7,
     Decision 5A): `{"lang", "voice", "ready": [{"id", "kind": "short" |
@@ -501,6 +529,7 @@ def _fillers_ready(request: Request, lang: str, voice: str | None, text: str):
 
 
 @ask_router.get("/ask/voice/fillers/{clip_id}")
+@ask_router.get("/api/ask/voice/fillers/{clip_id}")
 def ask_voice_filler(request: Request, clip_id: str):
     """One phrase's audio, as speech answers it; 404 for a clip gone, one
     this reader may not hear, or one another engine made."""
@@ -516,6 +545,7 @@ class FillersUsedBody(BaseModel):
 
 
 @ask_router.post("/ask/voice/fillers/used")
+@ask_router.post("/api/ask/voice/fillers/used", dependencies=NAMED)
 def ask_voice_fillers_used(request: Request, body: FillersUsedBody):
     """The phrases the page played: each is deleted and its kind remade in
     the background, of another text, never during a question (app/ask/fillers.py)."""
@@ -616,6 +646,7 @@ def reading_said(body: dict) -> tuple[str, dict]:
 
 
 @ask_router.post("/ask/voice/timeline")
+@ask_router.post("/api/ask/voice/timeline", dependencies=NAMED)
 async def ask_voice_timeline(request: Request):
     """The times of one reading aloud, as its page measured them (operator, on
     a phone, 2026-11-25: "the voice starts very late after the answer
@@ -685,6 +716,7 @@ def _wake_name_for(request: Request, asked: str = "") -> str:
 
 
 @ask_router.get("/ask/voice/name")
+@ask_router.get("/api/ask/voice/name")
 def ask_voice_name_now(request: Request, asked: str = ""):
     """The name this reader calls hands-free by, and its written forms (the
     page mutes hands-free while a sentence that holds one is read aloud):
@@ -697,6 +729,7 @@ def ask_voice_name_now(request: Request, asked: str = ""):
 
 
 @ask_router.post("/ask/voice/name")
+@ask_router.post("/api/ask/voice/name", dependencies=NAMED)
 def ask_voice_name(request: Request, body: AskWakeNameBody):
     """The name a reader calls hands-free by, kept with the account; an empty
     one goes back to the node's. 409 without an account — the browser keeps it."""
@@ -712,6 +745,7 @@ def ask_voice_name(request: Request, body: AskWakeNameBody):
 
 
 @ask_router.post("/ask/voice/phrases")
+@ask_router.post("/api/ask/voice/phrases", dependencies=NAMED)
 def ask_voice_phrases(request: Request, body: AskPhrasesBody):
     """THE PHRASES THAT COVER THE WAIT, a reader's choice (operator,
     2026-11-26/27, docs/notes/hands-free-voice.md §7: "it goes also in the
@@ -728,6 +762,7 @@ def ask_voice_phrases(request: Request, body: AskPhrasesBody):
 
 
 @ask_router.get("/ask/followups")
+@ask_router.get("/api/ask/followups")
 def ask_followups(request: Request):
     """THE SUGGESTED FOLLOW-UP QUESTIONS, the reader's choice (docs/notes/
     hands-free-voice.md §10.2, Decision 6): `on` — the account's, None where
@@ -739,6 +774,7 @@ def ask_followups(request: Request):
 
 
 @ask_router.post("/ask/followups")
+@ask_router.post("/api/ask/followups", dependencies=NAMED)
 def ask_followups_choose(request: Request, body: AskFollowupsBody):
     """The reader's choice of the suggested follow-ups, kept with the account
     (app/ask/users.py `set_followups`); 409 without one — the browser keeps it."""
@@ -753,6 +789,7 @@ def ask_followups_choose(request: Request, body: AskFollowupsBody):
 
 
 @ask_router.post("/ask/suggest")
+@ask_router.post("/api/ask/suggest", dependencies=NAMED)
 def ask_suggest(request: Request, body: AskSuggestBody):
     """TWO OR THREE FURTHER QUESTIONS for an answer just written (§10.2;
     operator, 2026-12-09, Q2 A: asked when the answer's TEXT ends): one call
@@ -794,6 +831,7 @@ def ask_suggest(request: Request, body: AskSuggestBody):
 
 
 @ask_router.post("/ask/voice")
+@ask_router.post("/api/ask/voice", dependencies=NAMED)
 def ask_voice_choose(request: Request, body: AskVoiceBody):
     """The reader's account keeps the voice it chose (operator, 2026-11-11:
     "Shall a user account can choose it?"): every browser and client of the
@@ -826,6 +864,7 @@ def _voiceprint_owner(request: Request) -> str:
 
 
 @ask_router.get("/ask/voiceprint")
+@ask_router.get("/api/ask/voiceprint")
 def ask_voiceprint(request: Request):
     """Whether the reader has a voiceprint and when it was made — never the
     vector — and, where speaker recognition is set up, the consent text the
@@ -848,6 +887,7 @@ def ask_voiceprint(request: Request):
 
 
 @ask_router.post("/ask/voiceprint")
+@ask_router.post("/api/ask/voiceprint", dependencies=NAMED)
 async def ask_voiceprint_enrol(request: Request):
     """ENROLMENT, by the reader's own token: multipart, `clip` three to five
     times (the page's 16 kHz WAV, 4–15 s each) and `consent`, the sha256 of
@@ -886,6 +926,7 @@ async def ask_voiceprint_enrol(request: Request):
 
 
 @ask_router.delete("/ask/voiceprint")
+@ask_router.delete("/api/ask/voiceprint", dependencies=NAMED)
 def ask_voiceprint_forget(request: Request):
     """The reader's voiceprint deleted, by their own token — whether speaker
     recognition is set up or not: deletion is always theirs."""
@@ -1156,6 +1197,7 @@ def _translate_batch(lang: str, items: list[tuple[str, str, str]], use_mt: bool 
 
 
 @ask_router.post("/ask/translate")
+@ask_router.post("/api/ask/translate", dependencies=NAMED)
 def ask_translate(body: TranslateBody):
     """Translate result CONTENT into `lang` in one reply — never authors or
     ids, never the interface. The Ask page uses the streaming route below;
@@ -1177,6 +1219,7 @@ def ask_translate(body: TranslateBody):
 
 
 @ask_router.post("/ask/translate/stream")
+@ask_router.post("/api/ask/translate/stream", dependencies=NAMED)
 def ask_translate_stream(body: TranslateBody):
     """Everything on the Ask page into `lang`, AS IT IS WRITTEN — one JSON
     object per line:
@@ -1303,6 +1346,25 @@ def ask_translate_stream(body: TranslateBody):
                                       "X-Accel-Buffering": "no"})
 
 
+def _native(id: str) -> int:
+    """A document's id as a result gives it: its `uid`, or the number in it."""
+    try:
+        return int(id.rpartition(":")[2])
+    except ValueError:
+        raise HTTPException(400, f"id is a result's uid, or its number: {id[:80]!r}") from None
+
+
+@ask_router.get("/api/ask/document")
+def document(collection: str, id: str, hl: str = ""):
+    """The document behind a hit (07 §7.4): the whole text in its chunks, the
+    footnotes at their markers, each picture mentioned, the credit its
+    licence asks for; `highlights`, the chunk ids of `hl` it holds."""
+    c, doc = _document(collection, _native(id))
+    here = {ch.get("chunk_id") for ch in doc.get("chunks") or []}
+    return {"collection": c.name, "label": display_names.label(c.name), "source": collection_card._plugin_label(c.plugin),
+            "highlights": [h for h in hl.split(",") if h in here], **doc}
+
+
 @ask_router.get("/read/{collection}/{book_id}", response_class=HTMLResponse)
 def read_document(request: Request, collection: str, book_id: int,
                   hl: str = "", fragment: int = 0):
@@ -1310,6 +1372,17 @@ def read_document(request: Request, collection: str, book_id: int,
     highlighted chunk(s) `hl` (comma-separated chunk ids) marked. Open
     like Ask (reader-facing). `fragment=1` returns the inner HTML for the
     in-page reader panel; without it, a standalone page."""
+    c, doc = _document(collection, book_id)
+    highlights = [h for h in hl.split(",") if h]
+    return TEMPLATES.TemplateResponse(request, "reader.html", {
+        "active": "ask", "collection": c.name, "book_id": book_id,
+        "doc": doc, "highlights": highlights, "fragment": bool(fragment),
+        "plugin_label": collection_card._plugin_label(c.plugin)})
+
+
+def _document(collection: str, book_id: int):
+    """A document as a reader is given it, page or API: (its collection, the
+    document); 404 not held, 403 its terms not acknowledged."""
     from ..ask import reader
     c = reader.collection_by_name(collection)
     if c is None:
@@ -1320,14 +1393,10 @@ def read_document(request: Request, collection: str, book_id: int,
     doc = reader.document(c, book_id)
     if doc is None:
         raise HTTPException(404, f"{collection} does not hold #{book_id}")
-    highlights = [h for h in hl.split(",") if h]
     reader.footnotes(doc)               # a book's notes at their markers: a view
     _reader_plates(c, doc)
     _reader_attribution(c, doc)
-    return TEMPLATES.TemplateResponse(request, "reader.html", {
-        "active": "ask", "collection": c.name, "book_id": book_id,
-        "doc": doc, "highlights": highlights, "fragment": bool(fragment),
-        "plugin_label": collection_card._plugin_label(c.plugin)})
+    return c, doc
 
 
 def _reader_attribution(collection, doc: dict) -> None:
@@ -1389,6 +1458,12 @@ def _reader_plates(collection, doc: dict) -> None:
             except (TypeError, ValueError):
                 figs = None
             ch["plates"] = figures_mod.mentions(text, figs, link=link)
+
+
+@ask_router.get("/api/ask/document/screen")
+def document_screen(collection: str, id: str, hl: str = "", chars: int = 3000):
+    """`GET /api/ask/document`'s first screen, to translate ahead (07 §7.4)."""
+    return read_screen(collection, _native(id), hl, chars)
 
 
 @ask_router.get("/read/{collection}/{book_id}/screen")
@@ -1478,6 +1553,11 @@ class RelayBody(BaseModel):
     #: embedding stood aside for 5 min after every deploy): the claim is held
     #: while it runs, as any question's, and does not linger after it
     probe: bool = False
+
+
+class RelayApiBody(RelayBody):
+    """`/api/ask/relay`'s: its search is `/api/ask/search`'s body (07 §7.4)."""
+    search: ask_api.SearchBody | None = None
 
 
 def _relay_owner(request: Request) -> str:
@@ -1587,6 +1667,24 @@ def _rerank_verdict(result: dict) -> str:
             + "; ".join(f"{n or 'the list'}: {why.get(n) or 'no reranker or no hits'}"[:200] for n in kept))
 
 
+def _relayed(body: "AskQueryBody | ask_api.SearchBody") -> tuple[dict, dict]:
+    """A relay search and its `result` event. `/api/ask/relay`'s is the answer
+    of `/api/ask/search` as JSON (07 §7.4); the old page's its HTML, until the
+    old web interface goes."""
+    if isinstance(body, ask_api.SearchBody):
+        held: dict = {}
+
+        def keep(asked: str, result: dict) -> str:
+            held.update(result)
+            return keep_search(asked, result)
+        out = ask_api.searched(body, keep)
+        _log_question(held.get("query") or body.query, body, held)
+        return held, {"result": out, "search_id": out["search_id"], "hits": len(held["hits"])}
+    result = _ask_result(body)
+    html = TEMPLATES.env.get_template("_ask_results.html").render(result=result)
+    return result, {"html": html, "search_id": keep_search(body.query, result), "hits": len(result.get("hits") or [])}
+
+
 def _relay_search(job: relay.Job, body: AskQueryBody, admin: bool | None = None) -> None:
     # THE CARD FOR THE QUESTION (docs/notes/ask-card-workflow.md spec 3–4;
     # app/ask/question_card.py): room for the query encoders before, the answer's
@@ -1622,18 +1720,16 @@ def _relay_search_traced(job: relay.Job, body: AskQueryBody, trace) -> dict:
     # room measured (operator, 2026-11-24; question_card.load_ahead)
     ahead = question_card.load_ahead(cols, speed=body.speed)
     try:
-        result = _ask_result(body)
+        result, said = _relayed(body)
     finally:
         ahead.stop()
     if trace is not None:
         trace.mark("search_done")
     question_card.after_search(cols, speed=body.speed, ahead=ahead)
     _say_search_timings(body, result)
-    html = TEMPLATES.env.get_template("_ask_results.html").render(result=result)
-    sid = keep_search(body.query, result)
     if trace is not None:
-        trace.search_id = sid
-    job.emit("result", html=html, search_id=sid, hits=len(result.get("hits") or []))
+        trace.search_id = said["search_id"]
+    job.emit("result", **said)
     return result
 
 
@@ -1642,18 +1738,16 @@ def _relay_ahead(job: relay.Job, body: AskQueryBody) -> None:
     `run`: its turn, the card free of any person, `dispatch.ahead()`). Its
     result is kept as a search's (`keep_search`) and said as one; nothing of
     the card is arranged for it (question_card: that is a person's question's)."""
-    def work() -> dict:
+    def work() -> tuple[dict, dict]:
         with _logged_as("ask-ahead"):
-            return _ask_result(body)
+            return _relayed(body)
     try:
-        result = followups.run(job, work)
+        result, said = followups.run(job, work)
     except followups.NotStarted as e:
         job.reason = str(e)
         raise cancel.Cancelled() from None
     _say_search_timings(body, result, what="search ahead")
-    html = TEMPLATES.env.get_template("_ask_results.html").render(result=result)
-    sid = keep_search(body.query, result)
-    job.emit("result", html=html, search_id=sid, hits=len(result.get("hits") or []))
+    job.emit("result", **said)
 
 
 def _ahead_result(pre: relay.Job, query: str) -> dict | None:
@@ -1691,8 +1785,10 @@ def _relay_pick(job: relay.Job, body: AskQueryBody, reuse: str, admin: bool | No
                 time.sleep(PICK_POLL_S)
             waited = time.monotonic() - t0
         got = _ahead_result(pre, body.query) if pre.state == relay.DONE else None
+        if got is not None and ("result" in got) != isinstance(body, ask_api.SearchBody):
+            got = None                          # the other page's shape: searched fresh
         if got is not None:
-            job.emit("result", html=got["html"], search_id=got["search_id"], hits=got.get("hits", 0))
+            job.emit("result", **got)
             kept = kept_search(got["search_id"], body.query) or {}
             db.log_query(db.control(), "ask-pick", body.query, body.mode, body.limit, {"total": 0.0},
                          len(kept.get("hits") or []),
@@ -1825,6 +1921,7 @@ _heard_lock = threading.Lock()
 
 
 @ask_router.post("/ask/voice/heard")
+@ask_router.post("/api/ask/voice/heard", dependencies=NAMED)
 async def ask_voice_heard(request: Request):
     """HANDS-FREE, ONE UTTERANCE (docs/notes/hands-free-voice.md step 1;
     operator, 2026-11-27: 1A, 2A, 3): multipart `file` (the page's 16 kHz
@@ -1971,6 +2068,7 @@ STARTING = ("typing", "mic")
 
 
 @ask_router.post("/ask/active")
+@ask_router.post("/api/ask/active", dependencies=NAMED)
 def ask_active(starting: str | None = None):
     """THE PAGE'S ACTIVITY (operator, 2026-11-09; docs/notes/ask-card-workflow.md
     spec 6): audio playing, the microphone in use. The question stays open —
@@ -2002,6 +2100,18 @@ def ask_active(starting: str | None = None):
 
 
 @ask_router.post("/ask/relay")
+def relay_start_page(request: Request, body: RelayBody):
+    """The old page's, until it goes: its `result` event is HTML."""
+    return relay_start(request, body)
+
+
+@ask_router.post("/api/ask/relay", dependencies=NAMED)
+def relay_start_api(request: Request, body: RelayApiBody):
+    """Start a search or an answer as a job; `{"id"}` to listen to
+    (`…/relay/<id>/events`). Its `result` event is `/api/ask/search`'s answer."""
+    return relay_start(request, body)
+
+
 def relay_start(request: Request, body: RelayBody):
     """Start the page's search or answer as a job; `{"id"}` to listen to."""
     owner = _relay_owner(request)
@@ -2054,11 +2164,13 @@ def _relay_job(request: Request, job_id: str) -> relay.Job:
 
 
 @ask_router.get("/ask/relay/{job_id}")
+@ask_router.get("/api/ask/relay/{job_id}")
 def relay_status(request: Request, job_id: str):
     return _relay_job(request, job_id).status()
 
 
 @ask_router.delete("/ask/relay/{job_id}")
+@ask_router.delete("/api/ask/relay/{job_id}", dependencies=NAMED)
 def relay_cancel(request: Request, job_id: str):
     _relay_job(request, job_id)
     return {"cancelled": relay.cancel_job(job_id, _relay_owner(request), "cancelled by the reader")}
@@ -2076,6 +2188,7 @@ RELAY_KEEPALIVE_S = 5.0
 
 
 @ask_router.get("/ask/relay/{job_id}/events")
+@ask_router.get("/api/ask/relay/{job_id}/events")
 async def relay_events(request: Request, job_id: str, after: int = 0):
     """The job's events from the one after `Last-Event-ID` (the browser's
     reconnect) or `after`. First a `status` without an id — where the job
@@ -2110,47 +2223,8 @@ async def relay_events(request: Request, job_id: str, after: int = 0):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-# ONE QUESTION, ONE SEARCH (München, 2026-10-22, measured on the node: the
-# page's search 21.9 s, then /v1 searched again, 10.5 s of it the same
-# retrieval and rerank). The page's result is kept here a few minutes under
-# a random id; the answer it asks for next names the id and is written from
-# these hits, so its [n] are the page's hits by construction.
-_SEARCHES: "OrderedDict[str, tuple[float, str, dict]]" = OrderedDict()
-_SEARCHES_MAX = 64
-SEARCH_TTL_S = 600.0
-_searches_lock = threading.Lock()
-
-
-def _looker() -> str:
-    """Who a kept result was made for, as far as hiding goes (07 §7.8
-    `hidden`): one made for an admin may hold what another reader may not see."""
-    from ..ask import viewing
-    return "all" if viewing.sees_all(viewing.current()) else "reader"
-
-
-def keep_search(query: str, result: dict) -> str:
-    sid = secrets.token_urlsafe(16)
-    with _searches_lock:
-        _SEARCHES[sid] = (time.time(), query, result, _looker())
-        while len(_SEARCHES) > _SEARCHES_MAX:
-            _SEARCHES.popitem(last=False)
-    return sid
-
-
-def kept_search(sid: str | None, query: str) -> dict | None:
-    """The page's result for this id and this very question, or None (gone,
-    expired, another question): then the answer searches, as before."""
-    if not sid:
-        return None
-    with _searches_lock:
-        got = _SEARCHES.get(sid)
-    if got is None or time.time() - got[0] > SEARCH_TTL_S or got[1] != query:
-        return None
-    if got[3] == "all" and _looker() != "all" and collections_mod.hidden_names_here():
-        # an admin's result may hold what this reader may not see (07 §7.8
-        # `hidden`): never their answer while anything is hidden from them
-        return None
-    return got[2]
+# one question, one search: a result kept for its answer (app/ask/kept.py)
+keep_search, kept_search = kept.keep_search, kept.kept_search
 
 
 def _ask_result(body: AskQueryBody) -> dict:
@@ -2220,14 +2294,18 @@ def _ask_searched(body: AskQueryBody) -> dict:
     from app.ask import pictures as pictures_mod
     pictures_mod.attach(result)
     _attach_history(result, body)
+    _log_question(body.query, body, result)
+    return result
+
+
+def _log_question(query: str, body, result: dict) -> None:
     con = db.control()   # the query log is the node's (state/node.sqlite)
     # .get, not [...]: when every collection is withheld `run_search`
     # returns {hits, withheld} with no `timings` at all, and a KeyError
     # here answered the whole query with a 500 — the licence gate's own
     # message replaced by a crash (invariant 9's silence, again).
-    db.log_query(con, _ASK_LOGGED_AS.get(), body.query, body.mode, body.limit, result.get("timings") or {},
+    db.log_query(con, _ASK_LOGGED_AS.get(), query, body.mode, body.limit, result.get("timings") or {},
                  len(result["hits"]), query_service.source_qualified_ids(result["hits"]))
-    return result
 
 
 #: WHAT AN ASK SEARCH IS LOGGED AS in the query log's `endpoint`: "ask" for
@@ -2248,7 +2326,7 @@ def _logged_as(endpoint: str):
 
 
 def _attach_history(result: dict, body: AskQueryBody) -> None:
-    """05 §5.3 `history` on the Ask page, as the API path gives it
+    """05 §5.3 `versions` on the Ask page, as the API path gives it
     (app/ask/results.py): a question asking, in its own words, for a cited EU
     act's past (`history.asks`; RULE 2, no form) has the versions the
     collection lacks fetched now by the worker, bounded — pinned as facts,
@@ -2266,7 +2344,7 @@ def _attach_history(result: dict, body: AskQueryBody) -> None:
         got = {"facts": [], "fetches": [{"collection": None, "act": None, "language": None, "version": None,
                                          "status": history_mod.ERROR, "why": f"{type(e).__name__}: {e}"[:300]}]}
     result["facts"] = list(result.get("facts") or []) + got["facts"]
-    result["history"] = history_mod.summary(got, requested=True)
+    result["versions"] = history_mod.summary(got, requested=True)
 
 
 def _attach_annotations(result: dict, annotations: list[str] | None = None) -> None:
@@ -2372,15 +2450,7 @@ def _attach_plates(result: dict) -> None:
     a collection whose records carry no plates — and the origin's page that
     shows the pictures for the rest."""
     from app.ask import figures as figures_mod
-    for h in result.get("hits") or []:
-        text = str(h.get("text") or "")
-        if "[Illustration" not in text and not figures_mod.PROSE.search(text):
-            continue
-        plugin = str(h.get("chunk_id", "")).split(":", 1)[0]
-        link = reader.illustrated_url(plugin, {"native_id": h.get("book_id"), "lang": h.get("lang"),
-                                               "title": h.get("title")}) or h.get("origin_url")
-        h["plates"] = figures_mod.mentions(text, h.get("figures"), link=link,
-                                           record_plates=h.get("record_plates"))
+    figures_mod.attach_plates(result.get("hits") or [])
 
 
 # ---------------- admin login (outside admin_router — must be reachable
@@ -2431,6 +2501,7 @@ def _cookie_age(expires: str | None) -> int:
 
 
 @ask_router.post("/login")
+@ask_router.post("/api/login", dependencies=NAMED)
 def user_login(body: LoginBody, response: Response):
     """A user's token, or the admin token, pasted once: kept as an httponly
     cookie, so the pages and their fetches carry it."""
@@ -2447,6 +2518,7 @@ def user_login(body: LoginBody, response: Response):
 
 
 @ask_router.post("/logout")
+@ask_router.post("/api/logout", dependencies=NAMED)
 def user_logout(response: Response):
     response.delete_cookie(auth.USER_COOKIE)
     response.delete_cookie("admin_token")
@@ -2480,6 +2552,20 @@ def _public_base(request: Request) -> str:
 def connect_page(request: Request):
     """How to use this node from Open WebUI, an agent or a script, filled in
     for the viewer (RULE 2: nobody types an address or a model name)."""
+    return TEMPLATES.TemplateResponse(request, "connect.html", {
+        "active": "connect", "viewer": viewer_of(request), **_connect(request)})
+
+
+@ask_router.get("/api/ask/connect")
+def connect(request: Request):
+    """How to reach the node, with the caller's own token (07 §7.4): their
+    cookie's, never another's, and none for the admin token or a guest."""
+    v = viewer_of(request)
+    return JSONResponse({**_connect(request), "master": bool(v is not None and v.master)},
+                        headers={"Cache-Control": "no-store"})
+
+
+def _connect(request: Request) -> dict:
     from app.ask import users
     v = viewer_of(request)
     token = None
@@ -2487,12 +2573,12 @@ def connect_page(request: Request):
         t = request.cookies.get(auth.USER_COOKIE)
         u = users.resolve(t)
         token = t if u is not None and u.name == v.name else None
-    return TEMPLATES.TemplateResponse(request, "connect.html", {
-        "active": "connect", "base": _public_base(request), "viewer": v, "token": token,
-        "models": model_ids(), "users_exist": users.any_active()})
+    return {"base": _public_base(request), "token": token,
+            "models": model_ids(), "users_exist": users.any_active()}
 
 
 @ask_router.get("/connect/louise-skill.md")
+@ask_router.get("/api/ask/skill.md")
 def connect_skill(request: Request):
     """The skill (app/ask/skill.py), this node's address in it, as a file:
     Claude Code's ~/.claude/skills/louise/SKILL.md, or any agent's prompt."""
@@ -2502,6 +2588,7 @@ def connect_skill(request: Request):
 
 
 @ask_router.get("/connect/louise-skill.zip")
+@ask_router.get("/api/ask/skill.zip")
 def connect_skill_zip(request: Request):
     """The skill as the Claude apps take it: louise/SKILL.md in a zip."""
     from ..ask import skill
@@ -2614,7 +2701,7 @@ def users_page(request: Request, u: str | None = None):
     on for every reader and not a box to clear — operator, 2026-12-08: "at
     least one default voice shall be selected, and by default it's HAL"). The
     first entry is the readers with no account."""
-    from app.ask import users, voice as voice_mod
+    from app.ask import users
     try:
         accounts = sorted(users.load(), key=lambda x: x.name)
         guest = users.load_guest()
@@ -2625,18 +2712,25 @@ def users_page(request: Request, u: str | None = None):
     chosen = u if u in names or u == GUEST_ENTRY else (names[0] if names else GUEST_ENTRY)
     who = next((a for a in accounts if a.name == chosen), None)
     lists = who if who is not None else guest
+    return TEMPLATES.TemplateResponse(request, "users.html", {
+        "active": "users", "accounts": accounts, "chosen": chosen, "guest_entry": GUEST_ENTRY,
+        "who": who, "unreadable": unreadable, **user_choices(),
+        "hide_collections": set(lists.hide_collections), "hide_annotations": set(lists.hide_annotations),
+        "enabled_voices": set(lists.voices)})
+
+
+def user_choices() -> dict:
+    """What an account may be given or have hidden: the collections, the
+    annotations collections, the voices — the page's and `GET /api/users`'."""
+    from app.ask import users, voice as voice_mod
     collections = [{"id": c.codex.collection_id, "name": c.name, "label": display_names.label(c.name),
                     "hidden_everywhere": bool(getattr(c, "hidden", False))}
                    for c in collections_mod.load_all() if getattr(c, "codex", None) is not None]
     annotations = [{"id": a.codex.collection_id, "name": a.name, "label": display_names.label(a.name),
                     "hidden_everywhere": bool(getattr(a, "hidden", False))}
                    for a in collections_mod.load_annotations()]
-    return TEMPLATES.TemplateResponse(request, "users.html", {
-        "active": "users", "accounts": accounts, "chosen": chosen, "guest_entry": GUEST_ENTRY,
-        "who": who, "unreadable": unreadable,
-        "collections": collections, "annotations": annotations, "voices": voice_mod.all_voices(),
-        "hide_collections": set(lists.hide_collections), "hide_annotations": set(lists.hide_annotations),
-        "enabled_voices": set(lists.voices), "default_voice": users.default_voice()})
+    return {"collections": collections, "annotations": annotations, "voices": voice_mod.all_voices(),
+            "default_voice": users.default_voice()}
 
 
 @admin_router.post("/api/users/{name}/reissue")
@@ -2716,7 +2810,13 @@ def _refuse_withheld(collection, use: str) -> None:
 
 @admin_router.get("/library", response_class=HTMLResponse)
 def library_page(request: Request):
-    collections = collections_mod.load_all()
+    return TEMPLATES.TemplateResponse(request, "library.html", {"active": "library", **library_cards()})
+
+
+def library_cards(only: str | None = None) -> dict:
+    """What the Library shows — every card, or `only` one collection's — for
+    the page and `GET /api/hold/collection/cards` (07 §7.4)."""
+    collections = [c for c in collections_mod.load_all() if only in (None, c.name)]
     # PASSED IN, not re-read per collection: it is one node-wide state (in
     # state/node.sqlite, app/store/node_state.py), and the shelf needs it to tell
     # "waiting for the index" (true only while the worker runs) from
@@ -2729,7 +2829,8 @@ def library_page(request: Request):
     # on their own cards: a collection the Ask tab attaches claims from
     # must be visible where the operator looks for collections (2026-10-19).
     held_annotations, left_out = collections_mod.annotations_and_refusals()
-    annotations = [collection_card.annotations_card(a, collections) for a in held_annotations]
+    annotations = [collection_card.annotations_card(a, collections if only is None else collections_mod.load_all())
+                   for a in held_annotations if only in (None, a.name)]
     # THE REFERENCE SOURCES, the third kind (operator, 2026-11-30: "List them
     # as well"; docs/notes/library-references.md): read only, from the registry
     # and ref_meta alone, the same rows as GET /api/refs
@@ -2765,8 +2866,7 @@ def library_page(request: Request):
     locked_names = {x["name"] for x in locked} | archived
     refused = [{"name": r.name, "reason": r.reason} for r in [*collections_mod.refusals(), *left_out]
                if r.name not in locked_names] + broken
-    return TEMPLATES.TemplateResponse(request, "library.html", {
-        "active": "library",
+    return {
         "refused": refused,
         "locked": locked,
         "shelves": shelves,
@@ -2791,7 +2891,7 @@ def library_page(request: Request):
         "corpus_mounts": _corpus_mounts(),
         "corpus_mounts_dir": str(config.CORPUS_MOUNTS_DIR),
         "worker_state": worker_state,
-    })
+    }
 
 
 @ask_router.get("/library", response_class=HTMLResponse)
@@ -2801,11 +2901,16 @@ def user_library_page(request: Request):
     the admin card's top — the same shelf (`_collection_shelf`) and the same
     fragment, down to the dense bar, no ETA, no control. Gated like Ask
     (auth.READER_PATHS)."""
+    return TEMPLATES.TemplateResponse(request, "user_library.html", {
+        "active": "library", "readonly": True, **reader_library()})
+
+
+@ask_router.get("/api/ask/library")
+def reader_library():
+    """The reader's Library (07 §7.4): a card per collection Ask searches."""
     worker_state = node_state.worker_state()
     shelves, _broken = collection_card.cards(collections_mod.load_public(), worker_state=worker_state)
-    return TEMPLATES.TemplateResponse(request, "user_library.html", {
-        "active": "library", "shelves": shelves, "worker_state": worker_state,
-        "readonly": True})
+    return {"shelves": shelves, "worker_state": worker_state}
 
 
 class GrowBody(BaseModel):
@@ -3305,8 +3410,26 @@ def collection_embed_slices(name: str, body: EmbedSlicesBody):
     "smart", the embed selection — marks what is not embedded here; until
     then the collection's pipeline waits. Returns the card's line as the
     file now reads."""
-    from ..engines import slice_scope
     collection = _collection_or_404(name)
+    check_embed_slices(collection, body.slices)
+    value = "all" if body.slices is None else ",".join(dict.fromkeys(body.slices))
+    try:
+        collection_file.set_values(name, {"embed_slices": value})
+    except collection_file.SetRefused as e:
+        raise HTTPException(400, str(e)) from None
+    after = collections_mod.by_name(name)
+    view = collection_card._embed_slices_view(after) if after is not None else None
+    return {"ok": True, "persisted": True,
+            "embed_slices": list(after.embed_slices) if after is not None and after.embed_slices else None,
+            "line": view["line"] if view else None}
+
+
+def check_embed_slices(collection, slices: list[str] | None) -> None:
+    """Only slices held here, at least one, where there is a choice; None:
+    every one held. 400 in words where not."""
+    from ..engines import slice_scope
+    name = collection.name
+    body = EmbedSlicesBody(slices=slices)
     spec = ACQUIRE_REGISTRY.get(collection.plugin)
     one, many = collection_card._slice_noun(spec)
     held = slice_scope.held_slices(collection) or ()
@@ -3323,16 +3446,6 @@ def collection_embed_slices(name: str, body: EmbedSlicesBody):
             raise HTTPException(400, f"{shown} {'is' if len(unheld) == 1 else 'are'} not held on this "
                                      f"node, so {'it' if len(unheld) == 1 else 'they'} cannot be "
                                      f"embedded here: grow adds {'it' if len(unheld) == 1 else 'them'} first")
-    value = "all" if body.slices is None else ",".join(dict.fromkeys(body.slices))
-    try:
-        collection_file.set_values(name, {"embed_slices": value})
-    except collection_file.SetRefused as e:
-        raise HTTPException(400, str(e)) from None
-    after = collections_mod.by_name(name)
-    view = collection_card._embed_slices_view(after) if after is not None else None
-    return {"ok": True, "persisted": True,
-            "embed_slices": list(after.embed_slices) if after is not None and after.embed_slices else None,
-            "line": view["line"] if view else None}
 
 
 class EmbedKindsBody(BaseModel):
@@ -3355,8 +3468,7 @@ def collection_embed_kinds(name: str, body: EmbedKindsBody):
     if body.text is not None:
         values["embed_text"] = "true" if body.text else "false"
     if body.images is not None:
-        if getattr(getattr(getattr(collection, "codex", None), "space", None), "figures", None) is None:
-            raise HTTPException(400, f"{name} has no images to embed: its space has no figures side")
+        check_embed_images(collection)
         values["embed_figures"] = "true" if body.images else "false"
     if not values:
         raise HTTPException(400, "nothing to change")
@@ -3367,6 +3479,11 @@ def collection_embed_kinds(name: str, body: EmbedKindsBody):
     after = collections_mod.by_name(name)
     return {"ok": True, "persisted": True,
             "embed_kinds": collection_card._embed_kinds_view(after) if after is not None else None}
+
+
+def check_embed_images(collection) -> None:
+    if getattr(getattr(getattr(collection, "codex", None), "space", None), "figures", None) is None:
+        raise HTTPException(400, f"{collection.name} has no images to embed: its space has no figures side")
 
 
 class TitleBody(BaseModel):
@@ -3559,13 +3676,18 @@ def archive_page(request: Request):
     """The Archive tab (operator, 2026-12-07): the offline collections,
     shelved and boxed, each with its acts — unshelf and box when shelved,
     unbox when boxed (app/hold/archive.py)."""
+    return TEMPLATES.TemplateResponse(request, "archive.html", {
+        "active": "archive", "cards": archive_cards()})
+
+
+def archive_cards() -> list[dict]:
+    """The Archive tab's cards, for the page and `GET /api/hold/collection/cards`."""
     from ..hold import archive
     cards = archive.cards()
     for a in cards:
         c = collections_mod.locked_by_name(a["name"])
         a["share_not_served"] = collection_card._share_not_served(c) if c is not None and a.get("share") else None
-    return TEMPLATES.TemplateResponse(request, "archive.html", {
-        "active": "archive", "cards": cards})
+    return cards
 
 
 def _codex_of(collection):
@@ -4304,40 +4426,49 @@ async def system_models_set(request: Request):
     write is read back before it replaces the file. What changed goes to the
     node's log; an error comes back on the page, nothing changed."""
     from urllib.parse import quote
-    from ..engines import model_pins
     from ..ask import voice
     form = await request.form()
-    got = {f: str(form.get(f, "")).strip() for f, _, _ in MODEL_FIELDS if f in form}
+    try:
+        said = set_models({f: str(form.get(f, "")) for f, _, _ in MODEL_FIELDS if f in form})
+    except (ValueError, *voice.LOAD_ERRORS) as e:
+        return RedirectResponse(f"/admin/system?models_error={quote(str(e)[:300])}#sys-models", status_code=303)
+    return RedirectResponse("/admin/system?models_saved=1#sys-models" if said else "/admin/system#sys-models",
+                            status_code=303)
+
+
+def set_models(given: dict[str, str]) -> list[str]:
+    """Each model field that changed, written into platform.toml; what
+    changed, in words. ValueError, or the file's own error: nothing of the
+    step that failed is written."""
+    from ..engines import model_pins
+    from ..ask import voice
+    got = {f: v.strip() for f, v in given.items()}
     now = {m["field"]: m["value"] for m in _node_models()}
     path = platform_config.platform_path()
     said: list[str] = []
-    try:
-        models: dict[str, str | None] = {}
-        default = {m["field"]: (m["default"], m["default_from"]) for m in _node_models()}
-        # `chat` too (custom mode's, and the others' where theirs is empty): the
-        # page showed it and the save ignored it (found 2026-11-28, with the
-        # drop-down)
-        for f in ("chat_large", "chat_small", "chat", "translate", "image_to_text", "speaker"):
-            if f in got and got[f] != now[f]:
-                back, whose = default[f]
-                models[f] = None if got[f] in ("", back) else got[f]
-                said.append(f"{f} → " + (got[f] or (f"{back} ({whose}'s)" if back else "none")))
-        if "reading" in got and got["reading"] != now["reading"]:
-            reading = _parse_reading(got["reading"])
-            platform_config.set_keys(path, "translate", {"reading": reading or None})
-            said.append(f"reading → {_reading_text(reading) or 'none'}")
-        if models:
-            platform_config.set_keys(path, "models", models)
-        speech = {k: got[k] for k in platform_config.SPEECH_KEYS if k in got and got[k] != now[k]}
-        if speech:
-            voice.write(path, speech)
-            said += [f"{k} → {v or 'none'}" for k, v in speech.items()]
-    except (ValueError, *voice.LOAD_ERRORS) as e:
-        return RedirectResponse(f"/admin/system?models_error={quote(str(e)[:300])}#sys-models", status_code=303)
+    models: dict[str, str | None] = {}
+    default = {m["field"]: (m["default"], m["default_from"]) for m in _node_models()}
+    # `chat` too (custom mode's, and the others' where theirs is empty): the
+    # page showed it and the save ignored it (found 2026-11-28, with the
+    # drop-down)
+    for f in ("chat_large", "chat_small", "chat", "translate", "image_to_text", "speaker"):
+        if f in got and got[f] != now[f]:
+            back, whose = default[f]
+            models[f] = None if got[f] in ("", back) else got[f]
+            said.append(f"{f} → " + (got[f] or (f"{back} ({whose}'s)" if back else "none")))
+    if "reading" in got and got["reading"] != now["reading"]:
+        reading = _parse_reading(got["reading"])
+        platform_config.set_keys(path, "translate", {"reading": reading or None})
+        said.append(f"reading → {_reading_text(reading) or 'none'}")
+    if models:
+        platform_config.set_keys(path, "models", models)
+    speech = {k: got[k] for k in platform_config.SPEECH_KEYS if k in got and got[k] != now[k]}
+    if speech:
+        voice.write(path, speech)
+        said += [f"{k} → {v or 'none'}" for k, v in speech.items()]
     if said:
         model_pins.node_event("info", "models set from the System page: " + "; ".join(said))
-    return RedirectResponse("/admin/system?models_saved=1#sys-models" if said else "/admin/system#sys-models",
-                            status_code=303)
+    return said
 
 
 def _node_modes() -> dict:
@@ -4411,13 +4542,20 @@ async def system_modes_set(request: Request):
     worker applies a budget, and the embedding choice to the collections it
     governs, at its next round. No restart."""
     from urllib.parse import quote
-    from ..engines import model_pins
-    from ..ask import voice
     form = await request.form()
     try:
-        now = platform_config.load().modes
+        values = set_modes({k: str(form.get(k, "")) for k in platform_config.MODES_KEYS if k in form})
     except Exception as e:   # noqa: BLE001 — a file that does not load is said, not rewritten
         return RedirectResponse(f"/admin/system?mode_error={quote(str(e)[:300])}#sys-mode", status_code=303)
+    return RedirectResponse("/admin/system?mode_saved=1#sys-mode" if values else "/admin/system#sys-mode",
+                            status_code=303)
+
+
+def set_modes(form: dict[str, str]) -> dict[str, str | None]:
+    """Each mode setting that changed, written into platform.toml `[modes]`;
+    what was written. Raises the file's own error, nothing written."""
+    from ..engines import model_pins
+    now = platform_config.load().modes
     values: dict[str, str | None] = {}
     for key in platform_config.MODES_KEYS:
         if key not in form:
@@ -4436,18 +4574,32 @@ async def system_modes_set(request: Request):
             continue
         if got != now.written(key):
             values[key] = got or None
-    client = request.client.host if request.client else "?"
-    try:
-        if values:
-            platform_config.set_keys(platform_config.platform_path(), "modes", values)
-    except (ValueError, *voice.LOAD_ERRORS) as e:
-        return RedirectResponse(f"/admin/system?mode_error={quote(str(e)[:300])}#sys-mode", status_code=303)
+    if values:
+        platform_config.set_keys(platform_config.platform_path(), "modes", values)
     if values:
         unset = {"embed_embedding": "each collection's own (unset)"}
         model_pins.node_event("info", "modes set from the System page: " + "; ".join(
             f"{k} → {v or unset.get(k, '[budget] (unset)')}" for k, v in values.items()))
-    return RedirectResponse("/admin/system?mode_saved=1#sys-mode" if values else "/admin/system#sys-mode",
-                            status_code=303)
+    return values
+
+
+def system_shown() -> dict:
+    """What the System page shows of the node beside `node show` (07 §7.4,
+    `GET /api/node/show`): the settings in force, the models and modes and
+    what they may be set to, each server's answer, what was refused and why."""
+    collections = collections_mod.load_all()
+    from .api import _models_at
+    return {
+        "models": _node_models(),
+        "server_models": _models_at(config.CHAT_URL, timeout=1.5) if config.CHAT_URL else [],
+        "tts_steps_range": platform_config.TTS_STEPS,
+        "modes": _node_modes(),
+        "settings": _effective_config(),
+        "health": _health_pings(),
+        "refusals": collections_mod.faults(),
+        "boot_report": spaces.report_boot_status(collections),
+        "model_pins": _model_pins(),
+    }
 
 
 @admin_router.get("/system", response_class=HTMLResponse)
@@ -4536,6 +4688,11 @@ def _speech_models() -> dict[str, str]:
 
 @admin_router.get("/system/gpu", response_class=HTMLResponse)
 def system_gpu_fragment(request: Request):
+    return TEMPLATES.TemplateResponse(request, "_fragments/gpu.html", gpu_context())
+
+
+def gpu_context() -> dict:
+    """The GPU panel's context, for the page and `GET /api/node/cards`."""
     # asked of the probe over HTTP, bounded (app/engines/gpu.py): this process never
     # reads /proc — only the gpu-probe container may see the host's processes
     # — and each LocalAI Louise points at, for the breakdown by model: Louise's
@@ -4559,9 +4716,7 @@ def system_gpu_fragment(request: Request):
     # what the cards give: the whole node's tokens a second, and by how many
     # collections were embedding at once (operator, 2026-12-20; app/rage/bench.py)
     from ..rage import bench as rage_bench
-    return TEMPLATES.TemplateResponse(request, "_fragments/gpu.html",
-                                       probed
-                                       | {"throughput": rage_bench.shown(),
+    return (probed | {"throughput": rage_bench.shown(),
                                           # beside each card's power and clock: its busy
                                           # over the last 60 s (app/engines/gpu.py)
                                           "busy_now": (gpu.recent_busy_of(config.GPU_PROBE_URL, time.time())

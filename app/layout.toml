@@ -27,7 +27,7 @@ calls one function below, and renders (07 §7.4)."""
 members = [
     # the package the layer's modules are in (tools/layout_modules.py)
     "surfaces",
-    "surfaces.louise", "surfaces.api", "surfaces.api_commands", "surfaces.web", "surfaces.web_main",
+    "surfaces.louise", "surfaces.api", "surfaces.api_commands", "surfaces.admin_api", "surfaces.web", "surfaces.web_main",
     "ask.api", "ask.mcp", "share.api",
     # routes spoken in another program's protocol
     "surfaces.localagi", "surfaces.openai_stores",
@@ -73,7 +73,7 @@ members = [
     # the search
     "ask.retrieval", "ask.query_service", "ask.language_plan", "ask.query_language",
     "ask.question_kind", "ask.work_kind", "ask.work_dedup", "ask.superseded", "ask.cancel",
-    "ask.relay", "ask.warmup", "ask.ask_hold",
+    "ask.relay", "ask.warmup", "ask.ask_hold", "ask.kept",
     # reading a hit
     "ask.reader", "ask.reading", "ask.historical", "ask.summarize", "ask.citations", "ask.credits",
     "ask.ask_pdf", "ask.gutenberg_data",

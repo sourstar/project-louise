@@ -201,7 +201,7 @@ were named, by the bytes of `space_id`.
 
 The lists stay separate. Where a search covers several spaces, each result also
 carries its `place` in the order §5.6's merge gives across them (*amended
-2026-12-26, not yet built*): a page that shows one list shows that one, and says by `merged_by`
+2026-12-26*): a page that shows one list shows that one, and says by `merged_by`
 how it was made.
 
 **One list per question.** Every leg answers one question, and by
@@ -446,8 +446,7 @@ The fields, with their values:
 | `freshness` | present only on request: `current` · `newer-at-source` · `unreachable` · `unavailable` — the last when the plugin has no per-record current form for this record (one read from a static archive, a copy built before records carried a content hash), said rather than guessed (*amended 2026-10-07*) |
 | `reranked` | whether the list's order is the reranker's (§5.6) or the fused order |
 
-**What the Ask page shows, every client is given** (*amended 2026-12-26; NOT YET
-BUILT, but for `moved_by`, `relevance`, `merged_by` and `merge_withheld`*).
+**What the Ask page shows, every client is given** (*amended 2026-12-26*).
 Beside each result, ABSENT where there is nothing to say:
 
 | field | value |
@@ -459,6 +458,7 @@ Beside each result, ABSENT where there is nothing to say:
 | `origin_url` | on every result, not a red-class one's alone: the page at the source |
 | `plates` | each picture the text mentions: the plate, or the link to the page that shows it |
 | `moved_by`, `relevance` | what moved it, and by how much (§5.2, §5.6) |
+| `verification_cosine` | the cosine its vector was verified at, where it was measured on use (03 §3.5) |
 
 Beside the lists:
 
@@ -676,8 +676,7 @@ whose origin keeps an act's past versions apart from its base (EUR-Lex: the
 consolidations, its `history/lang=<l>` slice) may hold none of them. A
 question that cites an article of such an act and asks for its past —
 `versions: true` on `louise_search`, `--versions` on `ask search` (*renamed
-from `history` by the amendment of 2026-12-26, §5.4; `history` until it is
-built*), the
+from `history` by the amendment of 2026-12-26, §5.4*), the
 question's own words on the Ask page ("history of", "storia", "Fassungen",
 …), or `as_of` with the act's version on that day not held — has the
 versions the collection lacks fetched from the origin now: listed by one
@@ -713,7 +712,7 @@ platform image and change only with it:
 ```
 louise_search(query, collections?, annotations?, space?, filters?, limit?,
               rerank_depth?, as_of?, freshness?, versions?, history?, translate?, all_languages?,
-              speed?, quick?, mode?, show_in?,   -- versions, history and this line: amended 2026-12-26, below; NOT YET BUILT
+              speed?, quick?, mode?, show_in?,   -- versions, history and this line: amended 2026-12-26, below
               kind?)   -- kind: auto (default) | facts | literature | all (amended 2026-11-27)
     → {lists: [{space_id, question, hits: [<result, §5.3>]}],   -- question is "relevance" (§5.1)
        kind_applied, kind_by,     -- the kind the search applied, and "the reader" | "the question" | "not decided in time" | "not decided"
@@ -724,7 +723,7 @@ louise_search(query, collections?, annotations?, space?, filters?, limit?,
        legs_withheld: [{collection_id, leg, reason}],     -- leg is "vector", "catalog" or "text"; the copy IS searched, on its other legs (§5.3, amended 2026-11-23)
        translations: [...],   -- shards: a list, or "all" for a copy in quarantine (§5.3)
        versions: {requested, limit, timeout_s,
-                  fetches: [{collection, act, language, version, status, why}]} | null}   -- §5.3, amended 2026-11-16; `history` until 2026-12-26's amendment is built
+                  fetches: [{collection, act, language, version, status, why}]} | null}   -- §5.3, amended 2026-11-16
     filters: {keys?: <canonical id> | {not: <canonical id>},      -- §5.2, amended 2026-10-25
               <facet field>: <value> | {not: <value>}}         -- a range facet's value is "FROM..TO",
                                                                -- either end omitted for open (§5.7; amended 2026-10-25)
@@ -813,7 +812,7 @@ directions, restricted to one relation type when `relation` is given,
 
 **Every option of the Ask page is an option of the search** (*amended
 2026-12-26*, operator: "Add the options, rename one history";
-docs/notes/search-options-amendment.md; NOT YET BUILT). The Ask page, the
+docs/notes/search-options-amendment.md). The Ask page, the
 HTTP routes, `louise_search` and `ask search` take the same options, with the
 same defaults, and one function answers them all:
 
@@ -834,7 +833,7 @@ know: none of these.
 
 **`history` was the EU act's switch until this amendment.** A `history` that is
 true or false is refused, and the refusal names `versions`: 422 over HTTP,
-an error from the MCP tool, which must check it, since it checks no type today.
+an error from the MCP tool.
 The command line's `--history` is an unknown option. The old meaning is never
 guessed.
 

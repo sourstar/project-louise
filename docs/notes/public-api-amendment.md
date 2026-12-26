@@ -6,8 +6,9 @@ strict API only, the whole GUI in React replacing today's, the phone client in
 React Native. The routes are those of [gui-api-audit.md](gui-api-audit.md).*
 
 DECIDED (operator, 2026-12-26, verbatim: "A2,B1,C1"; then, of A, "Use the same
-LocalAI 's approach"). Written into docs/07; NO
-ROUTE IS BUILT.
+LocalAI 's approach"). Written into docs/07.
+THE ROUTES ARE BUILT (2026-12-26: app/surfaces/web.py for the reader,
+app/surfaces/admin_api.py for the admin); the new web interface is not.
 
 ## 0. What changes, in five lines
 

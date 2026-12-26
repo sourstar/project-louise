@@ -545,7 +545,7 @@ louise ask
                                                                        identifier, which a query naming it never does by itself (§5.2, amended 2026-10-25);
                                                                        --versions fetches the past versions of a cited EU act's article that the node does not
                                                                        hold, bounded (§5.3 `versions`); the Ask page's options, --annotations to --show-in, are §5.4's
-                                                                       (amended 2026-12-26, NOT YET BUILT: until then --history, and --all-languages takes no value)
+                                                                       (amended 2026-12-26)
   facets <collection> [<field>] [--under VALUE]                        the fields this collection can be filtered on, or one field's values with this peer's counts (§5.7)
   lookup <id>                                                          a fact by key, from a reference source
   traverse <id> [--relation T] [--depth N] [--collection C] [--resolve-in C …]
@@ -1996,15 +1996,16 @@ rest:
   latest snapshot, embed `p2p` where the encoder resolved and `off` where
   it did not (above).
 
-**Every route is public** (*amended 2026-12-26, NOT YET BUILT*; operator,
+**Every route is public** (*amended 2026-12-26; the routes are built, the web
+interface that calls them is not*; operator,
 2026-12-25: strict API only, for the whole GUI; decisions of 2026-12-26:
 docs/notes/public-api-amendment.md). The web interface is a client like any
 other: it calls the explicit routes of this section and nothing else on the
 node, and whatever it can do, a script or the phone client can do the same way.
 The addresses of its pages (`/ask`, `/read/…`, `/library`, `/admin/…`) answer
-the application's shell and carry no data. Until a route is built, the address
-of before is the one that answers, and it is the one the rest of this document
-writes; the change of address is made there with the route.
+the application's shell and carry no data, once the new web interface is there.
+The rest of this document still writes some addresses of before: they answer
+too until the old web interface goes, and the tables below name the new ones.
 
 **The names.** An act that is a command has the command's name (above). One that is
 not is named under the same tree. A collection is named by the `collection`
@@ -2058,14 +2059,14 @@ old pages go.
 obeys what is hidden from them, the deposit and the licence, by its row of
 `app/reader_gives.toml`. `/version`, `/api/login`, `/api/logout` and
 `/api/me` are open. The routes kept above have the rule they have. Every other
-`/api` route takes the admin token or an admin's. *Enforced, once built, by test: the application calls no route outside
-this section; every `/api` route is in one of these groups; a cookie
-request without the header is refused.*
+`/api` route takes the admin token or an admin's. *Enforced by test (tests/test_public_api.py,
+tests/test_public_api_admin.py): every address of the tables is built, and none
+is built beside them; a cookie request without the header is refused. Once the
+new web interface is built: it calls no route outside this section.*
 
 **The addresses.** The old address answers too until the old web interface goes;
 then neither it nor the template behind it stays. **†**: a command route
-of that name exists and is queued today (202); it answers at once (200) from the
-day its explicit route is built. An explicit route that is under `/api` already
+of that name existed, queued (202); its explicit route answers at once (200). An explicit route that is under `/api` already
 and is not in the tables stays where it is.
 
 **Reader**
@@ -2088,7 +2089,7 @@ and is not in the tables stays where it is.
 | new | today, under `/admin/library/<name>/` | what it does |
 |---|---|---|
 | `GET /api/hold/collection/cards[?collection=]` | `GET /admin/library`, `GET /admin/archive` | every card, or one |
-| `POST /api/hold/config/apply` † `{collection, set: {key: value}}` | `embed-mode`, `embed-slices`, `embed-kinds`, `embed-select`, `share`, `hidden`, `title`, `method` | writes the file's keys; `null` takes one out. A list of `KEY=VALUE` is still taken |
+| `POST /api/hold/config/apply` † `{collection, set: {key: value}}` | `embed-mode`, `embed-slices`, `embed-kinds`, `embed-select`, `share`, `hidden`, `title`, `method` | writes the file's keys, all or none; `null` takes one out (of `share`, `hidden`, `locked` and `embed`, which always have a value, it is refused). A list of `KEY=VALUE` is still taken |
 | `POST /api/hold/collection/lock` †, `unlock` † | `lock` | |
 | `POST /api/hold/collection/state` † `{collection, state, apply}` | `state/plan`, `state` | without `apply`, the plan, as the command does |
 | `POST /api/hold/collection/ask-again` † | `ask-again` | |
@@ -2107,7 +2108,7 @@ and is not in the tables stays where it is.
 | `GET /api/node/bandwidth/stream`, `POST /api/node/bandwidth/override` | `/admin/network/bandwidth/…` | |
 | `GET /api/share/seeding/show?collection=` | `/admin/network/seeding/members` | one collection's torrents |
 | `GET /api/node/identity/show`, `POST /api/node/identity/set` † | `/admin/network/identity` | |
-| `GET /api/node/show` | `GET /admin/system` | gains the settings in force, health, refusals, the boot report and pins |
+| `GET /api/node/show` | `GET /admin/system` | gains `system`: the settings in force, the models and modes, health, refusals, the boot report and pins |
 | `GET /api/node/log`, `GET /api/node/cards` | `/admin/system/log`, `/admin/system/gpu` | the log; the cards, their models and memory |
 | `POST /api/node/models/set`, `/api/node/modes/set`, `/api/node/pins/clear` | `/admin/system/models`, `/modes`, `/pins/clear-failures` | JSON in and out, where a form was |
 | `GET /api/users` | `GET /admin/users`, `GET /admin/api/users` | gains the collections, annotations and voices to choose from |
@@ -2137,8 +2138,7 @@ choice with it. In query mode, and only there, `/api/control` refuses
 `running` (409, saying to switch to embed or custom mode). `/api/status`
 states the mode beside the run mode.
 
-**What is not JSON** (*amended 2026-12-26; the addresses the
-tables call new are not yet built*). Bytes travel as bytes, never base64 inside JSON, and a stream as a
+**What is not JSON** (*amended 2026-12-26*). Bytes travel as bytes, never base64 inside JSON, and a stream as a
 stream. These routes, and no other:
 
 | route | answers |

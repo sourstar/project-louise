@@ -28,7 +28,7 @@ from __future__ import annotations
 import time
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from app.ask import credits as credits_mod
 from app.hold.codex import CodexError
@@ -36,6 +36,16 @@ from app.hold.codex import CodexError
 LEGACY_SPACE = "legacy"
 DEFAULT_LIMIT, MAX_LIMIT = 10, 100
 DEFAULT_DEPTH, MAX_DEPTH = 50, 300
+
+
+#: one leg alone, or all (05 §5.4)
+MODES = ("hybrid", "fts", "dense", "catalog")
+#: `history` was the EU act's switch until 2026-12-26: never guessed (05 §5.4)
+HISTORY_RENAMED = ("history is the conversation before the question, a list of {role, content}; "
+                   "an EU act's past versions are asked for with `versions: true`")
+#: what is placed beside a hit after the search, and an answer reads
+_PLACED = ("uid", "origin_url", "figures", "record_plates", "plates", "pictures", "described", "merged",
+           "found_by", "attribution", "annotations", "matched_figure")
 
 
 class AskError(CodexError):
@@ -157,11 +167,15 @@ def result_of(collection, ctx: dict[str, Any], hit: dict[str, Any], rank: int, *
         "credits": ctx.get("credits") or [],
         # invariant 4 (2), 05 §5.2: a result a weight moved says what moved it
         # and by how much. Only the page said it until 2026-12-26
-        **{k: hit[k] for k in ("moved_by", "relevance") if hit.get(k) is not None},
+        **{k: hit[k] for k in ("moved_by", "relevance", "chapter", "genre", "verification_cosine")
+           if hit.get(k) not in (None, "")},
+        "collection": collection.name,
     }
-    if ctx["red"]:
-        out["origin_url"] = _origin_url(collection, hit) or hit.get("origin_url")
-    else:
+    made, given = _origin_url(collection, hit), hit.get("origin_url")
+    origin = (made or given) if ctx["red"] else (given or made)
+    if origin or ctx["red"]:
+        out["origin_url"] = origin
+    if not ctx["red"]:
         out["text"] = hit.get("text")
         if hit.get("around"):
             # a literature search's first works, with what surrounds the passage
@@ -277,13 +291,25 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
            rerank_depth: int = DEFAULT_DEPTH, as_of: str | None = None, freshness: bool = False,
            translate: bool = False, all_languages: bool | str = False, root: Path | None = None,
            now: float | None = None, run=None, annotations: list[str] | None = None,
-           history: bool = False, kind: str = "auto") -> dict[str, Any]:
+           versions: bool = False, kind: str = "auto", history: list[dict[str, Any]] | None = None,
+           speed: bool = False, quick: bool = False, mode: str = "hybrid", show_in: str | None = None,
+           keep: Callable[[str, dict[str, Any]], str | None] | None = None) -> dict[str, Any]:
     """05 §5.4's `louise_search`: `{lists, facts, unresolved, withheld,
     legs_withheld, translations}`. `run` is query_service.run_search unless
     a test gives another. `annotations`: the annotations collections
     consulted, by name (None = every one held; 05 §5.3, amended 2026-10-19).
-    `history`: an EU act's past asked for (05 §5.3 `history`, app/ask/
-    history.py) — also when the question says so, or `as_of` is given."""
+    `versions`: an EU act's past asked for (05 §5.3 `versions`, app/ask/
+    history.py) — also when the question says so, or `as_of` is given.
+    `history`: the conversation before the question, oldest first: a
+    follow-up is searched standing alone (app/ask/condense.py). `speed`,
+    `quick`, `mode`, `show_in`: 05 §5.4's table. `keep` is given the words
+    asked and the result as an answer reads it, its hits in the order `place`
+    counts, and names it (`search_id`; app/ask/kept.py)."""
+    if isinstance(history, bool):
+        raise AskError(HISTORY_RENAMED)
+    if mode not in MODES:
+        raise AskError(f"mode is one of {', '.join(MODES)}, got {mode!r}")
+    from app.ask import condense, language_plan, reading
     from app.engines import collections as collections_mod
     from app.store import identity
     from app.ask import query_service
@@ -293,6 +319,10 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
     day = asof_mod.parse_date(as_of) if as_of else None
     if not isinstance(query, str) or not query.strip():
         raise AskError("a query is a non-empty string")
+    asked_words = query
+    standing = condense.standalone(history, query)
+    if standing.changed:
+        query = standing.text
     limit = max(1, min(int(limit), MAX_LIMIT))
     rerank_depth = max(1, min(int(rerank_depth), MAX_DEPTH))
     now = time.time() if now is None else now
@@ -351,11 +381,13 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
         named = kept
     names = [c.name for c in named]
     if named:
-        result = run(names, query, limit, "hybrid", translate, rerank_depth=rerank_depth,
-                     all_languages=all_languages, filters=filters or None,
-                     **({"as_of": validity_mod.day_int(day)} if day is not None and by_validity else {}),
-                     **({"annotations": annotations} if annotations is not None else {}),
-                     **({"kind": kind} if kind != "all" else {}))
+        with language_plan.quick(quick), reading.quality(not speed):
+            result = run(names, query, limit, mode, translate, rerank_depth=rerank_depth,
+                         all_languages=all_languages, filters=filters or None,
+                         **({"as_of": validity_mod.day_int(day)} if day is not None and by_validity else {}),
+                         **({"annotations": annotations} if annotations is not None else {}),
+                         **({"show_in": show_in} if show_in else {}),
+                         **({"kind": kind} if kind != "all" else {}))
     else:
         # nothing to search — everything withheld, or no collection dated as
         # asked: said so, never a request for "no collections" one layer down
@@ -372,7 +404,11 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
 
     def reranked(name: str) -> bool:
         return bool(done.get(name, False)) if isinstance(done, dict) else bool(done)
-    per_space: dict[str, list[dict[str, Any]]] = {}
+    #: the hits kept, in the one order across spaces (05 §5.1, §5.6), each
+    #: with the hit it was made from
+    merged: list[dict[str, Any]] = []
+    raw_of: dict[int, dict[str, Any]] = {}
+    space_of: dict[int, str] = {}
     order: list[str] = []
     excluded: dict[str, int] = {}
     # 03 §3.8: a certified manifest-only copy holding shards no signed
@@ -405,10 +441,10 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
             continue
         ctx = contexts[c.name]
         r = result_of(c, ctx, hit, 0, own_key=own_key, reranked=reranked(c.name))
-        source_of[id(r)] = c
-        per_space.setdefault(ctx["space_id"], []).append(r)
+        source_of[id(r)], raw_of[id(r)], space_of[id(r)] = c, hit, ctx["space_id"]
+        merged.append(r)
     if by_validity:
-        _attach_validity(per_space, source_of, by_validity)
+        _attach_validity({"": merged}, source_of, by_validity)
     for n, r in dated.items():
         if r.shards or excluded.get(n):
             withheld_as_of.append(asof_mod.withheld_entry(by_name[n], by_name[n].codex, r, day))
@@ -417,19 +453,24 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
                            "reason": f"integrity violated (03 §3.8): record shards no certifier-signed snapshot "
                                      f"lists; {dropped.get(n, 0)} result(s) from them left out, the certified "
                                      f"rest answered"} for n in sorted(bad)]
-    lists = []
-    for sid in order:
-        hits = per_space.get(sid, [])[:limit]
-        for i, h in enumerate(hits, 1):
-            h["rank"] = i
-        lists.append({"space_id": sid, "question": "relevance", "hits": hits})
-    _place_figures(lists, source_of, contexts, root)
+    _place_figures([{"hits": merged}], source_of, contexts, root)
     # the Met's pictures and her descriptions, ONE HIT PER SOURCE RECORD, as
     # the page shows them (app/ask/pictures.py; 05 §5.3; the operator,
-    # 2026-11-29, "A: API carries them")
+    # 2026-11-29, "A: API carries them") — over the one order, as the page
+    # does it, before the hits go to their lists
+    from app.ask import figures as figures_mod
     from app.ask import pictures as pictures_mod
-    withheld_pictures = pictures_mod.attach_lists(lists, source_of,
+    whole = [{"hits": merged}]
+    withheld_pictures = pictures_mod.attach_lists(whole, source_of,
                                                   root=Path(root) if root is not None else _root())
+    merged = whole[0]["hits"]
+    figures_mod.attach_plates(merged)
+    lists = [{"space_id": sid, "question": "relevance", "hits": []} for sid in order]
+    list_of = {lst["space_id"]: lst["hits"] for lst in lists}
+    for place, h in enumerate(merged, 1):
+        h["place"] = place
+        list_of[space_of[id(h)]].append(h)
+        h["rank"] = len(list_of[space_of[id(h)]])
     # 05 §5.3 (amended 2026-10-09): the claims an annotations collection held
     # here makes about a result's record, placed beside it as facts — never
     # in a list's order (invariant 4; app/ask/annotations.py)
@@ -467,11 +508,11 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
                 fresh_summary["checked"] += got["checked"]
                 for k, v in got["states"].items():
                     fresh_summary["states"][k] = fresh_summary["states"].get(k, 0) + v
-    history_summary: dict[str, Any] | None = None
+    versions_summary: dict[str, Any] | None = None
     from app.ask import history as history_mod
-    asked = bool(history) or history_mod.asks(query)
+    asked = bool(versions) or history_mod.asks(query)
     if asked or day is not None:
-        # 05 §5.3 `history` (operator, 2026-11-16): the cited act's versions
+        # 05 §5.3 `versions` (operator, 2026-11-16): the cited act's versions
         # the collection lacks, fetched now from its origin, bounded, every
         # one that was not said with its reason — beside the lists as facts
         try:
@@ -483,7 +524,7 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
                                              "why": f"{type(e).__name__}: {e}"[:300]}]}
         facts.extend(got["facts"])
         if asked or got["fetches"]:
-            history_summary = history_mod.summary(got, requested=asked)
+            versions_summary = history_mod.summary(got, requested=asked)
     out = {
         "lists": lists,
         "facts": facts,
@@ -499,7 +540,7 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
                    "excluded": excluded,
                    **({"by_validity": sorted(by_validity)} if by_validity else {})} if day is not None else None),
         "freshness": fresh_summary,
-        "history": history_summary,
+        "versions": versions_summary,
         "timings": result.get("timings", {}),
         # the search's kind and what it left out (docs/notes/fact-fiction-search.md)
         "kind_applied": result.get("kind_applied", "all"),
@@ -511,10 +552,32 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
     for k in ("merged_by", "merge_withheld"):
         if result.get(k):
             out[k] = result[k]
+    # 05 §5.3 "What the Ask page shows, every client is given"
+    if result.get("reranked") is not None:
+        out["reranked"] = result["reranked"]
+    if result.get("language"):
+        out["language"] = result["language"]
+    if result.get("catalog"):
+        out["catalog"] = [{k: c[k] for k in ("title", "authors", "lang", "source_collection") if c.get(k)}
+                          for c in result["catalog"]]
+    condense.mark(out, standing)
     if space_as_collection:
         out["space_read_as_collections"] = space_as_collection
     if result.get("rerank_withheld"):
         # 05 §5.6: why a list kept its fused order, when that is known (a
         # reranker whose load outlasted its bound, app/engines/model_load.py)
         out["rerank_withheld"] = result["rerank_withheld"]
+    if keep is not None:
+        sid = keep(asked_words, condense.mark(
+            {**result, "query": query, "hits": [_kept_hit(raw_of[id(h)], h, source_of[id(h)]) for h in merged],
+             "facts": facts, "withheld": out["withheld"], "versions": versions_summary}, standing))
+        if sid:
+            out["search_id"] = sid
     return out
+
+
+def _kept_hit(raw: dict[str, Any], said: dict[str, Any], collection) -> dict[str, Any]:
+    """The hit an answer is written from: the search's own, with what was
+    placed beside it — as the Ask page's (app/surfaces/web.py `_ask_searched`)."""
+    return {**raw, "source_collection": collection.name,
+            **{k: said[k] for k in _PLACED if said.get(k) is not None}}

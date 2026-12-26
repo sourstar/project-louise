@@ -122,6 +122,28 @@ def require_admin(request: Request) -> None:
                                  "(X-Admin-Token header, a bearer token or the admin_token cookie)")
 
 
+#: the header a client names itself with (07 §7.4)
+CLIENT_HEADER = "x-louise-client"
+
+
+def require_named_client(request: Request) -> None:
+    """07 §7.4, OWASP's custom-header defence: a request made with the COOKIE
+    that is not a `GET` names its client, or is refused — another site's page
+    cannot add a header without a permission this node never gives, and
+    `SameSite=Lax` calls every port of this host one site. A bearer token or
+    `X-Admin-Token` cannot be sent by another site's page either: no header
+    needed. Asked by the addresses of 2026-12-26 alone, until the old pages,
+    which send none, are gone."""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return
+    if request.headers.get("authorization") or request.headers.get("x-admin-token"):
+        return
+    if (request.cookies.get(USER_COOKIE) or request.cookies.get("admin_token")) \
+            and not request.headers.get(CLIENT_HEADER, "").strip():
+        raise HTTPException(403, "a request made with the cookie names its client: "
+                                 "the header X-Louise-Client: <name>")
+
+
 #: what a user may reach once users exist: Ask and the reader, their
 #: pictures and translation, the machine interfaces (05 §5.4), Connect,
 #: the read-only Library (/library, 2026-11-16).

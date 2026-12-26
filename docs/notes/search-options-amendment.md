@@ -56,7 +56,7 @@ and the answer's [n] counts along it. The API does not give that order.
 
 05 §5.1 (`place`), §5.3 (the fields; the switch's new name) and §5.4 (the
 declaration and the options); 07 §7.3 (`ask search`) and §7.4 (the relay, the
-follow-up). Each says NOT YET BUILT until it is. The slice `history/lang=<l>` of a
+follow-up). BUILT 2026-12-26. The slice `history/lang=<l>` of a
 legal collection keeps its name: it is a path in published snapshots. `/api/search`
 stays as it is, for the clients that call it.
 
@@ -65,8 +65,5 @@ past versions". `GET /version` (07 §7.4) is another word and another thing.
 
 ## 3. What is left
 
-1. The code: one function for the page and the API, then the options, the rename
-   and the fields, each with its test. A test holds the four interfaces to one
-   list of options.
-2. The same questions are asked of the page's search before and after: the same
+1. The same questions are asked of the page's search before and after: the same
    results in the same order, or the switch does not happen.

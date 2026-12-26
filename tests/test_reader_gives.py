@@ -40,10 +40,10 @@ UNHEEDED = ("not", "reading", "open")
 
 #: where the web's routes are, and what mounts them
 ROUTES_IN = ("app/surfaces/web.py", "app/surfaces/api.py", "app/ask/api.py", "app/surfaces/openai_stores.py", "app/surfaces/localagi.py")
-ADMIN_ONLY = "app/surfaces/api_commands.py"          # every route behind `auth.require_admin`, by its router
+ADMIN_ONLY = ("app/surfaces/api_commands.py", "app/surfaces/admin_api.py")   # every route behind `auth.require_admin`, by its router
 PEERS = "app/share/api.py"                  # door 4's
 MOUNTED = {"web.ask_router", "web.admin_router", "localagi.router", "share_api.router", "ask_api.router",
-           "openai_stores.router", "api_commands.router"}
+           "openai_stores.router", "api_commands.router", "admin_api.router"}
 VERBS = {"get", "post", "put", "patch", "delete", "head", "options", "api_route", "websocket"}
 ADMIN_ROUTER = 'admin_router = APIRouter(prefix="/admin", dependencies=[Depends(auth.require_admin)])'
 
@@ -125,8 +125,9 @@ def test_the_web_mounts_the_routers_this_table_knows():
     source = _tree("app/surfaces/api.py")[0]
     assert set(re.findall(r"^app\.include_router\(([\w.]+)\)", source, re.M)) == MOUNTED
     assert ADMIN_ROUTER in _tree("app/surfaces/web.py")[0], "the pages' admin routes are behind one gate"
-    assert "router = APIRouter(dependencies=[Depends(auth.require_admin)])" in _tree(ADMIN_ONLY)[0]
-    assert set(_routes(ADMIN_ONLY).values()) == {"open"}, "the commands' routes are gated by their router alone"
+    for path in ADMIN_ONLY:
+        assert "router = APIRouter(dependencies=[Depends(auth.require_admin)" in _tree(path)[0], path
+        assert set(_routes(path).values()) == {"open"}, f"{path}'s routes are gated by their router alone"
     assert _routes(PEERS), "the peer messages are door 4's (app/peer_gives.toml)"
 
 

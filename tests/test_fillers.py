@@ -227,7 +227,7 @@ def test_a_lazy_fill_answers_at_once_and_makes_one_short_and_one_long_in_the_bac
     assert len(node.calls) == 2, "one short, one long — the second ask made nothing more"
     got = fillers.ready("it")
     assert [r["kind"] for r in got["ready"]] == ["short", "long"]
-    assert all(r["url"] == f"/ask/voice/fillers/{r['id']}" for r in got["ready"])
+    assert all(r["url"] == f"/api/ask/voice/fillers/{r['id']}" for r in got["ready"])
     short, long_ = node.calls
     assert short["input"] in fillers.texts("it", "short") and long_["input"] in fillers.texts("it", "long")
     assert short["voice"] == RECORDED and short["language"] == "it" and short["model"] == "omnivoice-cpp"

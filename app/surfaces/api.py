@@ -295,6 +295,14 @@ async def _no_manifest_yet(request: Request, exc: db.NoManifest):
     return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
+@app.get("/version")
+def version():
+    """What the node runs, for a client that must tell when it changed under
+    it (07 §7.4): the platform image. Open, as LocalAI's."""
+    from ..hold import equivalence
+    return {"version": equivalence.running_image()}
+
+
 @app.get("/healthz")
 def healthz():
     return {"ok": True}
@@ -753,9 +761,10 @@ def refs_listing():
 @app.get("/api/node/show", dependencies=[Depends(auth.require_admin)])
 def node_show_route():
     """07 §7.3's `node show` over HTTP (07 §7.4): the mode and overrides in
-    force, each collection's state and stage, the last round, the jobs."""
+    force, each collection's state and stage, the last round, the jobs — and
+    what the System page shows beside them, under `system`."""
     from ..node import node_show
-    return node_show.show()
+    return {**node_show.show(), "system": web.system_shown()}
 
 
 @app.get("/api/share/offer/show", dependencies=[Depends(auth.require_admin)])
@@ -2080,6 +2089,11 @@ def answer_parts(body: ChatBody, query: str, result: dict, t0: float, *,
         yield ("pdf", pdf_link(body, query, "".join(written) + (f"\n[answer cut: {why}]" if why else ""),
                                result, used))
 
+
+# the web interface's admin acts under the commands' names, answered at once
+# (07 §7.4 "The addresses"; app/surfaces/admin_api.py)
+from . import admin_api  # noqa: E402
+app.include_router(admin_api.router)
 
 # LAST: every command of the tree as one route (07 §7.4, app/surfaces/api_commands.py).
 # Registered after every explicit route, which therefore answers first.

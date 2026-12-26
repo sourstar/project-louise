@@ -59,7 +59,7 @@ def test_another_question_or_an_unknown_id_searches_as_before(client):
 def test_a_kept_search_expires(client, monkeypatch):
     c, calls = client
     sid = c.post("/ask/query", json={"query": "windmills"}).headers["x-louise-search"]
-    monkeypatch.setattr(web, "SEARCH_TTL_S", -1.0)
+    monkeypatch.setattr("app.ask.kept.SEARCH_TTL_S", -1.0)
     assert web.kept_search(sid, "windmills") is None
 
 

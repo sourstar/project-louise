@@ -67,7 +67,7 @@ def timeout_s() -> float:
 #: counts only when it was addressed (app/surfaces/web.py `ask_voice_heard` notes it),
 #: or a radio near the phone keeps the web from ever trimming — "an open
 #: microphone is not activity" (architecture's read of 535b2f68, 4)
-NOT_QUESTIONS = ("/ask/voice/heard",)
+NOT_QUESTIONS = ("/ask/voice/heard", "/api/ask/voice/heard")
 
 
 def is_question(path: str) -> bool:

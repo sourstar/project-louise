@@ -246,14 +246,14 @@ def test_the_search_fetches_only_for_a_history_or_as_of_question(tmp_path, monke
     def run(names, query, k, mode, translate, **kw):
         return {"hits": [], "reranked": False, "timings": {}, "query_lang": "it"}
     plain = results.search("Articolo 1 della decisione 79/491/CEE", root=tmp_path, run=run)
-    assert calls == [] and plain["history"] is None, "an ordinary search asks nothing"
+    assert calls == [] and plain["versions"] is None, "an ordinary search asks nothing"
     out = results.search(Q, root=tmp_path, run=run)
     assert calls[-1] == (Q, None, True, "it")
     assert out["facts"][-1]["label"] == "fetched now"
-    assert out["history"] == {"requested": True, "limit": history.LIMIT, "timeout_s": history.FETCH_TIMEOUT_S,
+    assert out["versions"] == {"requested": True, "limit": history.LIMIT, "timeout_s": history.FETCH_TIMEOUT_S,
                               "fetches": [{"collection": "eurlex4", "act": ACT, "language": "it", "version": "v",
                                            "status": "timeout", "why": "not done within 20 s"}]}
-    results.search("Articolo 1 della decisione 79/491/CEE", root=tmp_path, run=run, history=True)
+    results.search("Articolo 1 della decisione 79/491/CEE", root=tmp_path, run=run, versions=True)
     assert calls[-1][2] is True
 
 
@@ -269,7 +269,7 @@ def test_the_ask_page_shows_every_fetch_and_why(monkeypatch):
     monkeypatch.setattr(history, "ask", lambda *a, **kw: {"facts": [], "fetches": fetches})
     result: dict = {"hits": [], "facts": [], "query_lang": "it"}
     web._attach_history(result, web.AskQueryBody(query="Articolo 1 della decisione 79/491/CEE"))
-    assert "history" not in result, "not a history question: nothing asked"
+    assert "versions" not in result, "not a history question: nothing asked"
     web._attach_history(result, web.AskQueryBody(query=Q))
     html = web.TEMPLATES.env.get_template("_ask_results.html").render(result={**result, "timings": {}})
     assert "not done within 20 s" in html and "fetched now" in html

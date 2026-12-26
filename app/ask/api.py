@@ -10,8 +10,9 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from app.ask import condense
 from app.hold.codex import CodexError
 
 router = APIRouter(prefix="/api/ask", tags=["ask"])
@@ -26,6 +27,12 @@ def _answer(fn, *args, **kwargs) -> JSONResponse:
         return JSONResponse({"exit": code, "error": str(e)}, status_code=STATUS.get(code, 500))
 
 
+class Turn(BaseModel):
+    """One earlier message of the conversation (`history`)."""
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=40_000)
+
+
 class SearchBody(BaseModel):
     query: str
     collections: list[str] | None = None
@@ -36,8 +43,16 @@ class SearchBody(BaseModel):
     as_of: str | None = None
     freshness: bool = False
     #: an EU act's past asked for: its versions the collection lacks, fetched
-    #: now, bounded (05 §5.3 `history`, app/ask/history.py)
-    history: bool = False
+    #: now, bounded (05 §5.3 `versions`, app/ask/history.py); `history` until 2026-12-26
+    versions: bool = False
+    #: the conversation before the question, oldest first: a follow-up is
+    #: searched standing alone (app/ask/condense.py)
+    history: list[Turn] = Field(default_factory=list, max_length=2 * condense.TURNS)
+    #: the reader's Speed, the Quick text search, one leg alone, "show results in" (05 §5.4)
+    speed: bool = False
+    quick: bool = False
+    mode: Literal["hybrid", "fts", "dense", "catalog"] = "hybrid"
+    show_in: str | None = Field(None, max_length=8)
     translate: bool = False
     #: the language scope: "main", "extended" or "all" (True: "all"; 2026-12-12)
     all_languages: Literal["main", "extended", "all"] | bool = False
@@ -49,19 +64,35 @@ class SearchBody(BaseModel):
     # (the default) decides from the question, and the result says which
     kind: Literal["auto", "facts", "literature", "all"] = "auto"
 
+    @field_validator("history", mode="before")
+    @classmethod
+    def _not_the_old_switch(cls, v: Any) -> Any:
+        if isinstance(v, bool):
+            from app.ask import results
+            raise ValueError(results.HISTORY_RENAMED)
+        return v
+
+
+def searched(body: SearchBody, keep=None) -> dict[str, Any]:
+    """`louise_search` as a body asks it: this route's answer, and the relay's
+    `result` event (07 §7.4)."""
+    from app.ask import results
+    return results.search(body.query, keep=keep, **{
+        **{k: getattr(body, k) for k in type(body).model_fields if k not in ("query", "history")},
+        "history": [t.model_dump() for t in body.history]})
+
 
 @router.post("/search")
-async def search(body: SearchBody, request: Request) -> JSONResponse:
-    from starlette.concurrency import run_in_threadpool
-    from app.ask import query_trace
-    from app.ask import results
+async def search(body: SearchBody, request: Request) -> Response:
+    """Stopped when its caller goes (app/ask/cancel.py); its result kept for
+    the answer that names its `search_id` (app/ask/kept.py)."""
+    from app.ask import cancel, kept, query_trace
     who, admin = query_trace.viewer_of(request)
     try:
-        out = await run_in_threadpool(
-            query_trace.run, "ask:search", who, admin, body.query, results.search, body.query, collections=body.collections, space=body.space, filters=body.filters,
-            limit=body.limit, rerank_depth=body.rerank_depth, as_of=body.as_of, freshness=body.freshness,
-            translate=body.translate, all_languages=body.all_languages, annotations=body.annotations,
-            history=body.history, kind=body.kind)
+        out = await cancel.while_connected(request, query_trace.run, "ask:search", who, admin, body.query,
+                                           searched, body, kept.keep_search)
+    except cancel.Cancelled:
+        return Response(status_code=499)
     except CodexError as e:
         code = int(getattr(e, "exit_code", 2))
         return JSONResponse({"exit": code, "error": str(e)}, status_code=STATUS.get(code, 500))
@@ -113,6 +144,10 @@ class PdfBody(BaseModel):
     tz: str | None = None
     answer: str | None = None
     references: list[dict[str, Any]] | None = None
+    #: a page's settings for this question, said in the header line (07 §7.4)
+    mode: str | None = Field(default=None, max_length=32)
+    results: int | None = Field(default=None, ge=0, le=10_000)
+    reranked_from: int | None = Field(default=None, ge=0, le=100_000)
 
 
 @router.post("/pdf")
@@ -141,6 +176,8 @@ async def pdf(body: PdfBody, request: Request):
             out = query_trace.run("ask:pdf", who, admin, body.question, chat_mod.ask, body.question,
                                   collections=body.collections, answer_lang=body.answer_lang, passages=True)
             doc = ask_pdf.from_chat(body.question, out, paper=body.paper, tz=body.tz, collections=body.collections)
+        doc = doc.model_copy(update={k: getattr(body, k) for k in ("mode", "results", "reranked_from")
+                                     if getattr(body, k) is not None})
         return ask_pdf.make(doc, base_url=base)
     try:
         name, data = await run_in_threadpool(make)

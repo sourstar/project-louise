@@ -5422,7 +5422,10 @@ def cmd_ask_search(a) -> int:
     out = results.search(" ".join(a.query), collections=a.collections or None, space=a.space, filters=filters,
                          limit=a.limit, rerank_depth=a.rerank_depth, as_of=a.as_of, freshness=a.freshness,
                          translate=a.translate, all_languages=a.all_languages, root=getattr(a, "root", None),
-                         history=bool(getattr(a, "history", False)), kind=getattr(a, "kind", "auto"))
+                         versions=bool(getattr(a, "versions", False)), kind=getattr(a, "kind", "auto"),
+                         annotations=getattr(a, "annotations", None), speed=bool(getattr(a, "speed", False)),
+                         quick=bool(getattr(a, "quick", False)), mode=getattr(a, "mode", "hybrid"),
+                         show_in=getattr(a, "show_in", None))
     _print(out)
     return 0
 
@@ -11044,9 +11047,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rerank-depth", type=int, default=50)
     p.add_argument("--as-of", help="YYYY-MM-DD: answer from the held snapshot current at that date (05 §5.1)")
     p.add_argument("--freshness", action="store_true", help="ask the origin for the current version of the top five of each list (05 §5.3)")
-    p.add_argument("--history", action="store_true", help="fetch the past versions of a cited EU act's article not held, bounded (05 §5.3 `history`)")
+    p.add_argument("--versions", action="store_true", help="fetch the past versions of a cited EU act's article not held, bounded (05 §5.3 `versions`)")
+    p.add_argument("--annotations", nargs="*", help="the annotations collections consulted; default: every one held; with no name: none")
+    p.add_argument("--speed", action="store_true", help="the reader's Speed (05 §5.6)")
+    p.add_argument("--quick", action="store_true", help="the text leg searches the question's language and English only")
+    p.add_argument("--mode", choices=("hybrid", "fts", "dense", "catalog"), default="hybrid", help="one leg alone, or all")
+    p.add_argument("--show-in", metavar="LANG", help="a work's one hit is shown in this language where an edition in it was found")
     p.add_argument("--translate", action="store_true")
-    p.add_argument("--all-languages", action="store_true")
+    p.add_argument("--all-languages", nargs="?", const="all", default=False, choices=("main", "extended", "all"),
+                   help="the language scope: main (the default), extended, or all; alone: all")
     p.add_argument("--kind", choices=("auto", "facts", "literature", "all"), default="auto",
                    help="facts: no literary work; literature: literary works only; all: every result; "
                         "auto: decided from the query (docs/05 §5.4, amended 2026-11-27)")

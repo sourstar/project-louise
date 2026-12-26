@@ -22,7 +22,7 @@ registered before this one and answers instead.
 Not routed, each for its reason: `node start` (the daemon itself), `ask`
 (its own routes answer at once under the user's token, 05 §5.4), `user`
 (prints a token once, which a job row would keep — invariant 8; the
-`/admin/api/users` routes), `dev` (operator instruments stay on the
+`/api/users` routes), `dev` (operator instruments stay on the
 command line, CLAUDE.md RULE 2).
 
 The command runs as `python -m app.louise …` in a child process — the CLI
@@ -51,7 +51,7 @@ STATUS = {0: 200, 1: 500, 2: 409, 3: 503}
 READ_VERBS = ("show", "list")
 NOT_ROUTED = {("node", "start"): "the daemon itself is started on the node",
               ("ask",): "`ask` has its own routes (05 §5.4)",
-              ("user",): "users are managed at /admin/api/users (07 §7.4)",
+              ("user",): "users are managed at /api/users (07 §7.4)",
               ("dev",): "operator instruments stay on the command line (RULE 2)",
               ("hold", "collection", "refit"): "an OFFLINE pass: it runs with the worker stopped (it takes "
                                                "the worker's node-wide lock), so the worker cannot run it — "
@@ -241,12 +241,26 @@ async def command(words: str, request: Request):
         return JSONResponse({"detail": str(e)}, status_code=e.status)
     except ValueError as e:
         return JSONResponse({"detail": f"the body is not JSON: {e}"}, status_code=400)
-    cli = shlex.join(["louise", *argv])
     if method == "GET":
+        cli = shlex.join(["louise", *argv])
         from starlette.concurrency import run_in_threadpool
         got = await run_in_threadpool(run, argv, READ_TIMEOUT_S)
         return JSONResponse({**got, "cli": cli}, status_code=got["status"])
+    return _submit(path, argv)
+
+
+def _submit(path: tuple[str, ...], argv: list[str]) -> JSONResponse:
     from ..node import jobs
     job_id = jobs.submit(jobs.COMMAND, {"argv": argv, "command": " ".join(path)})
-    return JSONResponse({"id": job_id, "job": f"/api/jobs/{job_id}", "cli": cli},
+    return JSONResponse({"id": job_id, "job": f"/api/jobs/{job_id}", "cli": shlex.join(["louise", *argv])},
                         status_code=202)
+
+
+def queued(command: str, values: dict[str, Any]) -> JSONResponse:
+    """`command` queued as the route above queues it: what an explicit route
+    of the same name does with a body only the command knows (07 §7.4)."""
+    try:
+        path, parser = resolve(command.split())
+        return _submit(path, argv_for(path, parser, values))
+    except Refused as e:
+        return JSONResponse({"detail": str(e)}, status_code=e.status)

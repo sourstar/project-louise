@@ -679,6 +679,10 @@ def _reference(n: int, hit: dict, names: dict[str, str]) -> PdfReference:
     name = names.get(hit.get("collection_id") or "") or hit.get("collection") or collection
     return PdfReference(
         n=n, title=_cut(hit.get("title") or hit.get("uid"), MAX_SHORT),
+        # what a page shows of a reference and no search gives: its translation
+        title_original=_cut(hit.get("title_original"), MAX_SHORT) or None,
+        translated_to=_cut(hit.get("translated_to"), 32) or None,
+        moved_by=[_cut(_moved_said(m), MAX_SHORT) for m in (hit.get("moved_by") or [])[:8]],
         lang=_cut(hit.get("lang"), 32) or None, collection=_cut(name, 256) or None,
         authors=_cut(hit.get("authors"), MAX_SHORT) or None, chapter=_cut(hit.get("chapter"), MAX_SHORT) or None,
         first_published=_cut(_year_said(hit), MAX_SHORT) or None,
@@ -688,6 +692,14 @@ def _reference(n: int, hit: dict, names: dict[str, str]) -> PdfReference:
         book=book, chunk=_cut(hit.get("chunk_id"), 512) if book else None,
         plates=_hit_plates(hit, hit.get("source_collection") or name),
         read=hit["read"] if isinstance(hit.get("read"), bool) else None)
+
+
+def _moved_said(m) -> str:
+    """What a weight did to a hit's place, as the page says it; a page's own words as given."""
+    if not isinstance(m, dict):
+        return str(m)
+    what = "catalogue match" if m.get("weight") == "catalog_first" else m.get("weight")
+    return f"{what}: moved from #{m.get('from')} to #{m.get('to')}"
 
 
 def _work_shown(hit: dict) -> str | None:
