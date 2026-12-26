@@ -5,7 +5,7 @@ import { Node, type Answer, type Asked } from '../src/node.ts';
 import { nodeOf } from '../src/pair.ts';
 import { Guide, next, reach, tale, type Around, type Did, type Memory, type Near, type Tale } from '../src/guide.ts';
 import { Company } from '../src/company.ts';
-import { CarMap, draw, ground, offset, radius, type Drawing, type Streets } from '../src/map.ts';
+import { CarMap, draw, ground, named, offset, radius, joined, stretch, type Drawing, type Streets } from '../src/map.ts';
 import { listeners, presence } from '../src/present.ts';
 import { Session, speaks } from '../src/session.ts';
 import { about, direction, heading, point, told, where } from '../src/place.ts';
@@ -305,6 +305,24 @@ test('a phone whose language says its week and its thermometer is told its place
   for (const lang of ['en-DE-u-fw-mon-mu-celsius', 'zh-Hant-TW', 'it', undefined]) await ask(lang);
   assert.deepEqual(sent, ['en-DE', 'zh-Hant-TW', 'it', undefined]);
   status = 422; await assert.rejects(ask('it'), { message: 'lang: String should have at most 16 characters' });
+});
+
+test('the street the reader is on is said, the others are written along their straight stretches', () => {
+  const from = { latitude: 48, longitude: 11 }, line = (e: number) => [e, -400, e, 400];
+  const streets: Streets = { radius_m: 1000, main: [line(200), [-400, 300, 400, 300]], streets: [line(10), line(-300), [-400, 5, 400, 5]], rivers: [], water: [], credit: '© O',
+    names: { main: { 'A 96': [0], Ring: [1] }, streets: { Weinstraße: [2, 0], Gasse: [1, 9] } } };
+  const at = (heading: number | null, s = streets, where = from) => named({ from, streets: s }, where, heading, 500);
+  assert.equal(at(0).here, 'Weinstraße'); assert.equal(at(180).here, 'Weinstraße', 'either way along it');
+  assert.equal(at(90, { ...streets, streets: [line(10), line(-300), [-400, 60, 400, 60]] }).here, undefined, 'across it, on none');
+  assert.equal(at(0, streets, { latitude: 48, longitude: 11 + 100 / 74_400 }).here, undefined, 'between two, on none');
+  assert.equal(at(0, { ...streets, main: [line(18), streets.main[1]!] }).here, undefined, 'two side by side: neither is said, rather than the wrong one');
+  assert.deepEqual(at(0).roads.map(r => r.name), ['A 96', 'Ring', 'Gasse'], 'the main ones first, and not the one they are on');
+  assert.deepEqual(at(0).roads[1]!.along, [-705, -600, 705, -600].map((v, i) => i % 2 ? v : Math.sign(v) * Math.round(Math.sqrt(940 ** 2 - 600 ** 2)) + 0), 'inside the circle');
+  const { names, ...older } = streets; assert.deepEqual(at(0, older), { roads: [] }, 'a node from before the names');
+  assert.deepEqual(stretch([-500, 0, 0, 5, 500, 0, 500, 300]), [-500, 0, 500, 0], 'a slight bend is straight to the eye, a corner is not');
+  assert.deepEqual(joined([[0, 0, 100, 0], [300, 0, 101, 2], [500, 500, 600, 500]]).map(l => l.length).sort(), [4, 6], 'pieces that meet are one, whichever way they run');
+  assert.equal(stretch([2000, 0, 2000, 500]), null);
+  assert.deepEqual(stretch([-2000, 0, 2000, 0]), [-940, 0, 940, 0]);
 });
 
 test('the streets lie under the marks: turned, scaled and moved with the reader', () => {

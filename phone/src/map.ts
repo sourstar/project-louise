@@ -9,17 +9,26 @@ import { told, type Heading, type Position } from './place.ts';
 export interface Mark { x: number; y: number; name: string; kind: 'now' | 'new' | 'known' }
 /** `x`, `y`: from the middle, 1 being `radius_m`; `y` grows downwards. `north`: where it lies, clockwise from above;
  *  `ahead`: whether above is the way the reader goes. */
-export interface Drawing { radius_m: number; ahead: boolean; north: number; marks: Mark[]; ground?: Ground }
+export interface Drawing { radius_m: number; ahead: boolean; north: number; marks: Mark[]; ground?: Ground & Named }
 
-/** What `/api/ask/streets` gives: metres east and north of where it was asked for, a line `[e, n, e, n, …]`. */
-export interface Streets { radius_m: number; main: number[][]; streets: number[][]; rivers: number[][]; water: number[][][]; credit: string; why?: string }
+/** What `/api/ask/streets` gives: metres east and north of where it was asked for, a line `[e, n, e, n, …]`. `names`: which
+ *  lines of `main` and of `streets` each is of; an older node says none. */
+export interface Streets { radius_m: number; main: number[][]; streets: number[][]; rivers: number[][]; water: number[][][]; credit: string; why?: string;
+  names?: Record<'main' | 'streets', Record<string, number[]>> }
 /** The same on the drawing: thousandths of its radius, as `Mark`'s `x` and `y`. */
 export type Ground = Pick<Streets, 'main' | 'streets' | 'rivers' | 'water' | 'credit'>;
+/** The names to write. `here`: of the street the reader is on. `roads`: of others, the first to be written first, each with
+ *  the straight stretch `[x, y, x, y]` it is written along, where there is room. */
+export interface Named { here?: string; roads: { name: string; along: [number, number, number, number] }[] }
 export interface Held { from: Where; streets: Streets }
 interface Where { latitude: number; longitude: number }
 
 const RADII = [250, 500, 1000, 2000, 4000, 8000];
 const MARKS = 12, EVERY = 5_000, ASK_AGAIN = 15_000, ASK_LONG = 15_000, STREETS_AGAIN = 60_000;
+/** Handed to the picture, which writes those it has room for. */
+const ROADS = 14;
+/** On a street: this near its line, in metres, going its way within these degrees; another as near and it is not said. */
+const ON_M = 25, ITS_WAY = 30, AS_NEAR_M = 12;
 const METRES = 111_195;                 // of a degree of latitude
 const rad = Math.PI / 180;
 
@@ -53,6 +62,89 @@ export function ground(held: Held, at: Where, heading: number, radius_m: number)
   return { main: all(s.main), streets: all(s.streets), rivers: all(s.rivers), water: s.water.map(all).filter(a => a.length), credit: s.credit };
 }
 
+/** The map cuts a street at every crossing and at its tiles' edges: the pieces of one that meet are one line again. */
+export function joined(lines: number[][]): number[][] {
+  const MEET = 6, left = lines.map(l => l.slice()), out: number[][] = [];
+  const turned = (l: number[]) => { const r: number[] = []; for (let i = l.length - 2; i >= 0; i -= 2) r.push(l[i]!, l[i + 1]!); return r; };
+  while (left.length) {
+    let line = left.pop()!;
+    for (let k = 0; k < left.length;) {
+      const l = left[k]!, meet = (a: number[], b: number[]) => Math.hypot(a.at(-2)! - b[0]!, a.at(-1)! - b[1]!) <= MEET;
+      const way = meet(line, l) ? [line, l] : meet(line, turned(l)) ? [line, turned(l)] : meet(l, line) ? [l, line] : meet(turned(l), line) ? [turned(l), line] : null;
+      if (!way) { k++; continue; }
+      line = [...way[0]!, ...way[1]!.slice(2)]; left.splice(k, 1); k = 0;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/** The longest stretch of a line a name can be written along: inside the circle, and straight to the eye. */
+export function stretch(line: number[]): [number, number, number, number] | null {
+  const IN = 940, BEND = 25;
+  let best: [number, number, number, number] | null = null, long = 0, run: [number, number][] = [];
+  const longest = () => {
+    for (let i = 0; i < run.length - 1; i++) {
+      const [ax, ay] = run[i]!;
+      for (let j = i + 1; j < run.length; j++) {
+        const [bx, by] = run[j]!, far = Math.hypot(bx - ax, by - ay);
+        if (run.slice(i + 1, j).some(([x, y]) => Math.abs((bx - ax) * (y - ay) - (by - ay) * (x - ax)) > BEND * far)) break;
+        if (far > long) { long = far; best = [ax, ay, bx, by].map(Math.round) as typeof best; }
+      }
+    }
+    run = [];
+  };
+  for (let i = 0; i + 3 < line.length; i += 2) {
+    const x = line[i]!, y = line[i + 1]!, dx = line[i + 2]! - x, dy = line[i + 3]! - y;
+    // the part of it in the circle, from `s` to `e` of its length
+    const a = dx * dx + dy * dy, b = x * dx + y * dy, root = b * b - a * (x * x + y * y - IN * IN);
+    const s = a && root > 0 ? Math.max(0, (-b - Math.sqrt(root)) / a) : 1, e = a && root > 0 ? Math.min(1, (-b + Math.sqrt(root)) / a) : 0;
+    if (s >= e) { longest(); continue; }
+    if (s > 0) longest();
+    if (!run.length) run.push([x + s * dx, y + s * dy]);
+    run.push([x + e * dx, y + e * dy]);
+    if (e < 1) longest();
+  }
+  longest();
+  return best;
+}
+
+/** How far a line passes from the reader, in metres, where it goes their way. */
+function passes(line: number[], east: number, north: number, heading: number | null): number {
+  let near = Infinity;
+  for (let i = 0; i + 3 < line.length; i += 2) {
+    const e = line[i]! + east, n = line[i + 1]! + north, de = line[i + 2]! - line[i]!, dn = line[i + 3]! - line[i + 1]!, a = de * de + dn * dn;
+    if (!a) continue;
+    const off = heading === null ? 0 : Math.abs((((Math.atan2(de, dn) / rad - heading) % 180) + 270) % 180 - 90);
+    if (off > ITS_WAY) continue;
+    const t = Math.max(0, Math.min(1, -(e * de + n * dn) / a));
+    near = Math.min(near, Math.hypot(e + t * de, n + t * dn));
+  }
+  return near;
+}
+
+/** The street the reader is on, and the names along the others: main streets first, then those with the most room. */
+export function named(held: Held, at: Where, heading: number | null, radius_m: number): Named {
+  const s = held.streets, [east, north] = offset(at, held.from);
+  const near = new Map<string, number>(), roads: { name: string; along: [number, number, number, number]; first: number }[] = [];
+  for (const kind of ['main', 'streets'] as const) {
+    for (const [name, which] of Object.entries(s.names?.[kind] ?? {})) {
+      const lines = which.flatMap(i => s[kind][i] ? [s[kind][i]] : []);
+      near.set(name, Math.min(near.get(name) ?? Infinity, ...lines.map(l => passes(l, east, north, heading))));
+      const long = (a: number[]) => Math.hypot(a[2]! - a[0]!, a[3]! - a[1]!);
+      const along = joined(ground({ from: held.from, streets: { ...s, main: lines, streets: [], rivers: [], water: [] } }, at, heading ?? 0, radius_m).main)
+        .flatMap(l => { const a = stretch(l); return a ? [a] : []; }).sort((a, b) => long(b) - long(a))[0];
+      if (along) roads.push({ name, along, first: long(along) + (kind === 'main' ? 1e4 : 0) });
+    }
+  }
+  const [on, next] = [...near].sort((a, b) => a[1] - b[1]);
+  // a wrong street is worse than none: beside a parallel one it is not said
+  const here = on && on[1] <= ON_M && !(next && next[1] - on[1] < AS_NEAR_M) ? on[0] : undefined;
+  const seen = new Set(here === undefined ? [] : [here]);
+  return { ...(here !== undefined && { here }), roads: roads.sort((a, b) => b.first - a.first)
+    .filter(r => !seen.has(r.name) && seen.add(r.name)).slice(0, ROADS).map(({ name, along }) => ({ name, along })) };
+}
+
 export function draw(at: NonNullable<ReturnType<typeof told>>, speed: number | null, places: Near[], now: string | null, known: (key: string) => boolean, was = 0, held: Held | null = null): Drawing {
   const seen = places.flatMap(p => {
     if (p.latitude === undefined || p.longitude === undefined) return [];
@@ -66,7 +158,7 @@ export function draw(at: NonNullable<ReturnType<typeof told>>, speed: number | n
   const order = { now: 0, new: 1, known: 2 };
   // the node's order within a kind: near and well known first
   return { radius_m: r, ahead: at.heading !== null, north: Math.round((360 - (at.heading ?? 0)) % 360), marks: marks.sort((a, b) => order[a.kind] - order[b.kind]).slice(0, MARKS),
-    ...(held && { ground: ground(held, at, at.heading ?? 0, r) }) };
+    ...(held && { ground: { ...ground(held, at, at.heading ?? 0, r), ...named(held, at, at.heading, r) } }) };
 }
 
 interface Does {

@@ -11,7 +11,10 @@ import android.text.TextUtils
 import java.io.ByteArrayOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /** THE MAP (src/map.ts says what is on it), drawn as the picture a car shows of what is played: large and few,
@@ -23,6 +26,8 @@ object MapPicture {
   private const val EDGE = SIZE * 0.44f
   /** Names shown at most: what is read while driving. */
   const val NAMES = 5
+  /** Of streets, along them; the one the reader is on is written besides. */
+  const val ROADS = 5
   private const val INK = 0xFF0E141B.toInt()
   private const val WATER = 0xFF16344A.toInt()
   private const val STREET = 0xFF25313C.toInt()
@@ -30,10 +35,16 @@ object MapPicture {
   private const val LINE = 0xFF2A3947.toInt()
   private const val IVORY = 0xFFDBE4EA.toInt()
   private const val MUTED = 0xFF7F909D.toInt()
+  private const val ROAD = 0xFFA3B2BE.toInt()
   private const val ACCENT = 0xFF43BFB4.toInt()
 
   /** The names written, first to last: what a test can read. */
   var names: List<String> = emptyList()
+    private set
+  /** And those of streets: along them, and the reader's. */
+  var roads: List<String> = emptyList()
+    private set
+  var here: String? = null
     private set
 
   fun png(said: String): ByteArray {
@@ -68,6 +79,46 @@ object MapPicture {
       each(ground.getJSONArray(name)) { line -> c.drawPath(Path().apply { add(line) }, paint) }
     }
     c.restore()
+  }
+
+  /** The names of streets, along them and never upside down, on what no mark and no name has taken. */
+  private fun write(c: Canvas, ground: JSONObject, taken: MutableList<RectF>): List<String> {
+    val all = ground.optJSONArray("roads") ?: return emptyList()
+    val written = mutableListOf<String>()
+    val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 25f; textAlign = Paint.Align.CENTER }
+    val high = text.textSize
+    for (i in 0 until all.length()) {
+      if (written.size == ROADS) break
+      val name = all.getJSONObject(i).getString("name")
+      val a = all.getJSONObject(i).getJSONArray("along").let { p -> FloatArray(4) { k -> MIDDLE + p.getInt(k) / 1000f * EDGE } }
+      val long = hypot(a[2] - a[0], a[3] - a[1])
+      val wide = text.measureText(name)
+      if (long < wide * 0.75f) continue           // a little past its straight stretch is still along it
+      val turned = if (a[2] < a[0] || (a[2] == a[0] && a[3] > a[1])) 180f else 0f
+      val dx = (a[2] - a[0]) / long
+      val dy = (a[3] - a[1]) / long
+      // in its middle, or as near to it as is free
+      val slack = maxOf(0f, long - wide) / 2
+      val spot = listOf(0f, -0.5f, 0.5f, -1f, 1f).firstNotNullOfOrNull { k ->
+        val x = (a[0] + a[2]) / 2 + k * slack * dx
+        val y = (a[1] + a[3]) / 2 + k * slack * dy
+        // a slanted name's own ground: a square at each step along it
+        val steps = ceil(wide / high).toInt()
+        val own = (0..steps).map { n -> (n / steps.toFloat() - 0.5f) * wide }.map { t -> RectF(x + t * dx - high / 2, y + t * dy - high / 2, x + t * dx + high / 2, y + t * dy + high / 2) }
+        if (own.none { b -> taken.any { RectF.intersects(it, b) } }) Triple(x, y, own) else null
+      } ?: continue
+      c.save()
+      c.rotate(Math.toDegrees(atan2(dy, dx).toDouble()).toFloat() + turned, spot.first, spot.second)
+      // the street's line does not run through the letters
+      text.style = Paint.Style.STROKE; text.strokeWidth = 9f; text.strokeJoin = Paint.Join.ROUND; text.color = INK
+      c.drawText(name, spot.first, spot.second + high * 0.35f, text)
+      text.style = Paint.Style.FILL; text.color = ROAD
+      c.drawText(name, spot.first, spot.second + high * 0.35f, text)
+      c.restore()
+      taken += spot.third
+      written += name
+    }
+    return written
   }
 
   private fun draw(d: JSONObject): Bitmap {
@@ -112,6 +163,18 @@ object MapPicture {
       c.drawCircle(x, y, if (now) 20f else 11f, fill)
       if (now) c.drawCircle(x, y, 32f, line.apply { color = ACCENT })
     }
+    // the street the reader is on runs up the picture: its name is written level, where it is read at a glance,
+    // over a place's dot
+    here = ground?.optString("here")?.ifEmpty { null }?.let { said ->
+      val bold = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 34f; typeface = Typeface.DEFAULT_BOLD; color = IVORY; textAlign = Paint.Align.CENTER }
+      val name = TextUtils.ellipsize(said, bold, 380f, TextUtils.TruncateAt.END).toString()
+      val half = bold.measureText(name) / 2 + 18
+      val box = RectF(MIDDLE - half, MIDDLE + EDGE - 78, MIDDLE + half, MIDDLE + EDGE - 28)
+      c.drawRoundRect(box, 25f, 25f, fill.apply { color = MAIN })
+      c.drawText(name, MIDDLE, box.bottom - 13, bold)
+      taken += box
+      name
+    }
     spots.forEach { (x, y) -> taken += RectF(x - 13, y - 13, x + 13, y + 13) }
 
     val written = mutableListOf<String>()
@@ -136,6 +199,8 @@ object MapPicture {
       written += name
     }
     names = written
+    // last: a place's name comes before a street's
+    roads = if (ground != null) write(c, ground, taken) else emptyList()
     return picture
   }
 }

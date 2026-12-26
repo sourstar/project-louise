@@ -24,20 +24,30 @@ SMALL_M = 4_000
 FINE = 1 / 600
 
 
-def _road(kind: int, texts: dict[str, str]) -> str | None:
+def _called(texts: dict[str, str]) -> str | None:
+    """As the signs along it say: a motorway by its number, another by its
+    name, or by its number where it has none (a road between two towns)."""
+    number = (texts.get("ref") or "").split(";")[0].strip()
+    name = (texts.get("name") or "").strip()
+    return ((number or name) if texts.get("kind") == "highway" else (name or number)) or None
+
+
+def _road(kind: int, texts: dict[str, str]) -> tuple[str, str | None] | None:
     if kind != streets.LINE:
         return None
     what = texts.get("kind")
     if what in ("highway", "major_road"):
-        return "main"
+        return "main", _called(texts)
     # a driveway, an aisle of a car park: not a street
-    return "streets" if what == "minor_road" and texts.get("kind_detail") not in ("service", "driveway", "raceway") else None
+    if what != "minor_road" or texts.get("kind_detail") in ("service", "driveway", "raceway"):
+        return None
+    return "streets", _called(texts)
 
 
-def _water(kind: int, texts: dict[str, str]) -> str | None:
+def _water(kind: int, texts: dict[str, str]) -> tuple[str, None] | None:
     if kind == streets.AREA:
-        return "water" if texts.get("kind") not in ("swimming_pool", "fountain") else None
-    return "rivers" if kind == streets.LINE and texts.get("kind") in ("river", "canal") else None
+        return ("water", None) if texts.get("kind") not in ("swimming_pool", "fountain") else None
+    return ("rivers", None) if kind == streets.LINE and texts.get("kind") in ("river", "canal") else None
 
 
 def _thin(line: list[tuple[float, float]], fine: float) -> list[int]:
@@ -54,8 +64,10 @@ def _thin(line: list[tuple[float, float]], fine: float) -> list[int]:
 
 def around(louise_root: Path, lat: float, lon: float, radius_m: float) -> dict[str, Any]:
     """`main`, `streets`, `rivers`: lines; `water`: areas, each its rings
-    (a ring inside a ring is land). `why`, in words, where there is no map."""
-    out: dict[str, Any] = {"radius_m": round(radius_m), "main": [], "streets": [], "rivers": [], "water": [], "credit": streets.CREDIT}
+    (a ring inside a ring is land). `names`: of `main` and of `streets`, which
+    of its lines each name is of. `why`, in words, where there is no map."""
+    out: dict[str, Any] = {"radius_m": round(radius_m), "main": [], "streets": [], "rivers": [], "water": [],
+                           "names": {"main": {}, "streets": {}}, "credit": streets.CREDIT}
     try:
         held = streets.held(streets.base_of(louise_root))
     except streets.NotHeld:
@@ -75,7 +87,7 @@ def around(louise_root: Path, lat: float, lon: float, radius_m: float) -> dict[s
     for x in xs:
         for y in ys:
             tile = held.tile(level, x % n, y)                         # over the 180th meridian
-            for kind, lines in streets.features(tile, {"roads": _road, "water": _water}) if tile else ():
+            for (kind, name), lines in streets.features(tile, {"roads": _road, "water": _water}) if tile else ():
                 if kind == "streets" and radius_m > SMALL_M:
                     continue
                 placed = [[(((x + px) / n - cx) * metres, (cy - (y + py) / n) * metres) for px, py in line] for line in lines]
@@ -83,6 +95,8 @@ def around(louise_root: Path, lat: float, lon: float, radius_m: float) -> dict[s
                 if kind == "water":
                     out["water"] += [seen] if seen else []
                 else:
+                    if name and seen:
+                        out["names"][kind].setdefault(name, []).extend(range(len(out[kind]), len(out[kind]) + len(seen)))
                     out[kind] += seen
     return {**out, "as_of": held.about["as_of"]}
 

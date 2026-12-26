@@ -98,7 +98,7 @@ def _at(z: int) -> tuple[int, int, int]:
     return z, int((lon + 180) / 360 * 2 ** z), int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * 2 ** z)
 
 
-MAIN, SMALL = {"kind": "major_road"}, {"kind": "minor_road", "kind_detail": "residential"}
+MAIN, SMALL = {"kind": "major_road", "name": "Ring", "ref": "B 2;B 11"}, {"kind": "minor_road", "kind_detail": "residential", "name": "Weinstraße"}
 SQUARE = [(100, 100), (3000, 100), (3000, 3000), (100, 3000)]
 TOWN = tile(roads=[(2, MAIN, [(0, 2048), (4096, 2048)]), (2, SMALL, [(2048, 0), (2048, 4096)], [(10, 10), (900, 900)]),
                    (2, {"kind": "minor_road", "kind_detail": "service"}, [(0, 0), (4096, 4096)]), (2, {"kind": "path"}, [(0, 0), (4096, 4096)]),
@@ -230,10 +230,18 @@ def test_the_streets_lie_where_they_are_in_metres(town):
     top = ((1 - math.asinh(math.tan(math.radians(HERE[0]))) / math.pi) / 2 * 2 ** z - y) * wide
     assert got["main"] == [[round(west), round(top - wide / 2), round(west + wide), round(top - wide / 2)]]
     assert len(got["streets"]) == 2, "no driveway, path or railway"
+    assert got["names"] == {"main": {"Ring": [0]}, "streets": {"Weinstraße": [0, 1]}}, "which lines each name is of"
     assert len(got["rivers"]) == 1
     assert [len(a) for a in got["water"]] == [2], "a lake and its island; no fountain"
     assert got["water"][0][0][:2] == got["water"][0][0][-2:], "a ring is closed"
     assert all(isinstance(n, int) for line in got["main"] + got["streets"] for n in line)
+
+
+@pytest.mark.parametrize("said, called", [
+    ({"kind": "highway", "ref": "A 96;E 54", "name": "Tunnel"}, "A 96"), ({"kind": "highway", "name": "Ring"}, "Ring"),
+    ({"kind": "major_road", "ref": "B 2"}, "B 2"), ({"kind": "major_road", "ref": "B 2", "name": "Ring"}, "Ring"), ({"kind": "major_road"}, None)])
+def test_a_street_is_called_as_its_signs_call_it(said, called):
+    assert asked._road(streets.LINE, said) == ("main", called)
 
 
 def test_far_around_the_small_streets_are_left_out_and_nothing_outside_is_given(town):

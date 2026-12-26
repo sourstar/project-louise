@@ -401,8 +401,30 @@ and the compass value".
       text to search, and nothing of it is embedded or shared. Pros: no other
       service, no region to choose, one resumable download. Cons: 70 GB (twice
       that while a newer one comes); renewed by hand (`node streets get`); the
-      cutting is Protomaps', so a street is as they draw it; no street's name is
-      written, nor is a route shown.
+      cutting is Protomaps', so a street is as they draw it; no route is shown.
+    - **The streets' names** (operator, 2026-12-26: "start the street names on
+      the car map"). The street the reader is on is written level at the
+      bottom: ahead being up, along its line it would stand on end. It is the
+      one within 25 m that goes their way; with another as near, none is said:
+      a wrong street is worse than none. At most five others are written along
+      their longest straight stretch, main streets first, where neither a mark
+      nor a place's name is. In the language of the signs. Counted on the
+      2026-12-25 build at level 14: a name on 95 % of a Munich tile's roads and
+      98 % of a Paris one's; between towns the number (St 2070) stands for it.
+      Pros: a glance says where one is. Cons: answers ~20 % larger; more to
+      read while driving; the picture is drawn every five seconds, so after a
+      turn the old name stands that long.
+    - **A route: PROPOSED, NOT BUILT** (operator, 2026-12-26: "start the route on
+      the car map"). No service may be told where the reader goes, so the node
+      works it out. BRouter (MIT, one jar) with its ready road files: 1,142
+      files, 10.1 GB for the world, made again weekly (counted 2026-12-26).
+      Tried in the cloud container, one search each: 149 km in 2.5 s, 359 km in
+      14 s, ~300 MB of memory (`car-fast`). Release 1.6.3 needs the
+      `lookups.dat` its server publishes today (version 11). An end no car
+      reaches (a park) is refused, so an end is moved to the nearest street
+      first. No traffic and no closures are known. Valhalla was not tried: no
+      ready files for the world were found, and its build takes days by its
+      users' reports.
     - **A real map app** (Car App Library) needs Google's store besides, as above.
     - Pros: it works in the media app that is there, and nobody is told anything
       new. Cons: it is a picture, not to be moved or touched; its size and
