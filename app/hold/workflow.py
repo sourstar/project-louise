@@ -96,8 +96,8 @@ _COPY = ("resolve", "check", "make", "cpu-reference", "gate")
 CASES: tuple[Case, ...] = (
     Case("A", "A new space", "a plugin and a recipe of its own", ("plugin", "recipe", "name"), _A,
          "louise hold collection new wikidata --recipe recipes/wikidata-nemo.json --name wikidata "
-         "--encoder http://node:30286 --api vega --embed-model vega-nemotron-3-embed-1b "
-         "--cpu-model vega-nemotron-3-embed-1b-cpu", built=True),
+         "--encoder http://node:30286 --api vega --embed-model vega-nemotron-3.5.1-embed-1b "
+         "--cpu-model vega-nemotron-3.5.1-embed-1b-cpu", built=True),
     Case("B", "A new space with its own question encoder", "space.query.encoder in the recipe",
          ("plugin", "recipe", "name"), _A, "", phase=3),
     Case("C", "A pair space", "the calibration set is query-document pairs",
@@ -111,7 +111,7 @@ CASES: tuple[Case, ...] = (
     Case("E", "A copy of a held space", "a second collection in an existing space",
          ("plugin", "recipe", "the space's collection", "name"), _COPY,
          "louise hold collection new neuris --recipe recipes/neuris.toml --name neuris --space-from legi "
-         "--cpu-model vega-nemotron-3-embed-1b-cpu", built=True, phase=2),
+         "--cpu-model vega-nemotron-3.5.1-embed-1b-cpu", built=True, phase=2),
     # built on A (2026-11-07, pulled forward from phase 3 for normattiva): the
     # predecessor's space and records, another engine; on D or E with them
     Case("F", "A re-creation", "a collection replaced, nothing official published from it (RULE 1)",
@@ -136,7 +136,7 @@ CASES: tuple[Case, ...] = (
          ("plugin", "her sister", "the space's collection", "name"),
          ("resolve", "check", "make", "carry", "cpu-reference", "gate"),
          "louise hold collection new normattiva --name normattiva-nemo --sister-of normattiva "
-         "--space-from legi --cpu-model vega-nemotron-3-embed-1b-cpu", built=True, phase=4),
+         "--space-from legi --cpu-model vega-nemotron-3.5.1-embed-1b-cpu", built=True, phase=4),
     # built 2026-11-29 (stage (c) of the step-sister, 02 §2.7): her source's
     # space copied as E's is (its reference carried, never re-embedded), her
     # method determined by the node; the READ GATE (03 §3.2) follows `make`,

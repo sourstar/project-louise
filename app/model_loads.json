@@ -72,7 +72,7 @@
    "cold_max_s": 3.6,
    "load_timeout_s": 30
   },
-  "vega-nemotron-3-embed-1b": {
+  "vega-nemotron-3.5.1-embed-1b": {
    "cold_max_s": 9.3,
    "load_timeout_s": 30
   },

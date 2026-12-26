@@ -215,4 +215,4 @@ def test_an_encoder_is_the_collections_not_the_nodes():
     for name, cfg in files.items():
         assert (name in held) is (not encoder(cfg)), name
     assert {"louise-rerank-bge.yaml", "louise-chat-qwen3-8b.yaml"} <= held
-    assert "vega-nemotron-3-embed-1b.yaml" not in held
+    assert "vega-nemotron-3.5.1-embed-1b.yaml" not in held

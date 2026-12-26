@@ -12,8 +12,8 @@
 # `legal_article` and is not used. Dry run first:
 #
 #   louise hold collection new met --recipe /config/recipes/met-recipe.toml --name met \
-#       --encoder http://192.168.178.10:30286 --api vega --embed-model vega-nemotron-3-embed-1b \
-#       --cpu-model vega-nemotron-3-embed-1b-cpu --dry-run
+#       --encoder http://192.168.178.10:30286 --api vega --embed-model vega-nemotron-3.5.1-embed-1b \
+#       --cpu-model vega-nemotron-3.5.1-embed-1b-cpu --dry-run
 #
 # then the same line without `--dry-run`.
 #

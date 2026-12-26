@@ -178,7 +178,7 @@ def refuse_create(recipe: dict[str, Any], *, space_from: str | None = None) -> N
         f"(operator, {AMENDED}; 02 §2.4), whose tolerance is measured, never typed. `create` "
         f"measures none: create it with the one workflow, which does — `louise hold collection "
         f"new <plugin> --recipe FILE --name NAME --encoder URL --api vega --embed-model "
-        f"vega-nemotron-3-embed-1b` (POST /api/hold/collection/new). Nothing was created")
+        f"vega-nemotron-3.5.1-embed-1b` (POST /api/hold/collection/new). Nothing was created")
 
 
 def is_default(space_block: Any) -> bool:

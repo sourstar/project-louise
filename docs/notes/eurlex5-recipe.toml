@@ -10,7 +10,7 @@
 # The corpus is the one held (/build/origin-EUR-Lex4), carried by its path.
 #
 #   louise hold collection new eurlex --recipe /config/recipes/eurlex5-recipe.toml \
-#       --name EUR-Lex5 --space-from legi_F --cpu-model vega-nemotron-3-embed-1b-cpu --dry-run
+#       --name EUR-Lex5 --space-from legi_F --cpu-model vega-nemotron-3.5.1-embed-1b-cpu --dry-run
 
 record_line = 3
 

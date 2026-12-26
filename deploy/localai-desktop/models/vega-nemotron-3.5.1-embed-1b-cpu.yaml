@@ -7,7 +7,7 @@ env:
 flash_attention: "on"
 gpu_layers: 0
 mmap: true
-name: vega-nemotron-3-embed-1b-cpu
+name: vega-nemotron-3.5.1-embed-1b-cpu
 options:
     - fit:off
     - context_on_demand

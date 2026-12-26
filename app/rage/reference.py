@@ -48,7 +48,7 @@ from typing import Any
 from app.hold import codex as codex_mod, cpu_reference as files
 
 #: the CPU twin of an encoder is served under the encoder's own name with
-#: this suffix (vega-nemotron-3-embed-1b-cpu, vega-qwen3-embedding-4b-cpu,
+#: this suffix (vega-nemotron-3.5.1-embed-1b-cpu, vega-qwen3-embedding-4b-cpu,
 #: vega-dar-legal-it-cpu …): the name taken where none is given, and refused
 #: unless its run states the CPU and the same weights
 TWIN_SUFFIX = "-cpu"

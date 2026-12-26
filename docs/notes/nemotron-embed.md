@@ -83,7 +83,7 @@ do"). The harrier exercise it repeats is gutenberg-encoder-bakeoff.md.
    - `mistral3.block_count = 16`.
 
    A causal file passes everything else and is another model.
-4. **Stage** `deploy/vega/stage/models/vega-nemotron-3-embed-1b.yaml`. It is
+4. **Stage** `deploy/vega/stage/models/vega-nemotron-3.5.1-embed-1b.yaml` (`vega-nemotron-3-embed-1b.yaml` until 2026-12-26, docs/notes/nemotron-served-names.md). It is
    harrier's file: the same engine, flags and env (invariant 12's
    `GGML_SYCL_ENABLE_DNN=0`, `GGML_SYCL_FA_ONEDNN=0`), FA on, `parallel:1`,
    ubatch 8,192. The differences are `pooling:mean` and the weights.

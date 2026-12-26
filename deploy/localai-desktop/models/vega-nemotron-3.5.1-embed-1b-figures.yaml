@@ -16,7 +16,7 @@ flash_attention: "on"
 gpu_layers: 999
 mmap: true
 mmproj: weights/llama-embed/nemotron-3.5.1-embed-1b-mmproj-f16.gguf
-name: vega-nemotron-3-embed-1b-figures
+name: vega-nemotron-3.5.1-embed-1b-figures
 options:
     - fit:off
     - parallel:1

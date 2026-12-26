@@ -1113,7 +1113,7 @@ def batch_size(recipe) -> int:
 
 
 #: the figure load of an encoder is served under the encoder's name with this
-#: suffix (vega-nemotron-3-embed-1b-figures): the text file and the space's
+#: suffix (vega-nemotron-3.5.1-embed-1b-figures): the text file and the space's
 #: projector (docs/notes/figure-embeddings.md D8), as the CPU twin is `-cpu`
 FIGURES_SUFFIX = "-figures"
 

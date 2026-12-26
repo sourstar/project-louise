@@ -3801,6 +3801,58 @@ def cmd_dev_wikipedia_coverage(a) -> int:
     return 0
 
 
+
+def cmd_dev_model_rename(a) -> int:
+    """`louise dev model-rename OLD=NEW [OLD=NEW ...] [--apply]`
+    (docs/notes/nemotron-served-names.md): a model server entry renamed on this
+    node's side — the quoted value in the collection files, the recipes and
+    platform.toml, and the `server|model` keys of the gated loads, the pins and
+    our own unloads. A served name is in no run id, so no statement, receipt or
+    vector moves. Without --apply: what would change, and what else under state/
+    names an old name (left alone). With it: under the node-wide worker lock
+    (exit 3 while the worker runs: stop the node first, RULE 1)."""
+    from app.engines import collections as collections_mod
+    from app.hold import lock as lock_mod, model_rename as mr
+    from app.store import config
+    try:
+        pairs = mr.pairs_of(a.pairs)
+    except mr.RenameError as e:
+        print(f"louise: dev model-rename: {e}", file=sys.stderr)
+        return 2
+    lock = None
+    if a.apply:
+        try:
+            lock = lock_mod.take_worker(config.louise_root() / "collections", "dev model-rename --apply")
+        except lock_mod.Held as e:
+            print(f"louise: dev model-rename: {e} — stop the node first (`louise node stop`)", file=sys.stderr)
+            return 3
+    try:
+        try:
+            plan = mr.plan(pairs, config_dir=collections_mod._config_dir(), louise_root=config.louise_root())
+        except mr.RenameError as e:
+            print(f"louise: dev model-rename: {e}", file=sys.stderr)
+            return 2
+        for e in plan.edits:
+            print(f"  {'wrote' if a.apply else 'would write'}  {e.path}: {'; '.join(e.what)}")
+        for m in plan.mentions:
+            print(f"  left        {m}: names an old name, not a record this renames")
+        if not plan.edits:
+            print("  nothing names an old name")
+        if a.apply:
+            try:
+                mr.apply(plan)
+            except mr.RenameError as e:
+                print(f"louise: dev model-rename: {e}", file=sys.stderr)
+                return 2
+            print(f"renamed: {len(plan.edits)} file(s)")
+        elif plan.edits:
+            print("nothing written; --apply writes it, with the node stopped")
+        return 0
+    finally:
+        if lock is not None:
+            lock.release()
+
+
 def cmd_dev_cache_evict(a) -> int:
     """`louise dev cache-evict [--idle-hours H] [--dry-run]`: what the
     worker's maintainer does once an hour (app/store/derived.py `evict_idle`), now
@@ -10774,6 +10826,12 @@ def build_parser() -> argparse.ArgumentParser:
     root_arg(p); p.add_argument("collection")
     p.add_argument("--dry-run", action="store_true", help="count them and mark nothing")
     p.set_defaults(fn=cmd_dev_mark_embedded)
+    p = dverbs.add_parser("model-rename", help="a model server entry renamed on this node's side: the collection "
+                                                "files, the recipes, platform.toml and the gated loads, pins and "
+                                                "unloads keyed by it; no statement or vector moves; writes with --apply")
+    p.add_argument("pairs", nargs="+", metavar="OLD=NEW")
+    p.add_argument("--apply", action="store_true", help="write it, under the worker lock (the node stopped)")
+    p.set_defaults(fn=cmd_dev_model_rename)
     p = dverbs.add_parser("cache-evict", help="the packs built from the source downloads that have been idle "
                                                "--idle-hours (default 24), removed; built again upon need "
                                                "(operator 2026-11-14); writes")

@@ -71,8 +71,8 @@ def test_the_space_block_is_the_shared_one_byte_for_byte():
 def test_the_header_names_the_case_a_command_dry_run_first():
     head = RECIPE.read_text(encoding="utf-8").split("[descriptive]", 1)[0]
     cmd = ("louise hold collection new legi --recipe /config/recipes/legi-recipe.toml --name legi "
-           "--encoder http://192.168.178.10:30286 --api vega --embed-model vega-nemotron-3-embed-1b "
-           "--cpu-model vega-nemotron-3-embed-1b-cpu")
+           "--encoder http://192.168.178.10:30286 --api vega --embed-model vega-nemotron-3.5.1-embed-1b "
+           "--cpu-model vega-nemotron-3.5.1-embed-1b-cpu")
     assert cmd in head
     assert head.index("--dry-run") < head.index(cmd), "the dry run first"
 
