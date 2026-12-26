@@ -39,6 +39,7 @@ million; the whole harvest is counted for it before the collection is created
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -89,18 +90,26 @@ def split_locator(locator: str) -> tuple[Path, Path, str]:
     return Path(mag), Path(base) / pico, ident
 
 
+_YEARS = re.compile(r"\d{4}")
+
+
 def section_text(title: str, extra: dict[str, Any], subjects: list[str], mag: dict[str, Any],
                  pico: dict[str, Any]) -> str:
     """What the text index and the encoder read (the note, §6): the
     description in the catalogue's words, a line a field. Image lists and scan
-    data are never in it."""
+    data are never in it.
+
+    AN ISSUE'S IS ITS PERIODICAL'S (the note, §6: one text per title): its own
+    number and date are fields (`part_of`, `date`), so a title's issues have one
+    text and any of them can carry it. A date that is the periodical's whole
+    run (`1881-1945`) is the periodical's, and stays."""
+    issue = extra["level"] == "s"
+    dates_ = card.stated(mag, pico, "date")
     said = {
         "Autori": [p["name"] + (f" ({p['role']})" if p["role"] else "") for p in extra["people"]
                    if p["name"] != card.ANONYMOUS],
-        "Fa parte di": [b["title"] for b in extra["part_of"] if extra["level"] != "s"],
-        "Fascicolo": [" ".join(filter(None, (*oai.words(mag, "bib", "piece", "year"),
-                                             *oai.words(mag, "bib", "piece", "issue"))))],
-        "Data": card.stated(mag, pico, "date"),
+        "Fa parte di": [b["title"] for b in extra["part_of"] if not issue],
+        "Data": [d for d in dates_ if len(set(_YEARS.findall(d))) > 1] if issue else dates_,
         "Pubblicazione": card.stated(mag, pico, "publisher"),
         "Soggetti": subjects,
         "Luoghi": extra["places"],
@@ -307,6 +316,20 @@ class InternetCulturaleSource:
             raw_hash=raw.raw_hash,
             issues=issues,
         )
+
+    def one_text_of(self, doc: CanonicalDoc) -> dict[str, Any] | None:
+        """The title an issue is of, its date and its number (app/store/
+        one_text.py): one of a title's issues carries its text. An issue with
+        no catalogue number stands alone, as every other record does."""
+        x = doc.extra
+        belongs = next(iter(x["part_of"]), None) if x["level"] == "s" else None
+        if belongs is None or not belongs["id"]:
+            return None
+        return {"title": belongs["id"], "date": doc.date, "issue": belongs["issue"]}
+
+    def shelf_of(self, doc: CanonicalDoc) -> str:
+        """The card's kind, on the manifest's row: its slice without a parse."""
+        return str(doc.extra.get("kind") or "")
 
     def attribution(self, record: dict[str, Any]) -> dict[str, Any]:
         """What the licence asks of every hit: whom the entry is from, its

@@ -1605,6 +1605,7 @@ def source_entries(hits: list[dict], reads: list | None = None,
             "work": h.get("work"),
             "editions": [{"uid": e.get("uid"), "title": e.get("title"), "lang": e.get("lang"),
                           "held": bool(e.get("held"))} for e in h.get("editions") or []],
+            **({"issues": h["issues"]} if h.get("issues") else {}),
             "annotations": [{"type": a.get("type"), "uid": (a.get("record") or {}).get("uid"),
                              "title": (a.get("record") or {}).get("title"),
                              "lang": (a.get("record") or {}).get("lang"), "state": a.get("state")}

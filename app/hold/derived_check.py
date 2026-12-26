@@ -131,7 +131,7 @@ def verify(root, name: str, *, apply: bool = False, every: int = 1, limit: int |
     over); a dry run or a sample keeps none."""
     import json
     from contextlib import closing
-    from app.store import db, fts
+    from app.store import db, fts, one_text
     from app.engines import parallel, validity as validity_mod
     from . import collection as col, records as rec
     from .carry import REDERIVE_MARKS
@@ -197,7 +197,7 @@ def verify(root, name: str, *, apply: bool = False, every: int = 1, limit: int |
                 want = set(_groups(coll, meta.get("lang")))
                 in_place = set().union(*[v for g, v in by_group.items() if g in want])
                 why = None
-                if _now_chunks(chunks) != in_place:
+                if _now_chunks(() if one_text.held_back(row["work"]) else chunks) != in_place:
                     why = "chunks"
                 elif any((meta.get(k) or None) != (row[k] or None) for k in _DOC_FIELDS if k in row.keys()):
                     why = "document"

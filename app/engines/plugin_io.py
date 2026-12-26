@@ -349,6 +349,11 @@ def metadata(plugin, row) -> dict:
             "lang": doc.language, "subjects": "|".join(doc.subjects),
             "bookshelves": str(doc.extra.get("bookshelves", "")),
             "issues": list(doc.issues or ())}
+    # the title an issue is of (app/store/one_text.py), and the shelf its
+    # slice is read from (app/pack/slicing.py), where the plugin gives them
+    if hasattr(plugin, "one_text_of"):
+        meta["one_text"] = plugin.one_text_of(doc)
+        meta["bookshelves"] = plugin.shelf_of(doc)
     # one record per Expression (app/engines/validity.py): the start of validity,
     # the Work and whether the version has text, for the rdf stage to record
     from app.engines import validity

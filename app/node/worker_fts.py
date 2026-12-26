@@ -8,7 +8,7 @@ import threading
 import time
 from collections import deque
 from app.engines import parallel, entities
-from app.store import config, db, fts
+from app.store import config, db, fts, one_text
 from app.node import lookahead, sizing
 from app import refs
 from app.bundles import genesis as bundle_genesis
@@ -567,6 +567,11 @@ def stage_fts(con, row, collection) -> None:
             db.log_event(con, "info", "fts",
                          f"{len(moved)} document(s) left to index again: their validity columns moved "
                          f"while they were indexed (the daily roll, or a version recorded)")
+    # the same for the issues of a title (app/engines/one_text_pass.py): one the
+    # pass gave the text to, or took it from, while it was indexed stays
+    # pending and is indexed for what it is now
+    turned = one_text.moved_since(con, {r["uid"]: r.get("work") for r, _ch in batch})
+    marks = [m for m in marks if m[1] not in turned]
     # ONE statement each for the batch (measured: scheduling-log.md,
     # 2026-11-07). Neither can fail for one row and not the others: no column
     # written is in a unique index or carries a check, and the tags are a set

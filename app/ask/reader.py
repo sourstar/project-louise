@@ -19,7 +19,8 @@ from pathlib import Path
 from urllib.parse import quote
 
 from ..engines import chunk_text, collections as collections_mod, embeddings
-from ..store import db, fts
+from ..store import db, fts, one_text
+from . import periodicals
 
 # origin pages per source plugin: what a reader clicks to see the real thing
 ORIGIN = {
@@ -61,7 +62,7 @@ def collection_by_name(name: str):
     return None
 
 
-def document(collection, book_id: int) -> dict | None:
+def document(collection, book_id: int, *, year: str = "") -> dict | None:
     """Header + chunks for one document, or None when the manifest does
     not know it. `chunks` is [] when neither index store holds text yet
     (not indexed: the card says so)."""
@@ -79,6 +80,15 @@ def document(collection, book_id: int) -> dict | None:
     if not chunks:
         chunks = _chunks_from_lance(collection, book_id)
         source_store = "vector store" if chunks else None
+    issues = None
+    if periodicals.grouped(collection):
+        issues = periodicals.for_reader(con, row.get("work"), year)
+        if not chunks and one_text.held_back(row.get("work")):
+            # an issue whose title's text another issue carries: that text
+            carrier = periodicals.carrier_of(con, row.get("work"))
+            if carrier is not None:
+                chunks = _chunks_from_fts(collection, dict(carrier), int(carrier["native_id"]))
+                source_store = "periodical's description" if chunks else None
     origin = ORIGIN.get(row["source"])
     header = {
         "uid": row["uid"], "source": row["source"], "native_id": row["native_id"],
@@ -90,7 +100,7 @@ def document(collection, book_id: int) -> dict | None:
         "indexed": bool(row.get("fts_done")), "embedded": row.get("embed_done") == 1,
         "text_from": source_store,
     }
-    return {"header": header, "chunks": chunks}
+    return {"header": header, "chunks": chunks, **({"issues": issues} if issues else {})}
 
 
 def footnotes(doc: dict) -> None:
@@ -157,7 +167,7 @@ def _trimmed(parts: list[dict]) -> tuple[str, list[dict]]:
 
 
 _ROW_COLUMNS = ("uid, source, native_id, path, lang, title, authors, subjects, "
-                "fts_done, embed_done")
+                "fts_done, embed_done, work")
 # a probe of idx_documents_native (source, native_id), UNIQUE
 READER_ROW_SQL = (f"SELECT {_ROW_COLUMNS} FROM documents "
                   "WHERE source=? AND native_id=? LIMIT 1")

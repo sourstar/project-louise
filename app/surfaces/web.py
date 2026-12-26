@@ -1305,11 +1305,12 @@ def ask_translate_stream(body: TranslateBody):
 
 @ask_router.get("/read/{collection}/{book_id}", response_class=HTMLResponse)
 def read_document(request: Request, collection: str, book_id: int,
-                  hl: str = "", fragment: int = 0):
+                  hl: str = "", fragment: int = 0, year: str = ""):
     """The document behind a hit — whole text from the index stores, the
     highlighted chunk(s) `hl` (comma-separated chunk ids) marked. Open
     like Ask (reader-facing). `fragment=1` returns the inner HTML for the
-    in-page reader panel; without it, a standalone page."""
+    in-page reader panel; without it, a standalone page. A periodical's page
+    lists its issues of one `year`, its own unless another is asked."""
     from ..ask import reader
     c = reader.collection_by_name(collection)
     if c is None:
@@ -1317,7 +1318,7 @@ def read_document(request: Request, collection: str, book_id: int,
     # invariant 9: the whole text, to anyone who can reach Ask — the most
     # exposed door of all, and it never asked (audit, 2026-09-13)
     _refuse_withheld(c, "its text is read")
-    doc = reader.document(c, book_id)
+    doc = reader.document(c, book_id, year=year)
     if doc is None:
         raise HTTPException(404, f"{collection} does not hold #{book_id}")
     highlights = [h for h in hl.split(",") if h]

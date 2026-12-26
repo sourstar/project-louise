@@ -303,15 +303,40 @@ date, library. Image lists and scan data are held, never embedded.
 differs only by date. **Every issue is held; one text per title is embedded**
 (operator, 2026-12-26: "Decision 2 A").
 
-- The title is the issue's catalogue identifier (`dc:identifier` in `mag`):
-  the sample's 395 issues are 16 titles, each with one identifier shared by its
-  issues. Re-counted on the harvest; an issue without one stands alone.
+- The title is the issue's catalogue number, in one spelling (`card.periodical_id`):
+  the SBN one, else the first that is no web address. Many issues also state
+  a number of their own scan, often first. An issue without one stands alone.
 - The hit is the title, with its issues listed by date; an issue is reached by
   title and date, through its fields, not by its own vector.
 - Keyword search follows the same rule, so one title does not fill a page.
-- Cons accepted: a mechanism to build ("one vector for many records"), and an
-  issue whose own description differs is found by its title's text alone.
-  How many differ is counted too.
+- Cons accepted: an issue whose own description differs is found by its title's
+  text alone.
+
+**Built 2026-12-26.** One issue of each title CARRIES its text; the others are held
+back from the encoder, the word index and the catalogue index.
+
+- An issue's text is its periodical's: its number and date are fields
+  (`extra.part_of`, `date`), no line of the text.
+- Which issue carries it, and each issue's date and number, stand on the manifest's
+  row (`documents.work`, `app/store/one_text.py`): local state, in no record.
+- The parse holds every issue back; once nothing is left to parse, a pass gives each title's
+  text to its lowest id, and a carrier keeps it when issues are added (`app/engines/one_text_pass.py`).
+- The hit lists 12 issues by date, from the year the question names; the reader's
+  page lists them all, a year at a time (`app/ask/periodicals.py`; 05 §5.3 `issues`). A
+  filter that admits an issue finds its title.
+
+Counted on 168,500 harvested records (part of the harvest):
+
+| | |
+|---|---|
+| issues | 18,118, all with a number |
+| titles | 1,323; 449 have one issue, the largest 600 |
+| texts to embed | 151,705 instead of 168,500 |
+| titles whose issues have more than one text | 34 (1,160 issues): spelling, or a change of subtitle; in one (`TO00184817`) the paper changed its name |
+| issues with no date | 2 |
+
+On a made manifest of 1.2 million issues: the pass 14 s, once after each whole scan; a hit's issues at
+most 18 ms (a title of 20,000 issues).
 
 The encoder is the default, Nemotron (invariant 7). Token counts are measured on the harvest, not guessed here.
 
@@ -374,4 +399,4 @@ harvest is needed.
    test: every field of both formats reaches the record.
 4. The harvest on the node, under `deploy/supervise-pass.sh`.
 5. Counts on the whole harvest (the card's tables re-counted, §5; no two records with one native id; issues and what they share, OCR, IIIF, tokens),
-   then one vector per periodical title (§6), then `hold collection new`.
+   then `hold collection new`. One text per periodical title is **done 2026-12-26** (§6).

@@ -3,8 +3,8 @@ rows — one document, or a batch of peers through the parse pool."""
 from __future__ import annotations
 
 import time
-from app.engines import parallel, plugin_io
-from app.store import catalog, config, fts, issues as issues_mod, sister_queries as _sq
+from app.engines import embed_select, one_text_pass, parallel, plugin_io
+from app.store import catalog, config, fts, issues as issues_mod, one_text, sister_queries as _sq
 from app.node import sizing
 from app.node import worker_shared
 
@@ -32,12 +32,18 @@ def _rdf_one(con, row, collection, plugin, now: int, meta: dict | None = None,
             left.setdefault(g, []).append(int(row["native_id"]))
         moved = bool(gone)
     from app.ask import work_kind
+    # an issue of a periodical is held back from the indexes and the encoder
+    # until its title's text is given (app/engines/one_text_pass.py)
+    work, sets, listed = plugin_io.work_identity(meta), "", True
+    if embed_select.one_text(collection):
+        work, sets, listed = one_text_pass.at_parse(con, collection, row["uid"], meta.get("one_text"),
+                                                    meta["bookshelves"])
     con.execute(
         "UPDATE documents SET title=?,authors=?,lang=?,subjects=?,bookshelves=?,"
         "work=?,work_kind=?,work_kind_basis=?,work_kind_v=?,rdf_done=1,updated_at=?"
-        + (",fts_done=0" if moved else "") + " WHERE uid=?",
+        + (",fts_done=0" if moved and "fts_done" not in sets else "") + sets + " WHERE uid=?",
         (meta["title"], meta["authors"], meta["lang"], meta["subjects"],
-         meta["bookshelves"], plugin_io.work_identity(meta),
+         meta["bookshelves"], work,
          *work_kind.row_values(collection, meta["subjects"], meta["bookshelves"]), now, row["uid"]))
     if meta.get("validity"):
         # one record per Expression (app/engines/validity.py): this version joins its
@@ -58,7 +64,21 @@ def _rdf_one(con, row, collection, plugin, now: int, meta: dict | None = None,
     # rowid and written by the caller before the marks commit. (The SQLite
     # FTS5 catalog it replaced was written here until 2026-09-19.)
     rowid = con.execute("SELECT rowid FROM documents WHERE uid=?", (row["uid"],)).fetchone()[0]
-    return (rowid, meta["title"], meta["authors"], meta["subjects"], meta["lang"])
+    return _entry(rowid, row, listed, meta)
+
+
+def _entry(rowid: int, row, listed: bool, said) -> tuple | None:
+    """What the catalogue index is given for a document just parsed: its entry;
+    `(rowid,)`, its entry leaves; None, it has none and gets none (an issue held
+    back, app/engines/one_text_pass.py)."""
+    if listed:
+        return rowid, said["title"], said["authors"], said["subjects"], said["lang"]
+    return (rowid,) if row["fts_done"] or (row["fts_version"] or 0) > 0 else None
+
+
+def _write_catalog(collection, entries: list[tuple | None]) -> None:
+    catalog.write(collection, [e for e in entries if e is not None and len(e) > 1])
+    catalog.delete_rows(collection, [e[0] for e in entries if e is not None and len(e) == 1])
 
 
 def batch_docs(collection, stage: str, default: int) -> int:
@@ -175,7 +195,7 @@ def stage_rdf(con, row, collection) -> None:
     # The catalog index is committed HERE, before the caller commits the
     # marks (invariant 2). A failure is CatalogUnavailable: the transaction
     # rolls back and the batch is deferred, never recorded as an error.
-    catalog.write(collection, entries)
+    _write_catalog(collection, entries)
     took = time.monotonic() - t0
     sizing.sizer().record(worker_shared._batch_key(collection, "rdf"), n, took)
     worker_shared._batch_log(con, "rdf", collection,
@@ -258,9 +278,13 @@ def copy_round(con, collection) -> bool:
         day = validity.today(collection) if declares else None
         for row, w, src in plan:
             moved = bool(row["fts_done"] or (row["fts_version"] or 0) > 0) and row["lang"] != w["lang"]
+            work, sets, listed = w["work"], "", True
+            if embed_select.one_text(collection):
+                work, sets, listed = one_text_pass.at_parse(con, collection, row["uid"], one_text.read(work),
+                                                            w["bookshelves"])
             cur = con.execute(
-                _COPY_PARSE.format(fts=",fts_done=0" if moved else ""),
-                (w["title"], w["authors"], w["lang"], w["subjects"], w["bookshelves"], w["work"],
+                _COPY_PARSE.format(fts=(",fts_done=0" if moved and "fts_done" not in sets else "") + sets),
+                (w["title"], w["authors"], w["lang"], w["subjects"], w["bookshelves"], work,
                  *work_kind.row_values(collection, w["subjects"], w["bookshelves"]), now,
                  int(row["rid"]), row["uid"], row["content_hash"], row["txt_hash"],
                  row["path"], row["mtime"], row["size"]))
@@ -281,7 +305,7 @@ def copy_round(con, collection) -> bool:
                     validity.forget(con, row["uid"], day=day)
             done.append(row["uid"])
             used.add(names.get(src, str(src)))
-            entries.append((int(row["rid"]), w["title"], w["authors"], w["subjects"], w["lang"]))
+            entries.append(_entry(int(row["rid"]), row, listed, w))
         if targets:
             validity.recompute_many(con, targets, day=day)
         if done:
@@ -290,7 +314,7 @@ def copy_round(con, collection) -> bool:
             for grp, ids in sorted(left.items()):
                 fts.delete_books(grp, ids, collection)
             # the catalogue before the marks commit, as stage_rdf's (invariant 2)
-            catalog.write(collection, entries)
+            _write_catalog(collection, entries)
         if own:
             con.execute("COMMIT")
     except BaseException:

@@ -43,7 +43,7 @@ from pathlib import Path
 
 import tantivy
 
-from . import config
+from . import config, one_text
 from ..format import elision
 
 #: Bump when the schema or the analyzer changes: an index built under
@@ -315,7 +315,7 @@ def rows_held(collection, rowids) -> int:
 
 
 _WINDOW_SQL = ("SELECT rowid, title, authors, subjects, lang FROM documents "
-               "WHERE rowid > ? AND rowid <= ? AND rdf_done = 1")
+               f"WHERE rowid > ? AND rowid <= ? AND rdf_done = 1 AND NOT {one_text.HELD_BACK}")
 
 
 def rewrite(collection, rows) -> int:

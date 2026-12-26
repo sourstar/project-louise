@@ -93,9 +93,13 @@ WINDOW = 50_000
 #: prefix is embed_done = 0), never counted as embedded (`= 1`)
 DECLINED = -1
 #: the plugins whose default is "smart" (operator: "Make it the default")
-SMART_DEFAULT = ("wikipedia",)
+SMART_DEFAULT = ("wikipedia", "internetculturale")
 #: the plugins the smart choice knows how to group
 SMART_PLUGINS = ("wikipedia",)
+#: the plugins whose "smart" is ONE TEXT PER TITLE (operator, 2026-12-26: a
+#: newspaper's issues): their marks are app/engines/one_text_pass.py's, under
+#: "all" too, and every entry here passes them on
+ONE_TEXT = ("internetculturale",)
 
 
 class Unavailable(RuntimeError):
@@ -114,7 +118,12 @@ def policy(collection) -> str:
 def owns_marks(collection) -> bool:
     """Does this pass own the collection's DECLINED marks? Then the slice
     scope leaves `embed_done` alone, and `embed_slices` is applied here."""
-    return policy(collection) == "smart"
+    return one_text(collection) or policy(collection) == "smart"
+
+
+def one_text(collection) -> bool:
+    """Does the collection's plugin group its records by title (`ONE_TEXT`)?"""
+    return getattr(collection, "plugin", None) in ONE_TEXT
 
 
 # ---------------------------------------------------------------- the choice
@@ -314,6 +323,9 @@ def ready(con, collection) -> bool:
     """May the collection's stages select documents now? True for "all" with
     nothing left to unwind, or once the pass has caught up with what it is
     computed for. Cheap: the state, the last rowid, the page_props stats."""
+    if one_text(collection):
+        from . import one_text_pass
+        return one_text_pass.ready(con, collection)
     state = _state(con)
     if not owns_marks(collection):
         return not state.get("signature")
@@ -425,7 +437,11 @@ def _items(collection, lang: np.ndarray, page: np.ndarray, qids_for: Callable | 
 
 
 def decide(collection, con, *, qids_for: Callable | None = None) -> tuple[np.ndarray, np.ndarray, dict]:
-    """`(rowids, selected)` for every document, and the counts."""
+    """`(rowids, selected)` for every document, and the counts — the counts
+    alone for a collection of one text per title."""
+    if one_text(collection):
+        from . import one_text_pass
+        return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=bool), one_text_pass.decide(con, collection)
     from . import slice_scope
     m = columns(con)
     lang, tokens = m["lang"], m["tokens"]
@@ -479,6 +495,9 @@ def apply(con, collection, *, stop=None, log: Callable[[str], None] | None = Non
     the first rowid although nothing the signature names moved — by hand;
     the waiting ones are decided again on their own once the text index is
     done (the module's docstring)."""
+    if one_text(collection):
+        from . import one_text_pass
+        return one_text_pass.apply(con, collection, stop=stop, log=log, force=force)
     say = log or (lambda m: None)
     state = _state(con)
     smart_on = owns_marks(collection)

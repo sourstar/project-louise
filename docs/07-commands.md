@@ -3211,7 +3211,10 @@ embed_select = "smart"                         # optional (2026-11-02): which do
                                                # (wikipedia's default): every English article, plus for each Wikidata item the
                                                # longest article in another language when the English one is missing or shorter;
                                                # the rest marked "not embedded here" as above (app/engines/embed_select.py,
-                                               # docs/notes/wikipedia-smart-embedding.md); `louise dev embed-select` previews it
+                                               # docs/notes/wikipedia-smart-embedding.md); `louise dev embed-select` previews it.
+                                               # internetculturale's default, "smart", is one text per periodical title (2026-12-26):
+                                               # one issue carries it into the vectors, the word index and the catalogue, "all" gives
+                                               # every issue its own (app/engines/one_text_pass.py)
 embed_text = false                             # optional (2026-12-24): the grow profile's Text box — while `embed` embeds, whether
                                                # this node embeds its text; absent = true. Unchecked, the embed stage offers no
                                                # document and marks none; checked again, it goes on where it stood

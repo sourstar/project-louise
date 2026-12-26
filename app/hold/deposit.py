@@ -654,11 +654,11 @@ def purge(collection, con) -> dict[str, Any]:
     Every store is rewritten whole — O(the collection), which a deposit
     collection affords and a curated one could not; `reset` pays it once
     for all its deposits."""
-    from app.store import catalog, fts, vector_index
+    from app.store import catalog, fts, one_text, vector_index
     t0 = time.monotonic()
     kept = {g: fts.rewrite_without(g, collection) for g in fts.existing_groups(collection)}
     rows = con.execute("SELECT rowid, title, authors, subjects, lang FROM documents "
-                       "WHERE rdf_done=1").fetchall()
+                       f"WHERE rdf_done=1 AND NOT {one_text.HELD_BACK}").fetchall()
     catalog.rewrite(collection, [tuple(r) for r in rows])
     vectors = vector_index.purge_deleted(collection, lock_con=con)
     con.execute("DELETE FROM control WHERE key=?", (PURGE_PENDING,))

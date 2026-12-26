@@ -75,7 +75,7 @@ members = [
     "ask.question_kind", "ask.work_kind", "ask.work_dedup", "ask.superseded", "ask.cancel",
     "ask.relay", "ask.warmup", "ask.ask_hold",
     # reading a hit
-    "ask.reader", "ask.reading", "ask.historical", "ask.summarize", "ask.citations", "ask.credits",
+    "ask.reader", "ask.reading", "ask.periodicals", "ask.historical", "ask.summarize", "ask.citations", "ask.credits",
     "ask.ask_pdf", "ask.gutenberg_data",
     # the conversation
     "ask.plain_chat", "ask.condense", "ask.followups", "ask.fillers", "ask.question_card",
@@ -121,7 +121,8 @@ members = [
     "hold.image_embedders", "hold.origin_run",
     # a collection, loaded: its file, its plugin, its space, its scope
     "engines.collections", "engines.collection_file", "engines.backend", "engines.spaces", "engines.licensing",
-    "engines.slice_scope", "engines.validity", "engines.embed_select", "engines.embed_first",
+    "engines.slice_scope", "engines.validity", "engines.embed_select", "engines.one_text_pass",
+    "engines.embed_first",
     # an origin into documents
     "engines.discovery", "engines.unindexable", "engines.plugin_io", "engines.keyed_origin",
     "engines.container_pack", "engines.bz2_blocks", "engines.entities", "engines.wikipedia_titles",
@@ -162,7 +163,7 @@ members = [
     "store.fetch_switches", "store.at_work",
     "store.cpu_limit", "store.site_title", "store.display_names",
     # the manifest
-    "store.db", "store.catalog", "store.fts", "store.embed_marks", "store.live_counts", "store.issues", "store.stats",
+    "store.db", "store.catalog", "store.one_text", "store.fts", "store.embed_marks", "store.live_counts", "store.issues", "store.stats",
     "store.identity", "store.fetch_identity",
     # the vector table
     "store.vector_index", "store.index_segments", "store.vector_parts", "store.vector_place",

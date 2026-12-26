@@ -841,8 +841,8 @@ def _codex_collection(path: Path, raw: dict[str, Any], name: str, *,
         raise ValueError(f"{where}: embed_select is one of {', '.join(EMBED_SELECT)} (07 §7.8), "
                          f"got {embed_select!r}")
     if embed_select == "smart":
-        from .embed_select import SMART_PLUGINS
-        if codex.plugin not in SMART_PLUGINS:
+        from .embed_select import ONE_TEXT, SMART_PLUGINS
+        if codex.plugin not in (*SMART_PLUGINS, *ONE_TEXT):
             raise ValueError(f"{where}: embed_select = \"smart\" groups Wikipedia's articles by "
                              f"their Wikidata item; {codex.plugin} has no such grouping")
     if share_kinds is not None:

@@ -176,6 +176,10 @@ def result_of(collection, ctx: dict[str, Any], hit: dict[str, Any], rank: int, *
         # 05 §5.3 (amended 2026-10-09): the work's other editions, grouped
         # under its one hit (app/ask/works.py)
         out["editions"] = hit["editions"]
+    if hit.get("issues"):
+        # 05 §5.3 (amended 2026-12-26): a periodical's issues, by date
+        # (app/ask/periodicals.py)
+        out["issues"] = hit["issues"]
     return out
 
 

@@ -71,6 +71,15 @@ class CorpusSource(Protocol):
     # the row's size
     def parse_size(self, row) -> int | None: ...
 
+    # optional, both or neither (*added 2026-12-26*): the title a document is an
+    # issue of, `{title, date, issue}`, or None where it stands alone — one
+    # issue of a title carries its text, so the plugin writes only the
+    # periodical's own words in an issue's sections (app/store/one_text.py; the
+    # plugin is named in `embed_select.ONE_TEXT`) — and the shelf the manifest
+    # keeps, from which the slicing scheme's hint reads the document's slice
+    def one_text_of(self, doc: CanonicalDoc) -> dict | None: ...
+    def shelf_of(self, doc: CanonicalDoc) -> str: ...
+
     # optional class attribute, for a validity axis whose base holds
     # ORIGINALS, not every version: a held amendment ends the text it
     # replaced (05 §5.1, chain rule 2; app/engines/validity.py). Kept in the manifest

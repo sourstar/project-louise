@@ -105,7 +105,28 @@ _SMALL = {"a", "ad", "al", "alla", "da", "dal", "dei", "degli", "del", "della", 
 def clean(text: str) -> str:
     """A stated text as a person reads it: the entities the origin escaped
     twice (`&amp;quot;`) read, spaces single."""
-    return re.sub(r"[ \t\n]+", " ", html.unescape(text)).strip()
+    return re.sub(r"[ \t\n]+", " ", _MARKS.sub("", html.unescape(text))).strip()
+
+
+#: the catalogue's non-sorting marks around an article (`\x98La \x9ccronaca`),
+#: as any other control character: nothing a person reads
+_MARKS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+#: a catalogue number of the national library service (SBN): three letters or
+#: digits naming the library network, seven digits — as `CFI0351259`,
+#: `info:sbn/TO00199690`, `IT\ICCU\CFI\0351259`, `IT.ICCU.CFI.0351259`
+_SBN = re.compile(r"(?:info:sbn/|IT[\\.]ICCU[\\.])?([A-Z][A-Z0-9]{2})[\\.]?([A-Z0-9]\d{6})", re.IGNORECASE)
+
+
+def periodical_id(catalogue_ids: list[str]) -> str | None:
+    """The number an issue's PERIODICAL has in the catalogue, which its issues
+    share: the SBN one, in one spelling. A library that also numbers each
+    issue (`EVA_004_F12345`, a viewer's address) states both. Where none is an
+    SBN number, the first that is no web address (Museo Galileo states each
+    volume's viewer page, then the periodical's own number), else the first."""
+    for i in catalogue_ids:
+        if m := _SBN.fullmatch(i):
+            return (m[1] + m[2]).upper()
+    return next((i for i in catalogue_ids if "://" not in i), catalogue_ids[0] if catalogue_ids else None)
 
 
 def stated(mag: dict[str, Any], pico: dict[str, Any], name: str) -> list[str]:
@@ -184,10 +205,13 @@ def part_of(level: str, title: str, catalogue_ids: list[str], mag: dict[str, Any
             pico: dict[str, Any]) -> list[dict[str, Any]]:
     """What the record belongs to: `{title, year, issue, id}` of each "'fa parte
     di:'" line; an issue belongs to its periodical, by the catalogue
-    identifier its issues share."""
+    number its issues share (`periodical_id`), its own year and number beside it."""
     out = []
     if level == "s" and title:
-        out.append({"title": title, "year": None, "issue": None, "id": catalogue_ids[0] if catalogue_ids else None})
+        year = next(iter(words(mag, "bib", "piece", "year")), None)
+        out.append({"title": title, "year": int(year) if year and year.isdecimal() else None,
+                    "issue": clean(next(iter(words(mag, "bib", "piece", "issue")), "")) or None,
+                    "id": periodical_id(catalogue_ids)})
     for line in stated(mag, pico, "relation"):
         m = _PART_OF.match(line)
         if m is None or not m[1].strip():

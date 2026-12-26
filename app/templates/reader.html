@@ -25,6 +25,14 @@
   {% if not doc.chunks %}
   <div class="note" style="margin-top:10px">Not indexed yet — no text to show.</div>
   {% endif %}
+  {# A PERIODICAL'S ISSUES (05 §5.3 `issues`): one year at a time, by date #}
+  {% if doc.issues %}
+  <div class="note reader-issues" style="margin:10px 0">
+    <div>This issue: {{ doc.issues.date or 'undated' }}{% if doc.issues.issue %}, {{ doc.issues.issue }}{% endif %} — one of {{ '{:,}'.format(doc.issues.count) }} held.</div>
+    <div>{% for y, n in doc.issues.years %}{% if y == doc.issues.year %}<b>{{ y or 'undated' }}</b>{% else %}<a href="/read/{{ collection }}/{{ book_id }}?year={{ y or 'none' }}">{{ y or 'undated' }}</a>{% endif %} ({{ n }}){% if not loop.last %} · {% endif %}{% endfor %}</div>
+    <div>{% for i in doc.issues.listed %}<a href="/read/{{ collection }}/{{ i.native_id }}">{{ i.date or 'undated' }}{% if i.issue %}, {{ i.issue }}{% endif %}</a>{% if not loop.last %} · {% endif %}{% endfor %}</div>
+  </div>
+  {% endif %}
   <div class="reader-body">
   {% set ns = namespace(chapter=None) %}
   {% for ch in doc.chunks %}

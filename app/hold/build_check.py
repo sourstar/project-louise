@@ -32,6 +32,8 @@ import heapq
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from app.store import one_text
+
 PASS, FAIL, INCONCLUSIVE = "pass", "fail", "inconclusive"
 #: how many offending rows a verdict names (the rest are counted)
 NAMED = 10
@@ -83,7 +85,9 @@ def check_units(con, plugin, collection=None) -> Verdict:
 
 #: a document indexed, in scope, not in error, holding no chunk
 CHUNKLESS_SQL = ("SELECT d.uid FROM documents d WHERE d.fts_done=1 AND d.in_scope=1 AND d.error IS NULL "
-                 "AND COALESCE(d.chunks, 0)=0")
+                 "AND COALESCE(d.chunks, 0)=0 "
+                 # an issue whose title's text another issue carries says why itself
+                 f"AND NOT {one_text.HELD_BACK}")
 
 
 def check_chunkless(con, plugin, collection=None) -> Verdict:

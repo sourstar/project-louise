@@ -998,6 +998,11 @@ def _one(kind: str, collection, row: dict):
         # the GIL while this pool sat idle (app/engines/entities.py `entity_ids_of`)
         from . import entities
         from .. import refs
+        from ..store import one_text
+        if one_text.held_back(row.get("work")):
+            # an issue whose title's text another issue carries: no word of it
+            # is indexed, and what the index held of it is deleted
+            return {"chunks": [], "names": None, "entities": []}
         if kind == "fts+names":
             from ..store import fts
             doc = plugin_io.canonical_doc(plugin, row)

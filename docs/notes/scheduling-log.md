@@ -4757,3 +4757,18 @@ Not the card's 34 % idle.
 
 **AFTER.** To be completed on the node: wikipedia-nemo's rounds (documents, chunks) in the redirect stretch, and
 its producer's py-spy.
+
+## 2026-12-26 — one text per periodical title, a pass after the whole scan (one_text_pass)
+
+**What runs when.** Nothing new in the round but `one_text_pass.ready`: control rows by key and, while a title
+waits, one indexed probe for a pending parse. The pass runs on the scan's thread, after `slice_scope.apply`, where
+Wikipedia's selection runs; once more when the parse has emptied. Collections of other plugins return at the first line.
+
+**Measured** on a made manifest of 1.5M documents, 1.2M of them issues of 60,001 titles: `ready` 0.015 ms, the probe
+0.004 ms, the first pass 13.8 s (60,001 rows moved), a pass with nothing to move 7.4 s, the index
+on `work` 1.2 s to build, once.
+
+**A plan caught by the table.** `ISSUES_SQL` was answered by `idx_documents_live` with a sort: the scope's
+equality looked better than the title's range. `+in_scope`, `+error` leave it one index (app/manifest_queries.toml).
+
+**AFTER.** To be completed on the node, when the collection is created.

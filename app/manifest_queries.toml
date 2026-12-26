@@ -516,3 +516,75 @@ runs = "round"
 cost = "work"
 fill = { marks = 500 }
 params = ["$uids"]
+
+# ── one text per periodical title (app/engines/one_text_pass.py, app/ask/periodicals.py) ───
+[[query]]
+sql = "store.one_text:PENDING_SQL"
+runs = "round"
+cost = "work"
+params = ["$retries"]
+
+[[query]]
+sql = "store.one_text:WORKS_BY_UIDS"
+runs = "round"
+cost = "work"
+fill = { marks = 500 }
+params = ["$uids"]
+
+[[query]]
+sql = "store.one_text:WORKS_BY_NATIVE"
+runs = "page"
+cost = "work"
+fill = { marks = 500 }
+params = ["$source", "$rowids"]
+
+[[query]]
+sql = "store.one_text:ISSUES_SQL"
+runs = "page"
+cost = "work"
+params = ['{"title":"T0000001",', '{"title":"T0000001"-', -1]
+
+[[query]]
+sql = "store.one_text:COUNT_SQL"
+runs = "page"
+cost = "work"
+params = ['{"title":"T0000001",', '{"title":"T0000001"-']
+
+[[query]]
+sql = "store.one_text:CARRIER_SQL"
+runs = "page"
+cost = "work"
+params = ['{"title":"T0000001",', '{"title":"T0000001"-']
+
+[[query]]
+sql = "store.one_text:WALK_SQL"
+runs = "pass"
+cost = "corpus"
+params = ['{"title":', 0, 20000]
+why = "every title's rows, in the index's order"
+
+[[query]]
+sql = "store.one_text:MOVE_SQL"
+runs = "pass"
+cost = "work"
+fill = { fts = ", fts_done=0" }
+params = ["x", -1, 0, "$rowid", "x"]
+
+[[query]]
+sql = "store.one_text:CATALOG_SQL"
+runs = "pass"
+cost = "work"
+fill = { marks = 500 }
+params = ["$rowids"]
+
+[[query]]
+sql = "store.one_text:SLICE_WALK_SQL"
+runs = "pass"
+cost = "window"
+params = ["$lo", "$hi"]
+
+[[query]]
+sql = "store.one_text:SLICE_SQL"
+runs = "pass"
+cost = "work"
+params = [0, "$rowid", -1]

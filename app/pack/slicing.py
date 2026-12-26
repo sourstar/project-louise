@@ -518,7 +518,9 @@ SCHEMES["internetculturale"] = SliceScheme(
               "kind": {"field": "extra", "rule": "the catalogue card's kind: periodicals, articles, books, images, "
                                                  "maps, manuscripts, sheet-music, sound or not-stated"},
               "parts": content_parts(5_000)},
-    slice_of=internetculturale_slice)
+    slice_of=internetculturale_slice,
+    # the kind the parse wrote on the row (the plugin's `shelf_of`); none before it
+    hint_of=lambda row, context=None: f"kind={row['bookshelves']}" if row["rdf_done"] and row["bookshelves"] else None)
 
 
 def _single_hint(row, context=None) -> str:

@@ -240,7 +240,14 @@ def manifest(root: Path, name: str, *, done: int, errors: int, work: int, waitin
     for stage in (dict(rdf_done=0, fts_done=0, embed_done=0), dict(fts_done=0, embed_done=0),
                   dict(embed_done=0, embed_version=0)):
         add(work, **stage)
+    # the first of them are issues of periodicals, ten a title (app/store/one_text.py)
+    # — the index on the word is the pass's, made on a manifest that has titles
+    from app.store import one_text
+    con.execute(one_text.INDEX)
     con.executemany(f"INSERT INTO documents({','.join(_COLUMNS)}) VALUES({','.join('?' * len(_COLUMNS))})", rows)
+    con.executemany("UPDATE documents SET work=? WHERE rowid=?",
+                    [(one_text.value(f"T{k // 10:07d}", f"1900-01-{k % 10 + 1:02d}", None, text=k % 10 == 0), k + 1)
+                     for k in range(done)])
     con.executemany("INSERT OR REPLACE INTO embed_queue(uid,priority,ts) VALUES(?,?,0)",
                     [(f"u{k:08d}", 100) for k in range(5)])
     # the relations a question's walk joins to the documents (made where they

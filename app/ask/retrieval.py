@@ -1203,6 +1203,11 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
     if book_ids is not None and not book_ids:
         return {"catalog": [], "merged": [], "translations": plan.translations,
                 "timings": timings, "scope": scope, "vector_leg": vector_leg, "filtered": 0}
+    # a periodical's issue admitted is found by its title's text, which another
+    # issue may carry (app/ask/periodicals.py); every other collection as given
+    from . import periodicals
+    filtered = len(book_ids) if book_ids is not None else None
+    book_ids = periodicals.with_carriers(con, collection, book_ids)
     # the restriction reaches a leg only when there is one: an unfiltered
     # search calls the legs exactly as before
     restrict = {"book_ids": sorted(book_ids)} if book_ids else {}
@@ -1452,7 +1457,7 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
     return {"catalog": catalog_hits[:CATALOG_PROMPT], "merged": merged, "translations": plan.translations,
             "timings": timings, "scope": scope, "vector_leg": vector_leg,
             "catalog_leg": catalog_why, "text_leg": text_why,
-            "filtered": len(book_ids) if book_ids is not None else None,
+            "filtered": filtered,
             "kind_applied": kind_applied, "kind_by": kind_by, "left_out": left_out}
 
 
@@ -1503,7 +1508,8 @@ SOURCE_GENRE = {
 }
 
 
-def _attach_metadata_and_enqueue(con, collection, hits: list[dict]) -> None:
+def _attach_metadata_and_enqueue(con, collection, hits: list[dict], query: str = "",
+                                 among: set[int] | None = None) -> None:
     """Attaches title/authors/lang to each hit and, in 'lazy' embed_mode,
     queues the hit documents not yet embedded. Shared by search() and
     federated_search()'s post-fuse step."""
@@ -1542,6 +1548,9 @@ def _attach_metadata_and_enqueue(con, collection, hits: list[dict]) -> None:
         h.pop("rrf", None)
         h.pop(MATCHED, None)        # the search's own bookkeeping, never a field
         h.pop(HEAD, None)
+    # a periodical's one hit says which issues it stands for (05 §5.3 `issues`)
+    from . import periodicals
+    periodicals.attach(con, collection, hits, query, among)
     # the original publication year, from the record (operator, 2026-11-16)
     from . import works
     works.attach_first_published(collection, hits)
@@ -1761,6 +1770,13 @@ def _one_hit_per_work(hits: list[dict], collection, plan: LanguagePlan,
     2026-10-19). `timings`: told what the grouping was made of
     (`works.one_hit_per_work`)."""
     from . import works
+    from ..store import db as db_mod
+    from . import periodicals
+    if periodicals.grouped(collection) and (rcon := db_mod.read_only_connect(collection)) is not None:
+        try:
+            hits = periodicals.one_hit_per_title(rcon, collection, hits)
+        finally:
+            rcon.close()
     return works.one_hit_per_work(hits, collection,
                                   works.preference(show_in, plan.query_lang),
                                   annotations=annotations, plan=plan, limit=limit, timings=timings)
@@ -1881,7 +1897,7 @@ def search(con, query: str, k: int = 12, mode: str = "hybrid",
     # This one WRITES (the lazy-embed queue): a search nobody is waiting for
     # enqueues nothing.
     cancel.checkpoint()
-    _attach_metadata_and_enqueue(con, collection, final)
+    _attach_metadata_and_enqueue(con, collection, final, query, book_ids)
     # read around by what the work IS (operator, 2026-12-16: both kinds by
     # default), and every one of the first three under a literature search
     around = [h for h in final[:AROUND_HITS]
@@ -2359,7 +2375,8 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
     for name, hits in by_collection.items():
         collection = collection_by_name[name]
         con = cancel.watch(db.connect(collection))
-        _attach_metadata_and_enqueue(con, collection, hits)
+        _attach_metadata_and_enqueue(con, collection, hits, query,
+                                     book_ids_for(collection) if book_ids_for else None)
         mine = [h for h in hits if id(h) in first
                 and (literature or (h.get("work") or {}).get("kind") == LITERARY_WORK)]
         if mine:

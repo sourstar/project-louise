@@ -19,6 +19,7 @@ sister also holds must appear here, either SHARED or OWN with its reason.
 | Files cache, derived packs | `derived.place`/`tag` and `plate_cache.place`, keyed on the resolved origin | `derived.tag` |
 | Text index | `text_index.copy_marks` (2026-11-10) | `same_record` under the share's identity |
 | The parse (rdf) | `text_index.copies_parse`, `worker_rdf.copy_round` (2026-12-20) | the same |
+| Which issue carries a title's text (`one_text_pass`, 2026-12-26) | with the parse copy: the row's `work` carries the choice; a choice made on her own is the same function of the same records | the same |
 | A step-sister's gate | `read_run.adopt_sister_gate` | its method |
 
 ## Still done twice: work (CPU, I/O)
