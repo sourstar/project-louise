@@ -13,6 +13,7 @@ from app.store import fetch_identity
 
 from ..plugins.base import LicenseClass
 from . import cellar, git, louvre, met
+from .oai_pmh import OaiHarvest
 from .spec import (AcquisitionSpec, ChecksumSource, DeltaSpec, Endpoint, Filter, RateLimit,
                    RemoteFile, Transport)
 
@@ -892,11 +893,61 @@ GIT_SPEC = AcquisitionSpec(
 )
 
 
+# ---- Internet Culturale (docs/notes/internetculturale-collection.md) ----
+
+#: ICCU's OAI-PMH repository: every record of the portal, in both of its
+#: formats (operator, 2026-12-26: "Harvest both formats"). MEASURED that day:
+#: 1,278,645 records, 100 a page, so 12,787 pages a format; the resumption
+#: token states its offset, and offsets up to the last page answered. The
+#: token's third field is the set, "." for all of them
+INTERNETCULTURALE_OAI = OaiHarvest(
+    prefixes=("mag", "pico"),
+    token_form="{from_}!9999-12-31T23:59:59Z!.!{offset}!{prefix}",
+    since_always="0001-01-01T00:00:00Z")
+
+INTERNETCULTURALE_SPEC = AcquisitionSpec(
+    source_id="internetculturale",
+    transport=Transport.HTTPS,
+    endpoints=(Endpoint(transport=Transport.HTTPS,
+                        url="https://www.internetculturale.it/metaoaicat/OAIHandler", max_conns=3),),
+    inventory=INTERNETCULTURALE_OAI,
+    unit_fetcher=INTERNETCULTURALE_OAI,
+    layout="container-files",
+    filters=("oai/*",),
+    checksums=ChecksumSource(kind="none"),        # none published
+    delta=DeltaSpec(mode="full-resync"),
+    # ICCU STATES NO RATE (robots.txt: no Crawl-delay; `/metaoaicat` not
+    # barred). Three at once is what was measured to answer (24 pages in 42 s)
+    etiquette=RateLimit(max_conns=3, refusal_statuses=(403, 429), refusal_cool_s=1800.0,
+                        refusal_backoff_base_s=10.0, refusal_backoff_cap_s=300.0),
+    profiles={
+        # the first ten pages of each format; a harvest of these alone is
+        # never complete, and its pages are the full harvest's own
+        "demo": Filter(include=("oai/*/*/00000???.xml.gz",), exclude=("oai/*/*/*/*",)),
+        "full": Filter(),
+    },
+    profile_labels={
+        "demo": "the first 1,000 records of the portal, in both of its formats (~20 MB, measured)",
+        "full": "every record of the portal, 1.28 million, in both of its formats (~2 GB on disk, "
+                "estimated from 24 pages; ~26 GB as the origin writes them)",
+    },
+    # ESTIMATED from 12 pages of each format (2026-12-26): 117,266 B a `mag`
+    # page and 14,114 B a `pico` one once compressed, x 12,787 = 1.68 GB, and
+    # ~0.4 GB of ledger. To be replaced by the first full pass's count
+    estimated_bytes={"demo": 20_000_000, "full": 2_100_000_000},
+    # YELLOW: BY-NC-SA 3.0 IT, non-commercial (operator, 2026-12-26), stricter
+    # than the CC0 the origin gives its metadata; TERMS.txt carries both texts
+    license_class=LicenseClass.YELLOW,
+    terms_text_path=Path(__file__).parent.parent / "plugins" / "internetculturale" / "TERMS.txt",
+)
+
+
 ACQUIRE_REGISTRY: dict[str, AcquisitionSpec] = {
     "embedded": EMBEDDED_SPEC,
     "eurlex": EURLEX_SPEC,
     "git": GIT_SPEC,
     "gutenberg": GUTENBERG_SPEC,
+    "internetculturale": INTERNETCULTURALE_SPEC,
     "legi": LEGI_SPEC,
     "louvre": LOUVRE_SPEC,
     "met": MET_SPEC,

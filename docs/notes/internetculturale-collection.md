@@ -78,51 +78,58 @@ still say CC0, and anyone may harvest the same records from ICCU under that. It
 is the origin's own licence for the scans and OCR (§8), so adding them later
 changes nothing here.
 
-## 4. Acquisition: the OAI-PMH transport
+## 4. Acquisition: the OAI-PMH harvest (built 2026-12-26)
 
-The transport `arxiv-collection.md` §8.1 designed and nobody built, made
-general so that both sources use it. OAI-PMH is the standard; nothing is
-invented (`app/acquire/spec.py` names it as "not adopted").
+`app/acquire/oai_pmh.py`, its ledger `app/acquire/oai_ledger.py`, the spec in
+`app/acquire/specs.py`, tests in `tests/acquire/test_oai_pmh.py`. OAI-PMH is the
+standard; nothing is invented.
 
-- **`app/acquire/transport_oai.py`**, `Transport.OAI_PMH`, with its row in
-  `app/layout.toml`. Base URL, prefixes and sets come from the spec.
-- **The unit is a page** (invariant 2), written verbatim, zstd-compressed, by
-  temporary file and rename: `oai/<prefix>/<harvest>/<offset>.xml.zst`. A stop
-  finishes the page. What is on disk is the resume state.
-- **A page is accepted only if** it is well-formed, ends its `OAI-PMH` element,
-  carries no `<error>`, and has 100 records or is the last. A reset or a 5xx is
-  retried with `backoff.py`, then deferred.
-- **Offsets make it parallel here**: the pages divide among 3 connections. That
-  relies on this server's token syntax, so it is a declared option of the spec
-  (`token_form`); a source without it follows tokens one at a time.
-- **The denominator** is `completeListSize`, recorded per pass and format.
-- **Offsets shift if the origin changes mid-harvest**, which would skip records
-  silently. So a pass is complete only when, for each format, the count is the
-  same at both ends, the distinct ids equal it, and both formats hold the same
-  ids. Otherwise a `ListIdentifiers` walk finds the missing ids and `GetRecord`
-  fetches those alone.
-- **Budget and identity**: every byte through `acquire_bytes` (invariant 5);
-  the User-Agent from `fetch_identity`. The portal's robots.txt does not bar
-  `/metaoaicat`; it does bar `/jmms/`, `getFile.php` and `getImage.php`, which
-  are never asked.
-- **The acknowledgement comes first**: nothing moves before it (invariant 9).
+**Not a transport of its own.** The first design had `Transport.OAI_PMH`. The
+Codex's `transport` is a closed list (09 §9.17), so that would have changed the
+wire format. It is an `Inventory` and a `UnitFetcher` over HTTPS, as NeuRIS, the
+Met and the Louvre are, and no format changes. arXiv can use the same class once
+its token is known to state an offset; following tokens one at a time is not built.
 
-**Cost, estimated from the sample:**
+- **The unit is a page** (invariant 2), the origin's bytes, gzip-compressed, by
+  temporary file and rename: `oai/<run>/<prefix>/<offset>.xml.gz`. What is on
+  disk is the resume state. (gzip, not zstd as first designed: zstd would be a new
+  dependency.)
+- **A page is landed only if** it is whole and well-formed, carries no `<error>`,
+  starts at the offset asked, goes on with the token expected, and has 100 records
+  or is the last. A drop, a 5xx or an answer cut short is retried by `backoff.py`,
+  then deferred with no error written; a 403 or 429 cools the origin down.
+- **Three pages at once**, by offset: this server's token states it (`token_form`).
+- **A run is complete only when the records held are as many as the origin lists
+  now, in each format** (`oai/<run>/complete.json`, written last). The list is
+  ordered by datestamp, so a record ICCU edits meanwhile moves to its end and
+  another falls between two pages. Before the count, what changed since the run
+  began is asked for. If the counts still differ, the whole identifier list is
+  walked and each missing record is asked for by `GetRecord`. If they differ even
+  then, the run stays open and says so.
+- **Updates**: weekly, `from=` a day before the last pass, both formats. Nothing had
+  changed between 1 and 26 December 2026.
+- **Deletions** are not announced (`deletedRecord=no`). An update that ends with more
+  held than listed is complete; a walk looks for them every 30 days, and a record is
+  marked gone only when `GetRecord` says `idDoesNotExist`. Its file stays.
+- **Budget, identity, licence**: every byte through `acquire_bytes`; the User-Agent
+  from the one client; nothing asked before the acknowledgement.
 
-| | `mag` | `pico` | both |
-|---|---|---|---|
-| requests | 12,787 | 12,787 | 25,574 |
-| raw XML | ~22 GB | ~3.7 GB | ~26 GB |
-| time at 3 connections | | | ~12 h |
+**Before the collection exists** (its Codex fixes the fields for its life, §5, so
+they are decided on the whole harvest):
 
-On disk, compressed, a tenth to a fifth of that: the server's gzip gave 8.5 %
-on one `mag` page and 9 % on one `pico` page.
+    python3 -m tools.harvest_origin internetculturale DIR            # prints the terms to acknowledge
+    python3 -m tools.harvest_origin internetculturale DIR --ack SHA  # harvests; run again to go on
 
-**Updates.** Weekly, `ListRecords from=<the last pass's start>` in both formats.
-Datestamps are often re-stamps, not changes, so a record is re-issued only when
-its bytes differ. Deletions need a whole `ListIdentifiers` walk (12,787
-requests, ~2 s each), monthly; an id gone from two walks running becomes a
-tombstone, so one bad walk removes nothing.
+`DIR/corpus` is then the collection's corpus: its first pass adopts the pages.
+
+**Cost, estimated:** 25,574 page requests; ~26 GB of XML, ~1.7 GB on disk with
+~0.4 GB of ledger (from 12 pages of each format).
+
+**Measured 2026-12-26** from a cloud container, 3 connections: 60 pages drawn over
+the whole archive in 31 s, 0.52 s a page, which would be ~4 h for all of them (the
+24 pages of the first probe: 1.75 s a page, ~12 h). The first 1,000 records, the
+oldest, are slower: 19 of their 20 pages took ~100 s. That pass was stopped and the
+next one resumed it. The node's own speed is still to be measured.
 
 ## 5. The record
 
@@ -210,11 +217,9 @@ harvest is needed.
 ## 9. Build order
 
 1. From the node: ICCU's open-data page, and the harvest's speed on 50 pages.
-2. `transport_oai.py`. Tests: resume after page k; a truncated page refused; an
-   `<error>` page refused; a count that moves mid-pass; a missing id repaired;
-   no byte without the budget; nothing before the acknowledgement.
-3. `app/plugins/internetculturale/`: `source.py`, `oai.py`, `pairing.py`,
-   `terms.py`, `TERMS.txt`. Fixtures are real records: a manuscript, a
+2. **Done 2026-12-26**: the harvester and the terms (§4).
+3. `app/plugins/internetculturale/`: `source.py`, `oai.py`, `pairing.py`
+   (`terms.py` and `TERMS.txt` are in). Fixtures are real records: a manuscript, a
    newspaper issue with OCR, a sound recording with private access, an IIIF
    object, the record with two datestamps, the one with no title. A coverage
    test: every field of both formats reaches the record.

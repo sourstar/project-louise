@@ -55,9 +55,10 @@ class Inventory(Protocol):
         logged by the engine as events after the listing, with the
         collection's name.
 
-    THE STANDARD, NOT ADOPTED: OAI-PMH's ListIdentifiers is the standard
-    harvesting verb for repositories, and ResourceSync (ANSI/NISO Z39.99)
-    for web resources; none of the three origins speaks either."""
+    THE STANDARDS: OAI-PMH for repositories, adopted for the origin that
+    speaks it (app/acquire/oai_pmh.py, 2026-12-26: Internet Culturale);
+    ResourceSync (ANSI/NISO Z39.99) for web resources, not adopted: none of
+    the origins speaks it."""
 
     def list(self, endpoint: "Endpoint", spec: "AcquisitionSpec",
              profile_filter: "Filter") -> Iterable[RemoteFile]: ...

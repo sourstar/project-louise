@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8" ?><?xml-stylesheet type="text/xsl" href="/metaoaicat/oai2.xsl"?><OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.openarchives.org/OAI/2.0/ http://www.openarchives.org/OAI/2.0/OAI-PMH.xsd"><responseDate>2026-12-26T07:23:27Z</responseDate><request verb="ListRecords" resumptionToken="0001-01-01T00:00:00Z!9999-12-31T23:59:59Z!.!0!mag">http://www.internetculturale.it/metaoaicat</request><ListRecords>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:teca.bmlonline.it:21:XXXX:Plutei:IT%3AFI0100_Plutei_01.26_0003</identifier><datestamp>2010-12-13T16:42:27Z</datestamp><setSpec>biblioteca_medicea_laurenziana_-_firenze</setSpec></header><metadata>
+<mag:metadigit xmlns:mag="http://www.iccu.sbn.it/metaAG1.pdf" xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:audio="http://www.dds.it/MAG/pdfs/AudioDataDict.pdf" xmlns:video="http://www.dds.it/MAG/pdfs/VideoDataDict.pdf" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf http://www.iccu.sbn.it/directories/metadigit201/metadigit.xsd">
+  <mag:gen creation="2009-11-12T12:47:43" last_update="2010-12-13T17:16:16">
+    <mag:stprog>www.bml.firenze.sbn.it/plutei</mag:stprog>
+    <mag:collection>Plutei</mag:collection>
+    <mag:agency>Biblioteca Medicea Laurenziana - Firenze - IT-FI0100</mag:agency>
+    <mag:access_rights>1</mag:access_rights>
+    <mag:completeness>0</mag:completeness>
+  </mag:gen>
+  <mag:bib level="a">
+    <dc:identifier>IT:FI0100_Plutei_01.26_0003</dc:identifier>
+    <dc:title>III. Liber sententiarum</dc:title>
+    <dc:title>III. Sepher ammaamaroth</dc:title>
+    <dc:title></dc:title>
+    <dc:creator>s.a.</dc:creator>
+    <dc:creator>s.a.</dc:creator>
+    <dc:date>1401-1500</dc:date>
+    <dc:type>testo manoscritto</dc:type>
+    <mag:holdings>
+      <mag:library>Biblioteca Medicea Laurenziana - Firenze - IT-FI0100</mag:library>
+      <mag:shelfmark>Plut.01.26</mag:shelfmark>
+    </mag:holdings>
+  </mag:bib>
+  <mag:stru>
+    <mag:sequence_number>1</mag:sequence_number>
+    <mag:element>
+      <dc:identifier>IT:FI0100_Plutei_01.26</dc:identifier>
+      <mag:resource>img</mag:resource>
+      <mag:start sequence_number="1"/>
+      <mag:stop sequence_number="480"/>
+    </mag:element>
+  </mag:stru>
+</mag:metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:teca.bmlonline.it:21:XXXX:Plutei:IT%3AFI0100_Plutei_01.26_0019</identifier><datestamp>2010-12-13T16:42:27Z</datestamp><setSpec>biblioteca_medicea_laurenziana_-_firenze</setSpec></header><metadata>
+<mag:metadigit xmlns:mag="http://www.iccu.sbn.it/metaAG1.pdf" xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:audio="http://www.dds.it/MAG/pdfs/AudioDataDict.pdf" xmlns:video="http://www.dds.it/MAG/pdfs/VideoDataDict.pdf" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf http://www.iccu.sbn.it/directories/metadigit201/metadigit.xsd">
+  <mag:gen creation="2009-11-12T12:47:44" last_update="2010-12-13T17:16:19">
+    <mag:stprog>www.bml.firenze.sbn.it/plutei</mag:stprog>
+    <mag:collection>Plutei</mag:collection>
+    <mag:agency>Biblioteca Medicea Laurenziana - Firenze - IT-FI0100</mag:agency>
+    <mag:access_rights>1</mag:access_rights>
+    <mag:completeness>0</mag:completeness>
+  </mag:gen>
+  <mag:bib level="a">
+    <dc:identifier>IT:FI0100_Plutei_01.26_0019</dc:identifier>
+    <dc:title>XX. Tractatus rhetoricae et logicae</dc:title>
+    <dc:title></dc:title>
+    <dc:title></dc:title>
+    <dc:creator>Anonymo</dc:creator>
+    <dc:creator>Anonymus</dc:creator>
+    <dc:date>1401-1500</dc:date>
+    <dc:type>testo manoscritto</dc:type>
+    <mag:holdings>
+      <mag:library>Biblioteca Medicea Laurenziana - Firenze - IT-FI0100</mag:library>
+      <mag:shelfmark>Plut.01.26</mag:shelfmark>
+    </mag:holdings>
+  </mag:bib>
+  <mag:stru>
+    <mag:sequence_number>1</mag:sequence_number>
+    <mag:element>
+      <dc:identifier>IT:FI0100_Plutei_01.26</dc:identifier>
+      <mag:resource>img</mag:resource>
+      <mag:start sequence_number="1"/>
+      <mag:stop sequence_number="480"/>
+    </mag:element>
+  </mag:stru>
+</mag:metadigit>
+</metadata></record>
+<resumptionToken expirationDate="2026-12-26T08:23:28Z" completeListSize="1278645" cursor="0">0001-01-01T00:00:00Z!9999-12-31T23:59:59Z!.!100!mag</resumptionToken></ListRecords></OAI-PMH>
