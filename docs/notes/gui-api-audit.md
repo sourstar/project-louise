@@ -143,8 +143,9 @@ After an action the Library reloads the whole page (26 reloads in
    needed" and offered nothing, has the button too. tests/test_library_ack.py.
 2. **Dead:** `/admin/library/new/create` (always 410) and
    `/admin/library/new/preview`: no page calls either.
-3. **`/ask/query`** (HTML): the page uses the relay instead; four scripts in
-   `tools/measure/` still name it.
+3. **`/ask/query`** (HTML): the page uses the relay instead, and no script in
+   `tools/` or `deploy/` calls it (corrected 2026-12-26: this said four did;
+   they name modules such as `app/ask/query_trace.py`).
 4. **Default collection only, and called by no page:** `/api/status`,
    `/api/stats`, `/api/events`, `/api/scope`, `/api/discover`, `/api/reset`,
    `/api/books…`. Relics of one collection per node. Whether something on the
@@ -154,7 +155,9 @@ After an action the Library reloads the whole page (26 reloads in
 
 ## 5. The order this gives
 
-1. Amend 07 §7.4 (and 05 for the search options and the `history` rename).
+1. Amend 07 §7.4: DRAFTED 2026-12-26,
+   [public-api-amendment.md](public-api-amendment.md); then 05, for the search
+   options and the `history` rename.
 2. MOVE and FORM: the routes get their `/api` names. The old names answer
    too until the old GUI goes, so today's pages keep working.
 3. DATA, a page at a time, each from the functions its page calls now:
