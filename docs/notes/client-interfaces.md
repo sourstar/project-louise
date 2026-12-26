@@ -271,9 +271,13 @@ and the compass value".
   wikidata's reach ~173 MB); stopped, it goes on from the parts already read; its
   time and peak are logged at its end. `python -m tools.measure.place_index_build
   wikidata` builds the index; the worker builds none by itself until
-  `[node] build_place_index = true` (platform.toml), which waits for the
-  measurement on the node. NOT MEASURED: the time to build the index from wikidata's records, its
-  size, and how well the chat model rewrites "here", which its instructions do not
+  `[node] build_place_index = true` (platform.toml), which is the operator's
+  to turn on. MEASURED on the node (München, 2026-12-26, 05a359c1 over the image
+  of 0a8d577, a container of 6 GiB and 4 CPUs): 7,346,404 places from 4,027
+  parts, 1.93 GB (1,930,006,528 bytes); ~12.4 min a snapshot, in two runs: ~10
+  min 37 s reading (in the first, which ended in the memory failure 05a359c1
+  mends) and 109 s writing; 395 MiB at most in one process, under the 1 GiB.
+  NOT MEASURED: how well the chat model rewrites "here", which its instructions do not
   name; to be read on the node.
 - **The guide, first step** (operator, 2026-12-26: "start the guide while we
   wait"; `src/guide.ts`). "Guide me": as the reader moves, it tells aloud of the

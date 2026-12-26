@@ -631,7 +631,8 @@ class PlatformConfig:
     codex_only: bool = False
     # [node] build_place_index — whether the WORKER builds a place index
     # (app/hold/place_index.py), a pass over all of a collection's records;
-    # off until its cost is measured on a node (architecture, 2026-12-26). One
+    # off until the operator turns it on: ~12.4 min a snapshot of wikidata, 395
+    # MiB a process, 1.93 GB (docs/notes/client-interfaces.md §9). One
     # that is built, by the worker or by hand, is used either way
     build_place_index: bool = False
     # [node] quarantine — "report" or "enforce" (03 §3.6; migration plan, step
