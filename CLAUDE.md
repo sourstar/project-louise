@@ -89,6 +89,22 @@ server address, a protocol, a model name or a Codex field is a defect.
   `llama-amd-rx-9060-xt`, `tools/vega_repro_check.py`), measure the
   DEPLOYED flags and env, check that a doc's number was counted rather
   than inferred, and watch free space — measurement is a writer.
+- **TESTING A CHANGE — THE RELEVANT TESTS ONLY, IN EVERY SESSION, NEVER
+  THE FULL SUITE BY HABIT** (operator, 2026-12-01, to München: "only the
+  relevant tests are run before deployment"; 2026-12-26, after the
+  architecture session ran four full suites for one day's deploys, about
+  five hours: "make the rule such that this massive fuckup does not repeat
+  again ever"). The tests a change and a GREEN rest on are the list
+  `python -m tools.relevant_tests --base <live sha> --out <file>` writes,
+  run as its docstring says; a GREEN names its base and how many files it
+  ran. The full suite runs only where that tool says it is due, or after a
+  deploy failed in an area the list left out, and then the tool's rule
+  that left the area out is fixed. Where the tool calls for the full suite
+  for a change narrower than its rule, the rule is narrowed in the tool,
+  with its test, before the run (2026-12-26: the Dockerfile, read stage by
+  stage). "Safer", "it only takes an hour", "the last one was green" are
+  not reasons: an unneeded full suite is a defect that costs the operator
+  hours.
 - **ADDING A MODULE OR AN IMPORT — `app/layout.toml` FIRST** (operator,
   2026-12-18: "D plus import-linter"; docs/07 §7.4,
   docs/notes/architecture-layout.md). Every module under app/ has one row,

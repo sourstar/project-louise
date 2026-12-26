@@ -58,8 +58,22 @@ when:
      check's test out, and ac9337aa's deploy stopped at staging).
 
 And the FULL SUITE where a change moves every test's ground: the root
-conftest.py, requirements*.txt, constraints.txt, the Dockerfile, the pytest
-configuration.
+conftest.py, requirements*.txt, constraints.txt, the pytest configuration,
+and the Dockerfile where the change reaches what the images are built on.
+
+THE DOCKERFILE IS READ STAGE BY STAGE (operator, 2026-12-26: "make the rule
+such that this massive fuckup does not repeat again ever", after the web
+interface's stage, built apart and copied into the images, made the whole
+suite the gate of a deploy). A change is NARROW when every instruction it
+adds, removes or alters is in a stage that no stage is built FROM and that
+some stage copies from (`COPY --from=<it>`) into a path of its own, or is
+such a COPY itself: what reaches the images is then the copied path, and the
+tests that name a copied path are picked (with those that name the Dockerfile, rule 4). Anything else
+— the global ARGs, a stage another is built FROM, a stage copied into the
+root (`native`, whose modules lie beside the sources), a stage nothing copies
+from (a target: runtime, dev), any other instruction of a target — moves
+every test's ground: the full suite. Comments and blank lines move nothing.
+Where the diff is not known (`--files`), the full suite.
 
 It prints each test with the rule that picked it, and each changed file no
 rule covered — so a failure in an untested area can be traced to the rule
@@ -133,6 +147,123 @@ class Selection:
             reasons.append(why)
 
 
+# ---- the Dockerfile, stage by stage ----------------------------------------------
+
+DOCKERFILE = "Dockerfile"
+_FROM = re.compile(r"^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*$", re.I)
+_COPY_FROM = re.compile(r"^COPY\s+(?:--\S+\s+)*--from=(\S+)(?:\s+--\S+)*\s+(.+)$", re.I)
+
+
+def _instructions(text: str) -> list[str]:
+    """The Dockerfile's instructions, continuation lines joined, comments and
+    blank lines left out, spaces folded."""
+    out: list[str] = []
+    cur = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not cur and (not line or line.startswith("#")):
+            continue
+        if cur and line.startswith("#"):
+            continue                          # a comment inside a continued instruction
+        cur = f"{cur} {line}" if cur else line
+        if cur.endswith("\\"):
+            cur = cur[:-1].rstrip()
+            continue
+        out.append(" ".join(cur.split()))
+        cur = ""
+    if cur:
+        out.append(" ".join(cur.split()))
+    return out
+
+
+def _stages(text: str) -> tuple[list[str], dict[str, tuple[str, list[str]]]] | None:
+    """(the global instructions before the first FROM, {stage: (what it is
+    built FROM, its instructions)}); a stage with no name is named by its
+    index, as Docker does. None: not read."""
+    head: list[str] = []
+    stages: dict[str, tuple[str, list[str]]] = {}
+    current: str | None = None
+    for ins in _instructions(text):
+        m = _FROM.match(ins)
+        if m:
+            current = m[2] or str(len(stages))
+            if current in stages:
+                return None
+            stages[current] = (m[1], [])
+        elif ins.upper().startswith("FROM"):
+            return None
+        elif current is None:
+            head.append(ins)
+        else:
+            stages[current][1].append(ins)
+    return head, stages
+
+
+def _copies_from(stages: dict[str, tuple[str, list[str]]]) -> dict[str, list[tuple[str, str]]]:
+    """{stage: [(the stage copying from it, the instruction)]}."""
+    out: dict[str, list[tuple[str, str]]] = {}
+    for name, (_parent, body) in stages.items():
+        for ins in body:
+            m = _COPY_FROM.match(ins)
+            if m:
+                out.setdefault(m[1], []).append((name, ins))
+    return out
+
+
+def _dest(copy: str) -> str:
+    """A COPY's destination, as a path of the tree (`./app/static/gui` → `app/static/gui`)."""
+    m = _COPY_FROM.match(copy)
+    words = m[2].split() if m else []
+    d = words[-1] if words else ""
+    return d[2:].rstrip("/") if d.startswith("./") else d.rstrip("/")
+
+
+def dockerfile_reach(before: str, after: str) -> tuple[set[str], str | None]:
+    """What a Dockerfile change reaches (the module's docstring): (the copied
+    paths a test must name, None) where the change is narrow, (set(), why)
+    where it is the full suite's."""
+    a, b = _stages(before), _stages(after)
+    if a is None or b is None:
+        return set(), "the Dockerfile is not read stage by stage"
+    if a[0] != b[0]:
+        return set(), "the Dockerfile's global ARGs changed"
+    sa, sb = a[1], b[1]
+    built_on = {p for p, _ in sa.values()} | {p for p, _ in sb.values()}
+    copied = {**_copies_from(sa)}
+    for k, v in _copies_from(sb).items():
+        copied.setdefault(k, []).extend(v)
+    copied_stages = {k for k in copied if k in sa or k in sb}
+
+    def leaf(name: str) -> bool:                  # built apart, reaching the images only by COPY --from
+        return name not in built_on and name in copied_stages
+
+    paths: set[str] = set()
+    for name in sorted(set(sa) | set(sb)):
+        old, new = sa.get(name), sb.get(name)
+        if old == new:
+            continue
+        if name in built_on:
+            return set(), f"the Dockerfile's stage {name}, which other stages are built FROM, changed"
+        if leaf(name):
+            paths.update(_dest(ins) for _who, ins in copied[name])
+            continue
+        if old is None or new is None or old[0] != new[0]:
+            return set(), f"the Dockerfile's stage {name} changed what it is built FROM, or came or went"
+        gone, came = list(old[1]), list(new[1])
+        for ins in new[1]:
+            if ins in gone:
+                gone.remove(ins)
+                came.remove(ins)
+        for ins in gone + came:
+            m = _COPY_FROM.match(ins)
+            if not (m and leaf(m[1])):
+                return set(), f"the Dockerfile's stage {name} changed: {ins[:80]}"
+            paths.add(_dest(ins))
+    if any(p in ("", ".", "/") for p in paths):
+        return set(), "the Dockerfile's changed stage is copied into the root of the tree"
+    return paths, None
+
+
 # ---- what changed -------------------------------------------------------------
 
 def changed_files(base: str, head: str = "HEAD", root: Path = ROOT) -> list[str]:
@@ -197,6 +328,17 @@ def changed_names(path: str, base: str, head: str = "HEAD", root: Path = ROOT) -
     if before is None or after is None:
         return None
     return before | after
+
+
+def file_at(base: str, head: str, path: str, root: Path = ROOT) -> tuple[str, str]:
+    """`path` at the merge base of `base` and `head`, and at `head` ("" where absent)."""
+    base_at = subprocess.run(["git", "merge-base", base, head], cwd=root, capture_output=True,
+                             text=True, check=True).stdout.strip()
+
+    def show(rev: str) -> str:
+        r = subprocess.run(["git", "show", f"{rev}:{path}"], cwd=root, capture_output=True, text=True)
+        return r.stdout if r.returncode == 0 else ""
+    return show(base_at), show(head)
 
 
 def _readers(names: set[str], root: Path) -> dict[str, str]:
@@ -380,13 +522,21 @@ def _test_files(root: Path) -> list[Path]:
     return sorted(p for p in (root / "tests").rglob("test_*.py") if "__pycache__" not in p.parts)
 
 
-def select(changed: list[str], root: Path = ROOT, names: dict[str, set[str] | None] | None = None) -> Selection:
+def select(changed: list[str], root: Path = ROOT, names: dict[str, set[str] | None] | None = None,
+           dockerfile: tuple[str, str] | None = None) -> Selection:
     """THE RULE (the module's docstring), on the files a change touches.
-    `names`: a hub's changed names (`changed_names`), where they are known."""
+    `names`: a hub's changed names (`changed_names`), where they are known;
+    `dockerfile`: the Dockerfile before and after, where it changed and the
+    diff is known."""
     names = names or {}
     sel = Selection(changed=sorted(changed))
+    reach: set[str] = set()
     for f in sel.changed:
-        if FULL.match(f):
+        if f == DOCKERFILE and dockerfile is not None:
+            reach, why = dockerfile_reach(*dockerfile)
+            if why:
+                sel.full = why
+        elif FULL.match(f):
             sel.full = f"{f} changes every test's ground"
     tests = _test_files(root)
     rel = {t: str(t.relative_to(root)) for t in tests}
@@ -499,6 +649,15 @@ def select(changed: list[str], root: Path = ROOT, names: dict[str, set[str] | No
         if f in staged_checked and (root / STAGE1_TEST).exists():
             sel.pick(STAGE1_TEST, f"the deploy's stage-1 checks read {f} (changed)")
             covered.add(f)
+        # the Dockerfile, read stage by stage: the paths its narrow change copies into the images
+        if f == DOCKERFILE and reach:
+            for t in tests:
+                body = text(t)
+                hit = next((p for p in sorted(reach) if p in body), None)
+                if hit:
+                    sel.pick(rel[t], f"names {hit}, which the Dockerfile's changed stage builds")
+                    covered.add(f)
+            covered.add(f)                    # narrow: what it reaches is named, or nothing tests it
         # 5. the guards
         if f.endswith(".py") and f.startswith(GUARDED):
             for pattern in ((GUARDS,) if isinstance(GUARDS, str) else GUARDS):
@@ -506,15 +665,17 @@ def select(changed: list[str], root: Path = ROOT, names: dict[str, set[str] | No
                     sel.pick(str(t.relative_to(root)), f"a guard over every module ({f} changed)")
     sel.uncovered = [f for f in sel.changed
                      if f not in covered and not FULL.match(f) and (root / f).exists()
+                     and not (f == DOCKERFILE and dockerfile is not None)
                      and not f.startswith("tests/")]
     return sel
 
 
 def explain(test: str, changed: list[str], root: Path = ROOT,
-            names: dict[str, set[str] | None] | None = None) -> list[str]:
+            names: dict[str, set[str] | None] | None = None,
+            dockerfile: tuple[str, str] | None = None) -> list[str]:
     """Why `test` was or was not picked for `changed`: its imports that
     touch the change, and each rule's verdict."""
-    sel = select(changed, root, names)
+    sel = select(changed, root, names, dockerfile)
     if test in sel.tests:
         return [f"{test}: picked — " + "; ".join(sel.tests[test])]
     mods = {module_of(f) for f in changed} - {None}
@@ -568,10 +729,12 @@ def main(argv: list[str] | None = None) -> int:
     changed = sorted(a.files) if a.files is not None else changed_files(a.base, a.head)
     names = ({f: changed_names(f, a.base, a.head) for f in changed if f in HUBS}
              if a.files is None else {})
+    dockerfile = (file_at(a.base, a.head, DOCKERFILE)
+                  if a.files is None and DOCKERFILE in changed else None)
     if a.explain:
-        print("\n".join(explain(a.explain, changed, names=names)))
+        print("\n".join(explain(a.explain, changed, names=names, dockerfile=dockerfile)))
         return 0
-    sel = select(changed, names=names)
+    sel = select(changed, names=names, dockerfile=dockerfile)
     print(report(sel))
     if a.out:
         a.out.write_text(listing(sel, a.picks), encoding="utf-8")
