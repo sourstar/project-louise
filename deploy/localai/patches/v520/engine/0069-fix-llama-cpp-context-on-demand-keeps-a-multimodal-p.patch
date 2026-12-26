@@ -1,0 +1,174 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 08:30:00 +0000
+Subject: [PATCH] fix(llama-cpp): context on demand keeps a multimodal
+ projector that reads images with the weights
+
+Carried as llama.cpp patch 1064 (patches/1064-server-context-on-demand-keeps-a-reading-projector.patch).
+
+--context-on-demand (patch 1011) frees the KV cache and the compute buffers between requests and creates the
+context again for the next one. The load refused it beside an mmproj, so a model that embeds text and figures
+in one load (Nemotron 3 Embed 1B with its projector) kept its context resident between requests.
+
+The projector belongs to the model: mtmd_init_from_file takes the llama_model, and an image's chunks are
+decoded into the slot's context, the one created for its request. Only a projector that generates audio
+(slot.tts.ctx is made from the load's context) is bound to a context that goes; the load still refuses that,
+and speculative decoding, as before.
+
+Tests on the CPU (tinygemma3): an image and a text embedded over three contexts created again give the same
+bytes each time and the bytes of a server without the option; a projector that generates audio (tinylfm3omni)
+still refuses to start. The server's on-demand (23) and vision (32) tests pass.
+
+Assisted-by: Claude Code
+---
+ ...-on-demand-keeps-a-reading-projector.patch | 141 ++++++++++++++++++
+ 1 file changed, 141 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1064-server-context-on-demand-keeps-a-reading-projector.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1064-server-context-on-demand-keeps-a-reading-projector.patch b/backend/cpp/llama-cpp/patches/1064-server-context-on-demand-keeps-a-reading-projector.patch
+new file mode 100644
+index 0000000..f844b73
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1064-server-context-on-demand-keeps-a-reading-projector.patch
+@@ -0,0 +1,141 @@
++server: context on demand keeps a multimodal projector that reads (images, audio) with the weights
++
++--context-on-demand frees the KV cache and the compute buffers between requests and creates the
++context again for the next one (patch 1011). The load refused it beside an mmproj, so a model that
++embeds both text and figures (Nemotron 3 Embed 1B with its projector) could not free its context.
++
++The projector is the model's, not the context's: mtmd_init_from_file takes the llama_model, and an
++image's chunks are decoded into the slot's context, the one created for its request. Only an
++audio-generating projector (mtmd_cap.audio_gen: slot.tts.ctx is made from the load's context) is bound
++to a context that goes, so the load refuses that one, and speculative decoding, as before.
++
++Tests (CPU, tinygemma3): an image and a text embedded over three contexts created again are
++identical to each other and to a server without the option; a projector that generates audio
++(tinylfm3omni) still refuses to start.
++
++diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
++--- a/tools/server/server-context.cpp
+++++ b/tools/server/server-context.cpp
++@@ -1729,11 +1729,15 @@
++                                         COMMON_SPECULATIVE_TYPE_DRAFT_MTP) != params_base.speculative.types.end();
++         const bool has_spec = has_draft || spec_mtp;
++ 
++-        if (params_base.context_on_demand && (has_spec || has_mmproj)) {
++-            // their contexts are bound to the one of the model, see destroy()
++-            SRV_ERR("%s", "--context-on-demand does not support speculative decoding or a multimodal projector yet\n");
+++        if (params_base.context_on_demand && has_spec) {
+++            // the draft's context lives as long as the target's, see destroy()
+++            SRV_ERR("%s", "--context-on-demand does not support speculative decoding yet\n");
++             return false;
++         }
+++        // a multimodal projector is the model's, not the context's: mtmd_init_from_file() takes the model, and an
+++        // image chunk is decoded into the context its slot holds when it runs (process_mtmd_chunk), which
+++        // context_acquire() sets. Only a projector that GENERATES audio binds its slot state to the load's
+++        // context (slot.tts), refused below once its capabilities are known
++ 
++         if (callback_state) {
++             std::vector<std::string> stages = {"text_model"};
++@@ -1976,6 +1980,12 @@
++         // the helper only knows about the built-in video decoder
++         mtmd_cap.video = mtmd_cap.video || (mtmd_cap.vision && init_opt.video_params.decoder != nullptr);
++ 
+++        if (params_base.context_on_demand && has_cap_tts()) {
+++            // slot.tts is made from the load's context, which goes when the server is idle
+++            SRV_ERR("%s", "--context-on-demand does not support a multimodal projector that generates audio yet\n");
+++            return false;
+++        }
+++
++         if (!llama_memory_can_shift(llama_get_memory(ctx_tgt))) {
++             if (params_base.ctx_shift) {
++                 params_base.ctx_shift = false;
++diff --git a/tools/server/README.md b/tools/server/README.md
++--- a/tools/server/README.md
+++++ b/tools/server/README.md
++@@ -2646,7 +2646,7 @@
++ - The cached prompt of a slot lives in the KV cache and is freed with it: a conversation whose context was freed evaluates its prompt again. Give its requests a `keep_context_ms` as long as the pause expected before the next one, or none at all.
++ - `/health`, `/props`, `/models`, `/metrics`, `/slots`, tokenization and detokenization do not need the context and do not create it.
++ - The context is created with the parameters of the first load: the same size, batch sizes and device placement, without fitting them again to the memory that is free at that moment.
++-- Not supported yet together with speculative decoding or a multimodal projector: the server refuses to start.
+++- Not supported yet together with speculative decoding, or with a multimodal projector that generates audio: the server refuses to start. A projector that reads images or audio is kept with the weights, and an image is decoded into the context created for its request.
++ 
++ **The context canary.** A context created on demand is new memory and a new first pass. Unless `--no-context-canary` is given, the server records at the load the output its context gives for a fixed short input - the pooled embedding with `--embedding`, the logits of the last token otherwise - computed twice, and it refuses to start if the two differ. Every context created afterwards computes the same input before any request runs on it: one that does not give the same values, bit for bit, is discarded, and the request it was created for is answered with error `503` (`unavailable_error`, its message starting with `context canary failed`) and can be retried. It costs one small pass per creation. After `POST /lora-adapters` the next context created records it again. Switch it off for a model whose backend does not reproduce its own output bit for bit.
++ 
++diff --git a/tools/server/tests/unit/test_context_on_demand.py b/tools/server/tests/unit/test_context_on_demand.py
++--- a/tools/server/tests/unit/test_context_on_demand.py
+++++ b/tools/server/tests/unit/test_context_on_demand.py
++@@ -486,3 +486,75 @@
++     assert get_metric(server, "context_canary") == 0
++     res = completion(server)
++     assert res.status_code == 200
+++
+++
+++def png_base64_uri(width: int = 64, height: int = 48) -> str:
+++    # a small RGB gradient, made here so the test needs no download
+++    import base64, struct, zlib
+++    rows = b"".join(b"\x00" + bytes(v for x in range(width) for v in (x * 4 % 256, y * 5 % 256, (x + y) * 3 % 256)) for y in range(height))
+++    def chunk(kind: bytes, data: bytes) -> bytes:
+++        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+++    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+++           + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+++    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+++
+++
+++def multimodal_embedding_server(on_demand: bool) -> ServerProcess:
+++    server = ServerPreset.tinygemma3()
+++    server.server_embeddings = True
+++    server.pooling = "mean"
+++    server.context_on_demand = on_demand
+++    server.server_metrics = True
+++    return server
+++
+++
+++def image_and_text_embeddings(server: ServerProcess, keep_context_ms: int | None) -> tuple[list[float], list[float]]:
+++    keep = {} if keep_context_ms is None else {"keep_context_ms": keep_context_ms}
+++    res = server.make_request("POST", "/v1/embeddings", data={
+++        "input": {"content": [
+++            {"type": "text", "text": "passage: "},
+++            {"type": "image_url", "image_url": {"url": png_base64_uri()}},
+++        ]},
+++        **keep,
+++    })
+++    assert res.status_code == 200, res.body
+++    image = res.body["data"][0]["embedding"]
+++    res = server.make_request("POST", "/v1/embeddings", data={"input": "passage: I believe the meaning of life is", **keep})
+++    assert res.status_code == 200, res.body
+++    return image, res.body["data"][0]["embedding"]
+++
+++
+++def test_a_multimodal_projector_is_kept_while_the_context_comes_and_goes():
+++    global server
+++    server = multimodal_embedding_server(on_demand=True)
+++    server.start()
+++    wait_for_context(server, False)
+++
+++    images, texts = [], []
+++    for _ in range(3):
+++        image, text = image_and_text_embeddings(server, keep_context_ms=0)
+++        images.append(image)
+++        texts.append(text)
+++        wait_for_context(server, False)
+++
+++    # one creation per request: the image's and the text's
+++    assert get_metric(server, "context_creations_total") == 6
+++    assert images[0] == images[1] == images[2]
+++    assert texts[0] == texts[1] == texts[2]
+++    assert images[0] != texts[0]
+++
+++    # the space does not move: the same bytes as the model loaded without the option
+++    server.stop()
+++    server = multimodal_embedding_server(on_demand=False)
+++    server.start()
+++    image, text = image_and_text_embeddings(server, keep_context_ms=None)
+++    assert image == images[0]
+++    assert text == texts[0]
+++
+++
+++def test_a_projector_that_generates_audio_is_still_refused():
+++    global server
+++    server = ServerPreset.tinylfm3omni()
+++    server.context_on_demand = True
+++    with pytest.raises(Exception):
+++        server.start(timeout_seconds=60)
