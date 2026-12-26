@@ -221,6 +221,99 @@ def _record(p: Path, key: str, value: dict[str, Any]) -> None:
         os.replace(tmp, p)
 
 
+def record_load(at: Path, server: str, model: str, run_id: str) -> None:
+    """The run the gate last stated for one LOAD (a server's model, by its
+    name, its `--gate` twin as the main load), kept in the file `at` (the
+    node's, `run_check.gate_loads_file()`): what `text_load` holds a load's
+    statements to before it chooses it (docs/notes/one-nemotron-load.md V1).
+    A run id is the load's whatever the collection, so one file for the
+    node. The caller names the file: below the node layer nothing reads the
+    ambient root (architecture-layout.md §5.4)."""
+    _record(at, f"{server}|{model}", {"run": run_id})
+
+
+def load_run(at: Path, server: str, model: str) -> str | None:
+    try:
+        got = json.loads(at.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    v = got.get(f"{server}|{model}")
+    return v.get("run") if isinstance(v, dict) else None
+
+
+def _same_file(root: Path, name: str) -> Path:
+    return directory(root, name).parent / "gate-same.json"
+
+
+def record_same(root: Path, name: str, *, space_id: str, role: str, run_id: str, as_run: str,
+                fingerprint: str, at: str) -> None:
+    """THE FIGURES LOAD'S TEXT IS THE TEXT RUN'S (docs/notes/one-nemotron-load.md
+    V4; operator, 2026-12-25): run `run_id` gave back, byte for byte, the
+    sixteen fingerprint answers of `as_run`'s passing statement for this space
+    and role, in both orders; its text answers are held to that statement."""
+    _record(_same_file(root, name), f"{space_id}|{role}|{run_id}",
+            {"as": as_run, "fingerprint": fingerprint, "at": at})
+
+
+def _drop_same(root: Path, name: str, key: str) -> None:
+    p = _same_file(root, name)
+    with _records_lock:
+        try:
+            got = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(got, dict) or key not in got:
+            return
+        aside = p.parent / "calibration" / "set-aside" / "gate-same.json"
+        try:
+            kept = json.loads(aside.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            kept = {}
+        kept[key] = got.pop(key)
+        aside.parent.mkdir(parents=True, exist_ok=True)
+        aside.write_text(json.dumps(kept, sort_keys=True), encoding="utf-8")
+        tmp = p.with_name(f".{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(json.dumps(got, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, p)
+
+
+def _same_records(root: Path, name: str) -> dict[str, Any]:
+    try:
+        got = json.loads(_same_file(root, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _same_as(root: Path, names: list[str], codex: Codex, role: str,
+             out: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """run id -> the statement of the run it was proven the same as (V4), for
+    runs with no statement of their own: the record of this collection first,
+    then a sibling's (copied here, as a statement is). Only where the other
+    run's statement is held, passes, and has the very fingerprint recorded."""
+    prefix = f"{codex.space_id}|{role}|"
+    found: dict[str, dict[str, Any]] = {}
+    for i, n in enumerate(names):
+        for k, v in _same_records(root, n).items():
+            if not k.startswith(prefix) or not isinstance(v, dict):
+                continue
+            run_id = k[len(prefix):]
+            if run_id in out or run_id in found:
+                continue
+            body = out.get(v.get("as"))
+            if (body is None or not body.get("fingerprint")
+                    or body.get("fingerprint") != v.get("fingerprint") or not passing(body, codex)):
+                continue
+            found[run_id] = dict(body, same_as={"run": run_id, "fingerprint": v["fingerprint"],
+                                                "at": v.get("at")})
+            if i:
+                try:
+                    _record(_same_file(root, names[0]), k, v)
+                except OSError:   # a copy is insurance; the record still counts from where it is
+                    pass
+    return found
+
+
 def statement_digest(body: dict[str, Any]) -> str:
     """What names ONE statement's body among all a run may get: its bytes,
     keys sorted (its seed and time are inside)."""
@@ -690,6 +783,7 @@ def statements_for_space(root: Path, name: str, codex: Codex, role: str = "docum
                     os.replace(tmp, dst)
             except OSError:   # a copy is insurance; the statement still counts from where it is
                 pass
+    out.update(_same_as(root, [name, *_others(root, name)], codex, role, out))
     return out
 
 
@@ -805,6 +899,9 @@ def set_aside(root: Path, name: str, codex: Codex, run_id: str,
     failed. Returns where each went."""
     moved: list[Path] = []
     for who in [name, *_others(root, name)]:
+        # a run held to another's statement by its bytes (V4) that did not
+        # hold: the record goes with it, kept beside the set-aside statements
+        _drop_same(root, who, f"{codex.space_id}|{role}|{run_id}")
         src = path_for(root, who, run_id, role)
         if not src.is_file():
             continue
@@ -914,6 +1011,9 @@ def check(root: Path, name: str, codex: Codex, answered: set, *,
                 f"{name}: run {run_id[:23]}… answered and this peer has not tested it "
                 f"for space {codex.space_id[:23]}…; nothing from it is written until "
                 f"the gate has passed against it (03 §3.3)", run_id)
+        # a run proven the same as another's bytes (V4) is held to that run's
+        # evidence: its park cycles and batching were counted under its id
+        evidence = str(body["run"]) if body.get("same_as") and body.get("run") else run_id
         if not passing(body, codex):
             raise RunUnvalidated(
                 f"{name}: run {run_id[:23]}… FAILED the gate for this space "
@@ -930,7 +1030,7 @@ def check(root: Path, name: str, codex: Codex, answered: set, *,
                 f"counted; nothing from it is written until the gate has run again (03 §3.3, "
                 f"09 §9.12 version {emb.CONTEXTS_VERSION})", run_id)
         if parks and emb.can_park(body.get("engine")) is not False \
-                and not parks_counted(root, name, codex, role, run_id, body, signer=signer):
+                and not parks_counted(root, name, codex, role, evidence, body, signer=signer):
             # A MODEL THAT PARKS NOW, GATED WHILE IT DID NOT (its file gained
             # `park: true`, or the runner its patch, under the same run): a
             # return is an upload of the weights again, which that gate never
@@ -957,7 +1057,7 @@ def check(root: Path, name: str, codex: Codex, answered: set, *,
             # 2026-10-30) is no evidence for a batch. Not a failure: the gate
             # runs again at this setting (`run_check._look`), and only then
             # is a batched answer written
-            measured = batching_for_space(root, name, codex, role, run_id, contributes,
+            measured = batching_for_space(root, name, codex, role, evidence, contributes,
                                           signer=signer)
             if not _covers(measured, contributes):
                 raise RunUnvalidated(

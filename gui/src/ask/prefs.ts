@@ -9,6 +9,7 @@ export interface Prefs {
   annotationsOff: string[];
   how: 'summary' | 'search';
   speed: boolean;
+  searchIn: 'text' | 'images' | 'both';
   lang: string | null;               // the results' language; null: their own
   mode: string;
   limit: number;
@@ -20,12 +21,18 @@ export interface Prefs {
 
 let offered: Options | null = null;
 export const prefs = new Store<Prefs>({
-  off: [], annotationsOff: [], how: 'summary', speed: false, lang: null, mode: 'hybrid', limit: 10, depth: 50,
+  off: [], annotationsOff: [], how: 'summary', speed: false, searchIn: 'text', lang: null, mode: 'hybrid', limit: 10, depth: 50,
   languages: 'main', paper: 'a4', summaryLang: '',
 });
 
 const inRange = (n: unknown, l: { default: number; max: number }): number =>
   typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= l.max ? n : l.default;
+
+/** Text where no collection has pictures to search: the page shows no switch then. */
+function searchIn(o: Options): Prefs['searchIn'] {
+  const v = o.image_search ? kept.get('local', 'louise-search-in') : null;
+  return v === 'images' || v === 'both' ? v : 'text';
+}
 
 export function restorePrefs(o: Options): void {
   offered = o;
@@ -39,6 +46,7 @@ export function restorePrefs(o: Options): void {
     off, annotationsOff: names(o.annotations, scope?.annotations_off),
     how: kept.get('local', 'louise-how') === 'search' ? 'search' : 'summary',
     speed: kept.get('local', 'louise-speed') === 'speed',
+    searchIn: searchIn(o),
     paper: kept.get('local', 'louise-paper') === 'letter' ? 'letter' : 'a4',
     limit: inRange(counts?.limit, o.limits.results), depth: inRange(counts?.rerank_depth, o.limits.rerank_depth),
     // for a question written in no language, a name alone: the reader's choice,
@@ -55,6 +63,7 @@ export function choose(patch: Partial<Prefs>): void {
     kept.set('local', 'ask.scope', JSON.stringify({ off: p.off, annotations_off: p.annotationsOff }));
   if ('how' in patch) kept.set('local', 'louise-how', p.how);
   if ('speed' in patch) kept.set('local', 'louise-speed', p.speed ? 'speed' : 'quality');
+  if ('searchIn' in patch) kept.set('local', 'louise-search-in', p.searchIn);
   if ('paper' in patch) kept.set('local', 'louise-paper', p.paper);
   if ('summaryLang' in patch) kept.set('local', 'louise-summary-lang', p.summaryLang);
   if ('limit' in patch || 'depth' in patch)
@@ -70,7 +79,7 @@ export function asked() {
   const p = prefs.get();
   return {
     collections: chosen(offered?.collections ?? [], p.off), annotations: chosen(offered?.annotations ?? [], p.annotationsOff),
-    speed: p.speed, limit: p.limit, rerank_depth: p.depth, all_languages: p.languages,
+    speed: p.speed, search_in: p.searchIn, limit: p.limit, rerank_depth: p.depth, all_languages: p.languages,
     // both kinds, unless the question itself asks for one: the node says so
     kind: 'auto',
   };

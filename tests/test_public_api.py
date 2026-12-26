@@ -137,6 +137,7 @@ def test_the_options_are_what_the_ask_page_offers(client):
     assert all(c["label"] for c in got["collections"])
     assert got["limits"] == {"results": {"default": 10, "max": 100}, "rerank_depth": {"default": 50, "max": 300}}
     assert {"code": "it", "name": "Italiano", "says": "risultati in italiano"} in got["result_languages"]
+    assert got["image_search"] is False, "no figures side: no switch (RULE 2)"
     assert got["history"] == 2 * condense.TURNS and set(got["voice"]) == {"input", "output"}
 
 
@@ -284,10 +285,11 @@ def test_the_command_line_asks_with_every_option(monkeypatch, capsys):
     seen = {}
     monkeypatch.setattr(results, "search", lambda q, **kw: seen.update(kw, query=q) or {"lists": []})
     a = louise.build_parser().parse_args(["ask", "search", "whales", "--versions", "--speed", "--quick", "--mode", "dense",
-                                          "--show-in", "it", "--annotations", "--all-languages", "extended"])
+                                          "--show-in", "it", "--annotations", "--all-languages", "extended",
+                                          "--search-in", "images"])
     assert a.fn(a) == 0
     assert (seen["versions"], seen["speed"], seen["quick"], seen["mode"], seen["show_in"], seen["annotations"],
-            seen["all_languages"]) == (True, True, True, "dense", "it", [], "extended")
+            seen["all_languages"], seen["search_in"]) == (True, True, True, "dense", "it", [], "extended", "images")
     a = louise.build_parser().parse_args(["ask", "search", "--all-languages", "--", "whales"])
     assert a.all_languages == "all" and a.annotations is None
     with pytest.raises(SystemExit):

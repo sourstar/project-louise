@@ -137,6 +137,22 @@ def _folder_out(root, name: str, state: str) -> str:
     return line + (f" {p['refusal']} The worker asks again each minute." if p.get("refusal") else "")
 
 
+def _handed_line(name: str) -> str | None:
+    """What going offline hands to the sister who reads its text index or its
+    origin folder (operator, 2026-12-25, "A"; app/hold/shelf_mover.py), in a line."""
+    from . import collection_lock
+    readers = collection_lock.sisters_reading(name)
+    fetched = collection_lock.sisters_fetched_for(name)
+    parts = []
+    if len(readers) == 1:
+        parts.append(f"Its text index goes to {readers[0]}, who reads it: renamed to her before its folder "
+                     f"moves, nothing indexed again, and she writes it from then on; back online, it reads "
+                     f"hers")
+    if fetched:
+        parts.append(f"{', '.join(fetched)} fetches the origin folder while it is offline")
+    return ("; ".join(parts) + ".") if parts else None
+
+
 def _folder_back(root, name: str, state: str) -> str | None:
     """Where the folder is when it comes back online, in a line, or None:
     on the data pool, where it belongs."""
@@ -174,6 +190,7 @@ def plan(root, name: str, to: str) -> dict[str, Any]:
         lines.append("It goes offline: nobody searches it, the admin included; nothing is fetched or "
                      "processed for it and its models are not loaded for it. It still seeds. It leaves "
                      "the Library for the Archive.")
+        lines.append(_handed_line(name))
         lines.append(_folder_out(root, name, state))
     elif act == "box":
         ix = indexes(root, name)

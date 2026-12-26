@@ -479,6 +479,23 @@ def recipe_for(collection) -> EmbedRecipe:
     # recommended in the collection's SHARD for this node's card type, when
     # one is (09 §9.19). Here, so the worker sends and the gate measures the
     # same (`run_check.contributing`).
+    from . import text_load
+    # ONE LOAD FOR TEXT AND FIGURES (docs/notes/one-nemotron-load.md): the
+    # load that serves this encoder's text now, for every reader
+    return text_load.apply(file_recipe_for(collection))
+
+
+def file_recipe_for(collection) -> EmbedRecipe:
+    """The recipe as the collection's FILE states it — `recipe_for` before the
+    text load is chosen (app/engines/text_load.py). For what writes or shows
+    the file's own models (a step-sister's held file, the effective config's
+    FILES tier, a legacy space's components), never for a request: the load a
+    request names is `recipe_for`'s."""
+    if collection is None:
+        collection = default_collection()
+    embed = getattr(collection, "embed", None)
+    if embed is None:
+        raise NoEncoder(f"{getattr(collection, 'name', 'this collection')}: {NO_ENCODER}")
     from ..rage import settings
     return settings.applied(collection, embed)
 
@@ -2009,7 +2026,7 @@ def _one_acquirer(held: list) -> list:
             seen, a = {key}, parent(c)
             while a is not None and id(a) not in seen:
                 seen.add(id(a))
-                if _same_folder(a.corpus_dir, c.corpus_dir) and effective(a)[0]:
+                if _same_folder(a.corpus_dir, c.corpus_dir) and effective(a)[0] and _holds_folder(a):
                     result = (False, a.name)
                     break
                 a = parent(a)
@@ -2023,6 +2040,20 @@ def _one_acquirer(held: list) -> list:
             c = dataclasses.replace(c, acquire_enabled=on, acquire_by=by)
         out.append(c)
     return out
+
+
+def _holds_folder(a) -> bool:
+    """Does ancestor `a` still hold her origin folder for her sisters? A
+    LOCKED one does (docs/notes/collection-lock.md §4: kept as it is, her
+    folder too). One OFFLINE or COMING BACK by its state does not (operator,
+    2026-12-25, "A": the hand-over at shelving): nothing is fetched for it,
+    so a sister stating no `acquire_enabled` fetches the folder meanwhile —
+    rsync against the tree already there, a listing, not a download — and
+    gives it back the round it is served again."""
+    if getattr(a, "locked", False):
+        return True
+    name = getattr(a, "name", None)
+    return not (is_offline_collection(a) or (name is not None and coming_back(name)))
 
 
 def _same_folder(a, b) -> bool:

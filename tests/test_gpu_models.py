@@ -35,6 +35,21 @@ def test_louise_uses_name_the_collection_alone():
     assert uses["louise-chat"] == ["chat"] and "" not in uses
 
 
+def test_a_space_with_figures_uses_its_figure_load():
+    """2026-12-24: vega-nemotron-3-embed-1b-figures was listed as used by no
+    collection while NeuRIS embedded its figures with it."""
+    def col(name, figures, figures_model=None):
+        return NS(name=name, reranker=None,
+                  embed=NS(url="http://nas:30286", model="vega-nemotron-3-embed-1b", query_url=None,
+                           query_model="vega-nemotron-3-embed-1b", figures_model=figures_model),
+                  codex=NS(space=NS(figures=figures)))
+    uses = gm.louise_uses([col("neuris", NS()), col("legi", None), NS(name="notes", embed=None, reranker=None)])
+    assert uses["vega-nemotron-3-embed-1b-figures"] == ["neuris"], "the derived name, by the stage's resolution"
+    assert uses["vega-nemotron-3-embed-1b"] == ["neuris", "legi"]
+    named = gm.louise_uses([col("eurlex", NS(), figures_model="vega-own-figures")])
+    assert named["vega-own-figures"] == ["eurlex"] and "vega-nemotron-3-embed-1b-figures" not in named
+
+
 def test_one_origin_per_host_whatever_the_paths():
     assert gm.origins(COLLECTIONS, ("http://nas:30286/v1/chat", "", "http://other:8080/x")) == \
         ["http://nas:30286", "http://other:8080"]

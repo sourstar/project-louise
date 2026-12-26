@@ -1116,7 +1116,19 @@ def twin_lock_path(server: str, twin: str) -> Path:
     import hashlib
     from . import model_load
     key = hashlib.sha256(f"{model_load.server_of(server)} {twin}".encode()).hexdigest()[:16]
-    return config.louise_root() / "state" / "gate-twin" / f"{key}.lock"
+    return _gate_dir() / f"{key}.lock"
+
+
+def _gate_dir() -> Path:
+    """`<LOUISE_ROOT>/state/gate-twin/`: the node's own state of the gate per
+    LOAD — each twin's lock, and the run last stated for each load."""
+    return config.louise_root() / "state" / "gate-twin"
+
+
+def gate_loads_file() -> Path:
+    """The node's record of the run the gate last stated for each load
+    (`runs.record_load`, read by `text_load`)."""
+    return _gate_dir() / "loads.json"
 
 
 def _claim_twin(server: str, twin: str, name: str) -> _TwinClaim:
@@ -1260,6 +1272,11 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
         _server, _model = _who(recipe, query)
         _main = _model[:-len(gate_twin.SUFFIX)] if gate_twin.is_twin(_model) else _model
         _last_stated[(_server, _main, role)] = stated.run_id      # the twin states the main load's run
+        try:
+            from . import model_load as _ml
+            runs_mod.record_load(gate_loads_file(), _ml.server_of(_server), _main, stated.run_id)
+        except Exception as e:   # noqa: BLE001 — a record unwritten keeps the text-only load
+            log.warning("%s: the gated load's run could not be recorded: %s", name, e)
         _stopping(stop, name)
         if key is None:
             from ..bundles import keys as node_keys
@@ -1269,6 +1286,14 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
         # member (09 §9.12, amended 2026-10-08) — read where the gate always
         # read it, so a text space fails here exactly as it did
         items = calibration_items(root, name, codex, role)
+        # THE FIGURES LOAD'S TEXT IS THE TEXT RUN'S (one-nemotron-load.md V4;
+        # operator, 2026-12-25): its sixteen, byte for byte, as a passing text
+        # statement of the space recorded them, and that statement is its
+        # verdict; no gate. Other bytes: the gate below, as ever
+        same = _same_as_text(root, name, codex, recipe, role, stated, items, key=key,
+                             now=now, kw=kw)
+        if same is not None:
+            return same
         # the stored CPU reference for these weights, when one was made
         # (docs/notes/near-exact-runs.md §2): every answer is held to it,
         # BY ITS KEY, whichever collection made it, through RAGE's API
@@ -1364,6 +1389,59 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
         raise emb.GateDeferred(
             f"{name}: the encoder was unreachable or failed during the gate: "
             f"{type(e).__name__}: {e}") from e
+
+
+def _same_as_text(root: Path, name: str, codex: Codex, recipe, role: str, stated, items, *,
+                  key, now: str | None, kw: dict[str, Any]) -> dict[str, Any] | None:
+    """The text run's statement for a run of the space's FIGURE LOAD whose
+    answers to the sixteen fingerprint texts, one at a time and again in
+    reverse order, are byte for byte that statement's `fingerprint`
+    (docs/notes/one-nemotron-load.md V4: the figures load was made to match
+    the text-only load; RULE 1, "reuse bytes that are provably identical").
+    Recorded (`runs.record_same`), so every reader admits the run by that
+    statement. None — and the gate measures — for any other run, a space with
+    no passing text statement to compare, or other bytes."""
+    if role not in ("document", "query"):
+        return None
+    from ..rage import reference as rage_reference
+    text_weights = str(codex.space.encoder.weights)
+    if str(stated.weights) == text_weights or str(stated.weights) not in \
+            rage_reference.figure_loads_of(codex.space):
+        return None                                  # a text-only space too (EUR-Lex5, c720e98)
+    held = runs_mod.statements_for_space(root, name, codex, role, signer=signer(key))
+    candidates = {b["fingerprint"]: b for r, b in held.items()
+                  if r != stated.run_id and not b.get("same_as") and b.get("fingerprint")
+                  and str(b.get("encoder_weights")) == text_weights and runs_mod.passing(b, codex)}
+    if not candidates:
+        return None
+    from ..hold import fingerprint
+    texts = emb.gate_texts(codex, role, items)
+    sixteen = [texts[i] for i in fingerprint.indices(texts)]
+    one = answers(recipe, how="one", **kw)
+    single = one(sixteen)
+    runs_single = set(one.runs)
+    again = list(reversed(one(list(reversed(sixteen)))))
+    if runs_single | set(one.runs) != {stated.run_id}:
+        raise emb.GateDeferred(f"{name}: the figure load's sixteen were answered by "
+                               f"{sorted(str(r)[:23] for r in runs_single | set(one.runs))}, not run "
+                               f"{stated.run_id[:23]}… alone; asked again")
+    taken = fingerprint.of(single)
+    body = candidates.get(taken)
+    if body is None or fingerprint.of(again) != taken:
+        log.info("%s: %s run %s… of the figure load did not give back the text run's bytes on the "
+                 "sixteen; the gate measures it", name, role, stated.run_id[:23])
+        return None
+    runs_mod.record_same(root, name, space_id=codex.space_id, role=role, run_id=stated.run_id,
+                         as_run=str(body["run"]), fingerprint=taken, at=now or _now())
+    log.info("%s: %s run %s… of the figure load gave back, byte for byte, the sixteen of text run "
+             "%s…: held to its statement, no gate (one-nemotron-load.md V4)",
+             name, role, stated.run_id[:23], str(body["run"])[:23])
+    got = runs_mod.statements_for_space(root, name, codex, role, signer=signer(key)).get(stated.run_id)
+    if got is None:
+        raise emb.GateError(f"{name}: the record of run {stated.run_id[:23]}… as the text run's was "
+                            f"written and is not read back")
+    _mark(codex, role, stated.run_id, got)
+    return got
 
 
 def _gate_deferral(exc: BaseException) -> bool:

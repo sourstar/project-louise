@@ -294,6 +294,7 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
            now: float | None = None, run=None, annotations: list[str] | None = None,
            versions: bool = False, kind: str = "auto", history: list[dict[str, Any]] | None = None,
            speed: bool = False, quick: bool = False, mode: str = "hybrid", show_in: str | None = None,
+           search_in: str = "text",
            keep: Callable[[str, dict[str, Any]], str | None] | None = None) -> dict[str, Any]:
     """05 §5.4's `louise_search`: `{lists, facts, unresolved, withheld,
     legs_withheld, translations}`. `run` is query_service.run_search unless
@@ -305,7 +306,8 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
     follow-up is searched standing alone (app/ask/condense.py). `speed`,
     `quick`, `mode`, `show_in`: 05 §5.4's table. `keep` is given the words
     asked and the result as an answer reads it, its hits in the order `place`
-    counts, and names it (`search_id`; app/ask/kept.py)."""
+    counts, and names it (`search_id`; app/ask/kept.py).
+    `search_in`: text | images | both (docs/notes/text-image-search.md)."""
     if isinstance(history, bool):
         raise AskError(HISTORY_RENAMED)
     if mode not in MODES:
@@ -320,6 +322,8 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
     day = asof_mod.parse_date(as_of) if as_of else None
     if not isinstance(query, str) or not query.strip():
         raise AskError("a query is a non-empty string")
+    if search_in not in ("text", "images", "both"):
+        raise AskError(f"search_in is text, images or both, not {search_in!r} (05 §5.4)")
     asked_words = query
     standing = condense.standalone(history, query)
     if standing.changed:
@@ -388,7 +392,8 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
                          **({"as_of": validity_mod.day_int(day)} if day is not None and by_validity else {}),
                          **({"annotations": annotations} if annotations is not None else {}),
                          **({"show_in": show_in} if show_in else {}),
-                         **({"kind": kind} if kind != "all" else {}))
+                         **({"kind": kind} if kind != "all" else {}),
+                         **({"search_in": search_in} if search_in != "text" else {}))
     else:
         # nothing to search — everything withheld, or no collection dated as
         # asked: said so, never a request for "no collections" one layer down
@@ -547,6 +552,8 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
         "kind_applied": result.get("kind_applied", "all"),
         "kind_by": result.get("kind_by", "the reader"),
         **({"left_out": result["left_out"]} if "left_out" in result else {}),
+        # what the search looked in, where not the text (text-image-search.md)
+        **({"search_in": result["search_in"]} if "search_in" in result else {}),
     }
     # 05 §5.6: how several collections' lists were merged, and which list
     # stopped a configured calibration being used

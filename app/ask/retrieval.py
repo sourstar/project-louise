@@ -152,6 +152,22 @@ _LEGS = ("text", "vector", "catalog", "figure")
 FIGURE_LEG = False
 FIGURE_SOURCE = "figure"
 
+#: WHAT A SEARCH LOOKS IN, the reader's choice (operator, 2026-12-25: "the
+#: search for text, images or both"; docs/notes/text-image-search.md): the
+#: text legs (today's search), the figure leg alone, or the four fused by RRF.
+#: A reader's choice under invariant 4's WEIGHTS rule (3); the default stays
+#: the text until the figure leg is measured (FIGURE_LEG reads "text" as both)
+SEARCH_IN = ("text", "images", "both")
+
+#: what a collection with no embedded images answers the figure leg
+NO_FIGURES = "it holds no embedded images"
+
+
+def check_search_in(search_in: str) -> str:
+    if search_in not in SEARCH_IN:
+        raise ValueError(f"search_in must be text, images or both, not {search_in!r}")
+    return search_in
+
 
 def _merge_rrf(lists: list[list[dict]], depth: int | None = None, *,
                own: frozenset[int] | set[int] = frozenset(),
@@ -1175,7 +1191,8 @@ def _figure_leg(con, collection, vector, limit: int, restrict: dict, langs) -> l
 def _search_one_collection(con, collection, query: str, k: int, mode: str, translate: bool,
                             entity_ids: list[str], plan: LanguagePlan | None = None,
                             depth: int = 0, book_ids: set[int] | None = None,
-                            as_of: int | None = None, kind="all", want: int | None = None) -> dict:
+                            as_of: int | None = None, kind="all", want: int | None = None,
+                            search_in: str = "text") -> dict:
     """catalog + fts fan-out + dense + intra-collection RRF —
     the per-collection core, extracted so search() (one collection) and
     federated_search() (N collections) share identical logic. `plan` is the
@@ -1188,9 +1205,15 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
     they are fetched `OVERFETCH` deeper, then each leg is filtered and cut
     back to its normal depth BEFORE the fusion — so all is today's search
     exactly, and facts or literature fuse what the filter kept at that depth.
+    `search_in` (text-image-search.md): "text" the legs above, "images" the
+    figure leg alone — no text, catalogue or vector search runs, the query is
+    embedded once — "both" the four fused.
     Returns {"catalog", "merged", "translations", "timings", "scope",
-    "kind_applied", "kind_by", "left_out"}."""
+    "kind_applied", "kind_by", "left_out", "figure_leg"}."""
     timings: dict[str, float] = {}
+    images_only = search_in == "images"
+    figures_on = FIGURE_LEG or search_in in ("images", "both")
+    figure_why: str | None = None      # why the figure leg did not answer, if it was asked
     vector_leg: str | None = None      # why the vector leg was withheld, if it was
     scope = db.get_scope(con)
     if plan is None:
@@ -1236,7 +1259,7 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
     catalog_hits, catalog_why = (
         catalog_leg(con, core, limit=limit, langs=limited_langs(collection, plan.only),
                     collection=collection)
-        if mode in ("hybrid", "catalog") else ([], None))
+        if mode in ("hybrid", "catalog") and not images_only else ([], None))
     if book_ids:
         catalog_hits = [h for h in catalog_hits if int(h.get("book_id", -1)) in book_ids]
     if window and catalog_hits:
@@ -1255,7 +1278,7 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
     # the serial order gave it (invariant 3).
     dense_box: dict = {}
     dense_thread = None
-    if mode in ("hybrid", "dense"):
+    if mode in ("hybrid", "dense") and not images_only:
         def _dense_leg() -> None:
             t0d = time.time()
             # F1-D6: this leg used to be gated on scope["embed_mode"] != "off",
@@ -1279,7 +1302,7 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
                         asked: dict = {}
                         got = embeddings.search_records(core, limit, collection=collection,
                                                         langs=list(limited_langs(collection, plan.only)) or None,
-                                                        **({"kept": asked} if thins or FIGURE_LEG else {}),
+                                                        **({"kept": asked} if thins or figures_on else {}),
                                                         **restrict)
                         dense_box["got"], dense_box["kept"] = got, asked
             except (hold_runs.RunUnvalidated, hold_runs.RunRefused) as e:
@@ -1311,7 +1334,7 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
 
     lists: list[list[dict]] = []
     own: set[int] = set()              # the lists run with the query as typed
-    if mode in ("hybrid", "fts"):
+    if mode in ("hybrid", "fts") and not images_only:
         t0 = time.time()
         # 05 §5.2 (amended 2026-10-10): the main languages, the query's own,
         # the mixed groups — the other one-language indexes get no variant
@@ -1411,18 +1434,16 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
             lists.append(dense_box["got"])
             dense_kept.update(dense_box.get("kept") or {})
         timings["dense"] = dense_box.get("ms", 0.0)
-        if FIGURE_LEG and dense_kept.get("vector") is not None:
-            # the figure leg: the vector leg's own query vector, after it (D6)
-            t0f = time.time()
-            try:
-                figs = _figure_leg(con, collection, dense_kept["vector"], limit, restrict,
-                                   limited_langs(collection, plan.only))
-            except Exception as e:   # noqa: BLE001 — the other legs go on
-                figs = []
-                db.log_event(con, "warn", "figure", f"figure search failed: {e}")
-            if figs:
-                lists.append(figs)
-            timings["figure"] = round((time.time() - t0f) * 1000, 1)
+    if figures_on:
+        # the figure leg (D6): the vector leg's own query vector, after it; its
+        # own where the vector leg asked none (images alone, a collection that
+        # holds no text vectors: text-image-search.md §4)
+        t0f = time.time()
+        figs, figure_why = _figure_leg_of(con, collection, core, dense_kept, vector_leg, limit,
+                                          restrict, limited_langs(collection, plan.only))
+        if figs:
+            lists.append(figs)
+        timings["figure"] = round((time.time() - t0f) * 1000, 1)
 
     # the search's kind, leg by leg, before the fusion (architecture's read of
     # 2643e7d8, 2): every leg cut back to its normal depth
@@ -1453,7 +1474,60 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
             "timings": timings, "scope": scope, "vector_leg": vector_leg,
             "catalog_leg": catalog_why, "text_leg": text_why,
             "filtered": len(book_ids) if book_ids is not None else None,
-            "kind_applied": kind_applied, "kind_by": kind_by, "left_out": left_out}
+            "kind_applied": kind_applied, "kind_by": kind_by, "left_out": left_out,
+            # said where the reader asked for images: under Both, a collection
+            # holding none answered by its text, and only a failure is said
+            "figure_leg": (figure_why if search_in == "images"
+                           or (search_in == "both" and figure_why != NO_FIGURES) else None)}
+
+
+def _figure_leg_of(con, collection, core: str, dense_kept: dict, vector_leg: str | None,
+                   limit: int, restrict: dict, langs) -> tuple[list[dict], str | None]:
+    """The figure leg's hits for one collection, and why it gave none where it
+    could not ask (`NO_FIGURES`, the vector withheld or unanswered): the
+    vector leg's kept vector, else the query embedded here under the same
+    claim and the same checks as the vector leg (03 §3.3)."""
+    codex = getattr(collection, "codex", None)
+    if codex is not None and getattr(getattr(codex, "space", None), "figures", None) is None:
+        return [], NO_FIGURES            # a space with no figures side: nothing to ask, nothing embedded
+    from ..store import figure_vectors as fv
+
+    def none_held() -> bool:
+        try:
+            return fv.count(collection) == 0
+        except Exception:   # noqa: BLE001 — said by the leg's own failure below
+            return False
+    vector = dense_kept.get("vector")
+    if vector is None:
+        if none_held():
+            return [], NO_FIGURES        # never an encoder call for a table with no row
+        if vector_leg is not None:
+            return [], f"the query's vector is withheld: {vector_leg}"
+        why = copy_state.vector_leg_withheld(collection)
+        if why is not None:
+            return [], f"the query's vector is withheld: {why}"
+        try:
+            with dispatch.interactive(dispatch.Level.QUERY), model_evict.step_goes_on_without():
+                vector = embeddings.query_vector(collection, core)
+        except (hold_runs.RunUnvalidated, hold_runs.RunRefused, model_load.LoadTimeout) as e:
+            return [], str(e)
+        except embeddings.EndpointTimedOut as e:
+            return [], f"the query encoder did not answer in time: {e}"
+        except embeddings.EndpointMisconfigured as e:
+            return [], f"the query encoder's endpoint refused the query: {e}"
+        except cancel.Cancelled:
+            raise
+        except Exception as e:   # noqa: BLE001 — the other legs go on
+            db.log_event(con, "warn", "figure", f"figure search failed: {e}")
+            return [], f"the query could not be embedded: {e}"
+    try:
+        hits = _figure_leg(con, collection, vector, limit, restrict, langs)
+        return hits, (NO_FIGURES if not hits and none_held() else None)
+    except cancel.Cancelled:
+        raise
+    except Exception as e:   # noqa: BLE001 — the other legs go on
+        db.log_event(con, "warn", "figure", f"figure search failed: {e}")
+        return [], f"its images could not be searched: {e}"
 
 
 def _leg_withheld(collection, reason: str, leg: str = "vector") -> dict:
@@ -1478,6 +1552,8 @@ def _legs_withheld(collection, partial: dict) -> list[dict]:
         out.append(_leg_withheld(collection, partial["catalog_leg"], leg="catalog"))
     if partial.get("text_leg"):
         out.append(_leg_withheld(collection, partial["text_leg"], leg="text"))
+    if partial.get("figure_leg"):
+        out.append(_leg_withheld(collection, partial["figure_leg"], leg="figure"))
     return out
 
 
@@ -1823,8 +1899,10 @@ def search(con, query: str, k: int = 12, mode: str = "hybrid",
            translate: bool = True, collection=None,
            rerank_depth: int = RERANK_TOP_N, all_languages: bool | str = False,
            book_ids: set[int] | None = None, show_in: str | None = None,
-           as_of: int | None = None, annotations=None, kind: "str | Callable[[], tuple[str, str]]" = "all") -> dict:
-    """mode: hybrid | fts | dense | catalog. Single collection — unchanged
+           as_of: int | None = None, annotations=None, kind: "str | Callable[[], tuple[str, str]]" = "all",
+           search_in: str = "text") -> dict:
+    """mode: hybrid | fts | dense | catalog. `search_in`: text | images |
+    both (docs/notes/text-image-search.md). Single collection — unchanged
     behavior/signature from pre-P0.5. See federated_search() for N&gt;1.
     `k` results after the reranker, which orders the top `rerank_depth`;
     a work's editions are one of them (`show_in`: the language the reader
@@ -1850,7 +1928,8 @@ def search(con, query: str, k: int = 12, mode: str = "hybrid",
                                      [e.entity_id for e in resolved], plan, rerank_depth,
                                      **({"book_ids": book_ids} if book_ids is not None else {}),
                                      **({"as_of": as_of} if as_of is not None else {}),
-                                     **({"kind": kind} if kind != "all" else {}))
+                                     **({"kind": kind} if kind != "all" else {}),
+                                     **({"search_in": check_search_in(search_in)} if search_in != "text" else {}))
     timings = {"languages": plan_ms, **_plan_split(plan), **partial["timings"]}
     want = max(k * 4, rerank_depth)
     kind, kind_by = partial.get("kind_applied", "all"), partial.get("kind_by", "the reader")
@@ -1902,6 +1981,8 @@ def search(con, query: str, k: int = 12, mode: str = "hybrid",
               "facts_withheld": facts_withheld,
               "timings": timings, "reranked": reranked,
               "kind_applied": kind, "kind_by": kind_by}
+    if search_in != "text":
+        result["search_in"] = search_in
     if kind in ("facts", "literature"):
         result["left_out"] = left_out
     withheld = _legs_withheld(collection, partial)
@@ -2167,7 +2248,8 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
                       all_languages: bool | str = False, book_ids_for=None,
                       show_in: str | None = None, as_of: int | None = None,
                       annotations=None, keep_lists: bool = False,
-                      kind: "str | Callable[[], tuple[str, str]]" = "all") -> dict:
+                      kind: "str | Callable[[], tuple[str, str]]" = "all",
+                      search_in: str = "text") -> dict:
     """Query-time federation across N collections (architecture-v2.md §3/§4).
     Entity resolution/PinnedFacts happen ONCE, collection-agnostic — never
     multiplied per collection (CLAUDE.md invariant 4). Each collection's
@@ -2181,6 +2263,7 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
     `kind` (facts | literature | all): what the search leaves out of every
     collection's candidates before its rerank (fact-fiction-search.md)."""
     t_total = time.time()
+    check_search_in(search_in)
 
     # The same entity step as search(), through the same helper: the two paths
     # came in a pair, and fixing one left the other pinning 21,969 facts.
@@ -2211,7 +2294,8 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
                                               **({"book_ids": admitted} if admitted is not None else {}),
                                               **({"as_of": as_of} if as_of is not None else {}),
                                               **({"kind": kind, "want": _federated_want(len(collections), k, rerank_depth)}
-                                                 if kind != "all" else {}))
+                                                 if kind != "all" else {}),
+                                              **({"search_in": search_in} if search_in != "text" else {}))
             partial.setdefault("left_out", {"count": 0, "by_basis": {}})
             for h in partial["merged"]:
                 h["source_collection"] = collection.name
@@ -2396,6 +2480,8 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
               "facts_withheld": facts_withheld,
               "timings": timings, "reranked": reranked, "merged_by": merged_by,
               **dict(zip(("kind_applied", "kind_by"), _kind_now(kind)))}
+    if search_in != "text":
+        result["search_in"] = search_in
     if result["kind_applied"] in ("facts", "literature"):
         result["left_out"] = left_out
     if legs_withheld:

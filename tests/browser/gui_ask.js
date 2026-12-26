@@ -135,9 +135,27 @@ const { start } = require('./gui_node');
   const s4 = n.posts('search').pop().search;
   check(s4.speed && s4.quick && Array.isArray(s4.collections) && n.posts('answer').length === before, 'Search only writes no answer; the scope is sent', s4);
 
-  // 11. a phone: nothing wider than its screen
+  // text, images or both: above Quality / Speed, sent with the search, kept
+  const where = await page.evaluate(() => ['search_in', 'speed'].map(n => { const b = document.querySelector(`input[name=${n}]`).closest('.seg').getBoundingClientRect(); return [b.left, b.right, b.top, b.bottom]; }));
+  check(where[0][3] <= where[1][2] + 0.5 && Math.abs(where[0][0] - where[1][0]) < 1 && Math.abs(where[0][1] - where[1][1]) < 1, 'Text / Images / Both is above Quality / Speed, as wide', where);
+  check(s4.search_in === 'text', 'Text by default');
+  await click('input[value=images]'); await click('input[value=summary]');
+  await page.reload(); await until(() => !!document.querySelector('#q'));
+  n.finds(); n.answers('Pictures.');
+  await write('a ship'); await click('#ask-btn');
+  check(await until(() => /Pictures/.test(document.getElementById('answer').textContent)), 'a search of the images is answered');
+  check(n.posts('search').pop().search.search_in === 'images' && n.posts('answer').pop().answer.search_in === 'images', 'the choice is kept, and sent with both');
+
+  // 11. a phone: nothing wider than its screen; no switch where no collection has pictures
   await n.h.resize(360, 780); await n.sleep(200);
   const wide = await page.evaluate(() => [...document.querySelectorAll('main *')].filter(e => { const b = e.getBoundingClientRect(); return b.width && b.right > innerWidth + 1; }).map(e => e.className || e.tagName).slice(0, 5));
   check(!wide.length, 'nothing is wider than a phone', wide);
+  const options = n.read('options.json');
+  n.api['/api/ask/options'] = ({ json }) => json({ ...options, image_search: false });
+  await page.reload(); await until(() => !!document.querySelector('#q'));
+  n.finds(); n.answers('Text again.');
+  await write('a ship'); await click('#ask-btn');
+  await until(() => /Text again/.test(document.getElementById('answer').textContent));
+  check(await page.evaluate(() => !document.querySelector('input[name=search_in]')) && n.posts('search').pop().search.search_in === 'text', 'without pictures there is no switch, and the text is searched');
   await n.end();
 })().catch(e => { console.error(e); process.exit(2); });

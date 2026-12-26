@@ -953,6 +953,31 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         # was called, came before the card's reads, and a model work stamped in between ("used more
         # recently, +1 s from the horizon") kept what pre-emption gives way. Embed mode keeps its RECENT_S
         horizon = max(horizon, now)
+    if query_mode() and not question and not preempt and exclude:
+        # B2 OVER THE HORIZON (docs/notes/room-order.md §9; München, 2026-12-25: the 35B deferred for
+        # 70 min at the switch to query mode, every encoder and reranker touched since its own last use
+        # "used more recently … from the horizon"): a load that is no question's takes room from every
+        # model of a LOWER tier than its own, whatever its last use; K13's horizon and B3 bind only its
+        # own tier and above. Busy, pinned and kept models stay out, as before
+        from app.engines import resident as _res, room_order
+        tiers: dict[str, int] = {}
+        current = _res.whole_set()
+
+        def _tier(m: str) -> int:
+            if m not in tiers:
+                tiers[m] = room_order.tier(server, m, current)
+            return tiers[m]
+        lt = min(_tier(m) for m in exclude)
+        if horizon is None:
+            # never used, the load had no horizon: still nothing of its own tier gives way to it
+            loaded = [v for v in loaded if _tier(v.model) > lt]
+        base, kept_line = line, horizon
+
+        def line(v: Loaded, _base=base, _h=kept_line) -> float:
+            if _tier(v.model) > lt:
+                return now
+            return (_h if _base is None else _base(v)) if _h is not None else float("-inf")
+        horizon = now if horizon is None else horizon
     ahead = (lambda m: next_use((server, m))) if next_use is not None else None
     order = eligible(loaded, horizon, preempt=preempt, next_use=ahead, line=line)
     # THE ORDER IS ROOM_ORDER'S (docs/notes/room-order.md §4): `eligible` says which may go, by the

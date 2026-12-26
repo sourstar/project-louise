@@ -162,16 +162,31 @@ function Seg<T extends string>({ name, label, value, options, choose: pick }: {
   );
 }
 
+/** Offered where a collection has pictures to search; above Quality / Speed (operator, 2026-12-25). */
+function SearchIn() {
+  const { searchIn } = useStore(prefs);
+  return (
+    <Seg name="search_in" label="search in text, images or both" value={searchIn} choose={v => choose({ searchIn: v })}
+         options={[
+           { value: 'text', says: 'Text', title: 'the text of the records, as the search has always read it' },
+           { value: 'images', says: 'Images', title: 'the pictures alone: the records whose images are nearest the question, each showing the picture that found it' },
+           { value: 'both', says: 'Both', title: 'the text and the pictures, in one list' }]} />
+  );
+}
+
 function AskRow({ offered }: { offered: Options }) {
   const p = useStore(prefs), { asking, conversation } = useStore(session);
-  return (
-    <div className="actions ask-row">
-      <Seg name="how" label="what Ask gives" value={p.how} choose={how => choose({ how })}
-           options={[{ value: 'search', says: 'Search only' }, { value: 'summary', says: 'Search + AI summary' }]} />
+  const speed = (
       <Seg name="speed" label="quality or speed" value={p.speed ? 'speed' : 'quality'} choose={v => chooseSpeed(v === 'speed')}
            options={[
              { value: 'quality', says: 'Quality', title: 'the best results: the text search reads every main language of the collections, and older language (old Italian, …) is read with its period\'s help' },
              { value: 'speed', says: 'Speed', title: 'quicker: the text search reads only the question\'s language and English (where the collections hold it)' }]} />
+  );
+  return (
+    <div className="actions ask-row">
+      <Seg name="how" label="what Ask gives" value={p.how} choose={how => choose({ how })}
+           options={[{ value: 'search', says: 'Search only' }, { value: 'summary', says: 'Search + AI summary' }]} />
+      {offered.image_search ? <span className="seg-stack"><SearchIn />{speed}</span> : speed}
       <select id="lang" className="auto" value={p.lang ?? 'original'} onChange={e => chooseLanguage(e.target.value === 'original' ? null : e.target.value)}
               title="the language of the answer and of every entry — not which languages are searched">
         <option value="original">results in their own language</option>

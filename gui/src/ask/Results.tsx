@@ -14,7 +14,7 @@ const some = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : m
 // ---- what was left out and what the search took: above the answer -----------------
 
 const LEGS: Record<string, string> = {
-  vector: 'no meaning search (vectors)', text: 'no full-text search', catalog: 'no catalogue search',
+  vector: 'no meaning search (vectors)', text: 'no full-text search', catalog: 'no catalogue search', figure: 'no image search',
 };
 function LeftOut({ id, title, list, kind, children }: {
   id: string; title: string; list?: Withheld[]; kind: string; children?: React.ReactNode;

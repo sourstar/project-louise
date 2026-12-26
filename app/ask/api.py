@@ -63,6 +63,10 @@ class SearchBody(BaseModel):
     # literary works, literature keeps them alone, all is every result; auto
     # (the default) decides from the question, and the result says which
     kind: Literal["auto", "facts", "literature", "all"] = "auto"
+    # WHAT THE SEARCH LOOKS IN (operator, 2026-12-25; docs/notes/
+    # text-image-search.md): the text (today's search), the images alone,
+    # or both fused
+    search_in: Literal["text", "images", "both"] = "text"
 
     @field_validator("history", mode="before")
     @classmethod

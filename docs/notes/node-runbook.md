@@ -146,7 +146,7 @@ attributable.
    `docker run --rm -v <tree>:/srv -w /srv -e PYTHONPATH=/srv -e PYTHONDONTWRITEBYTECODE=1 louise-rag:gate timeout -s KILL 2700 python -m pytest -q -p no:cacheprovider`
    (~20 min; no `-n`). A red test blocks the deploy.
 2. **Archive** the commit:
-   `git archive --format=tar.gz <sha> app tests tools docs calibration deploy requirements.txt requirements-dev.txt constraints.txt Dockerfile platform.toml.example`
+   `git archive --format=tar.gz <sha> app tests tools docs calibration describe native gui deploy requirements.txt requirements-dev.txt requirements-build.txt constraints.txt Dockerfile .dockerignore .gitignore platform.toml.example`
    → the node's `/tmp/louise-src.tgz`, and `<sha>` → `/tmp/louise-commit`.
 3. **Script**: derive `/root/deploy-louise-<sha>.sh` from the last one
    (`deploy/16f/deploy-louise-madlad-t5.sh`, the newest). Add `grep -q` markers that prove the new

@@ -53,6 +53,10 @@ TOOLS: list[dict[str, Any]] = [
                                  "literature: literary works only; all: every result; auto: decided "
                                  "from the query. The answer's kind_applied says which, left_out what "
                                  "it left out and why"},
+         "search_in": {"type": "string", "enum": ["text", "images", "both"], "default": "text",
+                       "description": "what the search looks in: the records' text; their images "
+                                      "alone (each hit's matched_figure is the picture that found "
+                                      "it); or both in one list"},
          "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 10},
          "rerank_depth": {"type": "integer", "minimum": 1, "maximum": 300, "default": 50},
          "as_of": {"type": "string", "description": "YYYY-MM-DD: the snapshot current at that date"},
@@ -168,7 +172,8 @@ def _call_tool(name: str, args: dict[str, Any]) -> Any:
                               annotations=args.get("annotations"), versions=bool(args.get("versions")),
                               history=_turns(args.get("history")), speed=bool(args.get("speed")),
                               quick=bool(args.get("quick")), mode=str(args.get("mode") or "hybrid"),
-                              show_in=args.get("show_in"), kind=str(args.get("kind") or "auto"))
+                              show_in=args.get("show_in"), kind=str(args.get("kind") or "auto"),
+                              search_in=str(args.get("search_in") or "text"))
     if name == "louise_lookup":
         return lookup.lookup(str(args["id"]))
     if name == "louise_traverse":

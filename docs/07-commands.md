@@ -2083,7 +2083,7 @@ and is not in the tables stays where it is.
 |---|---|---|
 | `/api/ask/<rest>`, same method | `/ask/<rest>`: `relay`, `relay/<id>`, `relay/<id>/events`, `active`, `followups`, `suggest`, `translate`, `translate/stream`, `voice`, `voices`, `voice/name`, `voice/phrases`, `voice/heard`, `voice/fillers`, `voice/fillers/<id>`, `voice/fillers/used`, `voice/report`, `voice/timeline`, `voiceprint` | as today, but `relay`'s `search` is the body of `/api/ask/search` and its `result` event that route's answer, as JSON, not HTML |
 | `POST /api/ask/pdf` | `POST /ask/pdf` | one body: the page's `mode`, `results` and `reranked_from` are added to it |
-| `GET /api/ask/options` | `GET /ask` | what the page offers: collections, annotations, languages, limits, voice |
+| `GET /api/ask/options` | `GET /ask` | what the page offers: collections, annotations, languages, limits, voice, and whether a collection can be searched by its images (`image_search`) |
 | `GET /api/ask/document?collection=&id=` | `GET /read/<c>/<id>` | the text, its highlights, footnotes, plates and credits |
 | `GET /api/ask/document/screen` | `GET /read/<c>/<id>/screen` | its first screen, to translate ahead |
 | `GET /api/ask/library` | `GET /library` | the reader's Library |

@@ -83,6 +83,7 @@ def answers(isolated_config, monkeypatch, tmp_path):
                 "chunks": chunks}
     # a second collection, so that one can be put out of the scope
     options = got["options"].json()
+    options["image_search"] = True
     options["collections"].append({**options["collections"][0], "name": "other", "label": "other"})
     for name, body in {**{k: r.json() for k, r in got.items()}, "options": options, "search": found, "document": document}.items():
         (tmp_path / f"{name}.json").write_text(json.dumps(body), encoding="utf-8")

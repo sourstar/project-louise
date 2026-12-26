@@ -13,6 +13,8 @@ export interface Language { code: string; name: string; says: string }
 interface Limit { default: number; max: number }
 
 export interface Options {
+  /** Whether a collection can be searched by its pictures. */
+  image_search?: boolean;
   collections: { name: string; label: string }[];
   annotations: { name: string; label: string; title: string; from_snapshot: string; applies_to_labels: string[] }[];
   voice: { input: { available: boolean }; output: { available: boolean } };

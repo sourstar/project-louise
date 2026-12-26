@@ -305,6 +305,10 @@ class AskQueryBody(BaseModel):
     # literary works, literature keeps them alone, all is every result; auto
     # (the default) decides from the question, and the result says which
     kind: Literal["auto", "facts", "literature", "all"] = "auto"
+    # WHAT THE SEARCH LOOKS IN (operator, 2026-12-25; docs/notes/
+    # text-image-search.md): the text (today's search), the images alone,
+    # or both fused
+    search_in: Literal["text", "images", "both"] = "text"
     # which annotations collections this search consults (05 §5.3, amended
     # 2026-10-19): None = every one held, [] = none, names = those. Not a
     # search leg (invariant 4): it decides whether their work claims group
@@ -381,8 +385,11 @@ def ask_options(request: Request):
     """What the Ask page offers this reader (07 §7.4): the collections and
     annotations to choose from, the languages, the limits, the voice."""
     from ..ask import auth, voice
+    public = collections_mod.load_public()
     return {
-        "collections": [{"name": c.name, "label": display_names.label(c.name)} for c in collections_mod.load_public()],
+        "collections": [{"name": c.name, "label": display_names.label(c.name)} for c in public],
+        # `search_in` images or both: whether a collection can answer it
+        "image_search": _image_search_offered(public),
         "annotations": [{**a, "label": display_names.label(a["name"]),
                          "applies_to_labels": [display_names.label(n) for n in a["applies_to"]]}
                         for a in _ask_annotations()],
@@ -401,8 +408,9 @@ def ask_options(request: Request):
 @ask_router.get("/ask", response_class=HTMLResponse)
 def ask_page(request: Request):
     from ..ask import auth, voice
+    public = collections_mod.load_public()
     return TEMPLATES.TemplateResponse(request, "ask.html", {
-        "active": "ask", "collections": collections_mod.load_public(), "result": None,
+        "active": "ask", "collections": public, "result": None,
         "annotations": _ask_annotations(),
         # the microphone and the speaker, where the node sets their models
         # (app/ask/voice.py `offered`): a voice not offered has no button — for a
@@ -420,7 +428,18 @@ def ask_page(request: Request):
         "default_results": retrieval.DEFAULT_RESULTS,
         "default_rerank_depth": retrieval.RERANK_TOP_N,
         "max_results": retrieval.MAX_RESULTS,
-        "max_rerank_depth": retrieval.MAX_RERANK_DEPTH})
+        "max_rerank_depth": retrieval.MAX_RERANK_DEPTH,
+        # TEXT, IMAGES OR BOTH (docs/notes/text-image-search.md): offered only
+        # where a collection the reader may search has a figures side
+        "image_search": _image_search_offered(public)})
+
+
+def _image_search_offered(public: list) -> bool:
+    """Whether a collection the reader may search can answer a search of its
+    images: its Codex's space has a figures side (09 §9.3). Read from the
+    Codex alone, never the vector table, so the page renders as fast."""
+    return any(getattr(getattr(getattr(c, "codex", None), "space", None), "figures", None) is not None
+               for c in public)
 
 
 @ask_router.get("/ask/voice")
@@ -1794,6 +1813,15 @@ def _ahead_result(pre: relay.Job, query: str) -> dict | None:
 PICK_POLL_S = 0.05
 
 
+def _search_settings(body: AskQueryBody) -> dict:
+    """What a search's result depends on beside its words: every field of the
+    request but the question and the conversation before it. A search made
+    ahead is reused for a pick only under the same (text-image-search.md §4:
+    a switch changed between the question and the pick — Speed, Text /
+    Images / Both — was shown the old settings' result)."""
+    return body.model_dump(exclude={"query", "history"})
+
+
 def _relay_pick(job: relay.Job, body: AskQueryBody, reuse: str, admin: bool | None = None) -> None:
     """A SUGGESTION PICKED (app/ask/followups.py): its pre-run's result at once
     when it has ended; waited for — PROMOTED to the person's levels — while it
@@ -1803,6 +1831,10 @@ def _relay_pick(job: relay.Job, body: AskQueryBody, reuse: str, admin: bool | No
     if pre is not None and pre.kind != "ahead":
         pre = None
     why = "no search made ahead"
+    if pre is not None and pre.settings is not None and pre.settings != _search_settings(body):
+        if pre.state == relay.RUNNING:
+            relay.cancel_job(reuse, job.owner, "picked under other settings")
+        pre, why = None, "the search's settings changed since it was searched ahead"
     if pre is not None:
         state = followups.state_of(reuse)
         waited = 0.0
@@ -1883,6 +1915,7 @@ def _relay_answer(job: relay.Job, chat, trace=None) -> None:
             api.collections_for_model(chat.model, chat.collections), standing.text, chat.limit, "hybrid", True,
             verify=chat.verify, rerank_depth=chat.rerank_depth, all_languages=chat.all_languages,
             kind=chat.kind,
+            **({"search_in": chat.search_in} if chat.search_in != "text" else {}),
             **({"show_in": chat.answer_lang} if chat.answer_lang else {}),
             **({"annotations": chat.annotations} if chat.annotations is not None else {})), standing)
     if trace is not None:
@@ -2152,6 +2185,7 @@ def relay_start(request: Request, body: RelayBody):
         # NO QUESTION'S CLAIM, no listen-grace: nobody has asked it yet
         # (app/ask/followups.py); it waits its turn and the card's quiet
         job = relay.start("ahead", owner, lambda j: _relay_ahead(j, q), label=q.query, grace=False)
+        job.settings = _search_settings(q)
         return {"id": job.id}
     if not body.probe:
         # THE READER ASKED AGAIN: their searches made ahead stop, but the one
@@ -2280,6 +2314,7 @@ def _ask_searched(body: AskQueryBody) -> dict:
         result = query_service.run_search(body.collections, body.query, body.limit, body.mode, True,
                                           rerank_depth=body.rerank_depth,
                                           all_languages=body.all_languages, kind=body.kind,
+                                          **({"search_in": body.search_in} if body.search_in != "text" else {}),
                                           **({"show_in": body.show_in} if body.show_in else {}),
                                           **chosen)
     # every hit names its COLLECTION for the reader panel: federated hits

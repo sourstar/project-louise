@@ -314,3 +314,66 @@ ten.
 - **The selection** (operator, 2026-12-23, "B"): the last question's collections, until the next question
   (§4.5).
 - **Every timing configurable** (operator, the same message): §4.7.
+
+## 9. Amendment 2026-12-25: in query mode a lower tier gives way whatever its last use
+
+**The defect (München, 2026-12-25).** At 16:15Z the operator switched the node to query mode. For
+70 minutes the keeper deferred `louise-chat-qwen3.6-35b-a3b` (24,339 MiB needed, 10,292 MiB free
+under the 0.98 line). It kept "used more recently … from the horizon":
+- vega-nemotron-3-embed-1b and its -figures load;
+- louise-rerank-nemotron-1b;
+- vega-bge-m3;
+- louise-translate-madlad.
+
+The mode asserted again at 16:21Z met the same refusal. The node loaded the 35B only after
+München unloaded -figures by hand (16:24Z), and the host's floor then took two more models. The
+35B then loaded in 15.1 s.
+
+**Why.** B2 (voice-first §4, the operator, 2026-12-20) says "a tier-1 load UNLOADS tiers 2 and 3
+when the card is short, never the reverse". As built (§4.3), B2 orders only what K13 and K5 have
+left. K13 is the horizon, 11-16: a load that is no question's never takes a model used more
+recently than the model it loads. The keeper's preload of the 35B carries the 35B's own last use as
+its horizon (`resident._make_room`). That was hours ago, so every encoder or reranker touched since,
+München's gate runs included, was kept from it. K5 (B3) kept those used in the last five minutes.
+The tier rule never got to act.
+
+**The rule, as §3 settles a conflict: the later word stands.** B2 is of 12-20; K13 is of 11-16. K5
+(B3, 12-17) was made to keep a conversation's models from work outside the question (§10.1 there),
+and the models it protects are tier 1.
+
+> In query mode, a load that is no person's question's takes room from every model of a LOWER tier
+> than its own, whatever that model's last use. K13 and K5 bind only the models of its own tier and
+> above.
+
+The constraints that are not about last use stand as they are:
+- K1: pinned models;
+- K2: nothing moves beside work;
+- K3: a busy model goes only to a question;
+- K7: the host's floor;
+- K10: gate twins;
+- K12: a question's own set.
+
+In embed mode and custom mode nothing changes.
+
+- *Pros:* the mode's chat model loads at the switch, or at the keeper's next beat, without a hand.
+  The rerankers and encoders give way, as B2 says: tier 3 first, then tier 2 not needed soon, then
+  tier 2 needed soon (§4.3.4).
+- *Cons:* an encoder or reranker used a minute ago (a gate, a search) is unloaded for the chat
+  model. The next search pays its cold load, 15–22 s. MADLAD is tier 1, the chat model's own tier,
+  so it is still kept from a preload by K13 and K5. If the lower tiers alone cannot make the room,
+  the 35B is still deferred and the line names MADLAD kept.
+
+**München's second ask, a deferred warm-up retried by itself, needs no new mechanism.** The
+keeper's beat already asks again for every model of its set that is not loaded
+(`resident._warm_all`): the 35B was asked again each beat and refused by the same K13. With the
+rule above, the next beat makes the room. No mode assertion is needed. A load that stays deferred
+says so once (`t.waiting`), as before.
+
+*Tests:* tests/test_model_evict_page.py, "B2 OVER THE HORIZON":
+- the 12-25 sequence: a preload of the chat model, whose horizon is its own old use, unloads
+  lower-tier encoders and rerankers used a minute ago;
+- a chat model's preload still does not unload MADLAD used a minute ago;
+- with only the 35B's own tier left, it is deferred;
+- a busy lower-tier model still stays;
+- embed mode is unchanged;
+- a lower-tier load still takes nothing from a higher tier.

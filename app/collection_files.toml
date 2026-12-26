@@ -377,6 +377,13 @@ kind = "state"
 names = []
 
 [[file]]
+path = "state/gate-same.json"
+what = "the runs proven to give a text run's own bytes, held to its statement (one-nemotron-load.md V4)"
+writer = "hold.runs"
+kind = "state"
+names = []
+
+[[file]]
 path = "state/gate-carried.json"
 what = "the gate's verdicts carried from the collection this one was carried from"
 writer = "hold.runs"

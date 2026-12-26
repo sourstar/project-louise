@@ -212,7 +212,7 @@ def cmd_create_step(a) -> int:
         print(f"member: {member} — from {src}", file=sys.stderr)
     # her encoder is her source's: the same space, the same [encoder]
     source = collections_mod.by_name(a.step_of)
-    emb = collections_mod.recipe_for(source) if source is not None else None
+    emb = collections_mod.file_recipe_for(source) if source is not None else None
     held = held_file._write_held_file(root, created, emb.url if emb else None, None,
                             api=emb.api if emb else "openai",
                             embed_model=emb.model if emb else None,
@@ -5425,7 +5425,7 @@ def cmd_ask_search(a) -> int:
                          versions=bool(getattr(a, "versions", False)), kind=getattr(a, "kind", "auto"),
                          annotations=getattr(a, "annotations", None), speed=bool(getattr(a, "speed", False)),
                          quick=bool(getattr(a, "quick", False)), mode=getattr(a, "mode", "hybrid"),
-                         show_in=getattr(a, "show_in", None))
+                         show_in=getattr(a, "show_in", None), search_in=getattr(a, "search_in", "text"))
     _print(out)
     return 0
 
@@ -11059,6 +11059,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--kind", choices=("auto", "facts", "literature", "all"), default="auto",
                    help="facts: no literary work; literature: literary works only; all: every result; "
                         "auto: decided from the query (docs/05 §5.4, amended 2026-11-27)")
+    p.add_argument("--search-in", choices=("text", "images", "both"), default="text",
+                   help="what the search looks in: the records' text, their pictures, or both (05 §5.1)")
     p.add_argument("--filter", action="append", metavar="FACET=VALUE",
                    help="restrict the legs to a facet value (05 §5.2); a range facet takes FROM..TO, "
                         "either end omitted for open; FACET=!VALUE excludes")

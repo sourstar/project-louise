@@ -264,7 +264,7 @@ def run_search(collection_names: list[str] | None, query: str, k: int, mode: str
                all_languages: bool | str = False, private: bool = False,
                filters: dict | None = None, show_in: str | None = None,
                as_of: int | None = None, annotations: list[str] | None = None,
-               kind: str = "all") -> dict:
+               kind: str = "all", search_in: str = "text") -> dict:
     """`verify` opts this query into blocking verify-on-use: every imported
     chunk among the results is recomputed locally before the answer is given
     (architecture-v2.md §6 T4). Off by default — it costs an embed call per
@@ -276,10 +276,15 @@ def run_search(collection_names: list[str] | None, query: str, k: int, mode: str
     `annotations`: the annotations collections consulted for that grouping
     (`resolve_annotations`; None = all held). `kind`: facts | literature |
     all, or auto — the question's own, decided beside the legs
-    (app/ask/question_kind.py; docs/notes/fact-fiction-search.md)."""
+    (app/ask/question_kind.py; docs/notes/fact-fiction-search.md).
+    `search_in`: text | images | both — what the search looks in
+    (docs/notes/text-image-search.md)."""
     if kind not in ("facts", "literature", "all", "auto"):
         raise ValueError(f"kind must be auto, facts, literature or all, not {kind!r}")
+    retrieval.check_search_in(search_in)
     shown = {"show_in": show_in} if show_in else {}
+    if search_in != "text":
+        shown["search_in"] = search_in
     if kind != "all":
         shown["kind"] = question_kind.pending(query) if kind == "auto" else kind
     if annotations is not None:

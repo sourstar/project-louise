@@ -194,10 +194,14 @@ def _sweep_unheld_embedders(collections, con=None) -> list[str]:
         # A COLLECTION WITH A FIGURES SIDE NAMES ITS FIGURE LOAD too (09 §9.3
         # `space.figures`; München, 2026-12-25 09:09:34: the louvre's figure
         # load was unloaded "named by no held collection" between two passes,
-        # while louvre, met and gutenberg-nemo held images), whether or not it
-        # embeds images now: like an `off` collection's encoder, it stays
-        # until LocalAI's reclaimer needs its space (2026-11-08)
-        if getattr(getattr(getattr(c, "codex", None), "space", None), "figures", None) is not None:
+        # while louvre, met and gutenberg-nemo held images) — while its
+        # Images box is ticked. AMENDED 2026-12-25 (operator, through München:
+        # "the text only model shall be used when no collection using images
+        # is in use"; docs/notes/one-nemotron-load.md): a collection that
+        # embeds no images names no figure load, and while the figure load
+        # serves text too (`text_load`), `r.model` is that load already and
+        # the text-only load is named by nobody
+        if collections_mod.figures_embed_of(c)[0]:
             try:
                 named.add(embeddings.figures_model_of(r))
             except Exception:   # noqa: BLE001 — no model to name: nothing kept for it

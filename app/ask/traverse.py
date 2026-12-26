@@ -60,14 +60,16 @@ def _sister_edges(sisters, root: str) -> list[tuple[str, str, str, str]] | None:
     from app.hold import text_index
     for m in sisters:
         try:
-            wcon = text_index.writer_connection(Path(m))
-            wcon.execute("BEGIN")
-            try:
-                hit = wcon.execute("SELECT shard FROM relations_indexed WHERE root=? LIMIT 1", (root,)).fetchone()
-                rows = None if hit is None else [tuple(r) for r in wcon.execute(
-                    "SELECT from_uid, to_id, type, snapshot FROM relations WHERE shard=?", (hit[0],))]
-            finally:
-                wcon.commit()
+            # one shard's look, one connection, closed with it (`writer_reading`)
+            with text_index.writer_reading(Path(m)) as wcon:
+                wcon.execute("BEGIN")
+                try:
+                    hit = wcon.execute("SELECT shard FROM relations_indexed WHERE root=? LIMIT 1",
+                                       (root,)).fetchone()
+                    rows = None if hit is None else [tuple(r) for r in wcon.execute(
+                        "SELECT from_uid, to_id, type, snapshot FROM relations WHERE shard=?", (hit[0],))]
+                finally:
+                    wcon.commit()
         except sqlite3.Error:
             continue                      # not indexed there, or not readable: nothing taken
         if rows is not None:

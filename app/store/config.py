@@ -452,6 +452,9 @@ FIGURE_WRITERS = int(os.getenv("FIGURE_WRITERS", "2"))
 #: what the fast cache keeps free above the plates' floor before a figures spool is
 #: kept there (app/pack/plate_cache.py `spool_dir`): two writers' parts, ~16 GB each on the Met
 FIGURE_SPOOL_RESERVE_GIB = float(os.getenv("FIGURE_SPOOL_RESERVE_GIB", "40"))
+#: how often the text-load selection is read again (app/engines/text_load.py):
+#: the longest a switch between the text-only and the figures load waits
+TEXT_LOAD_LOOK_S = float(os.getenv("TEXT_LOAD_LOOK_S", "30"))
 
 # ---- the figures keeper (app/node/worker_figures.py; docs/notes/figures-embed-stage.md)
 # THE WORKER EMBEDS A COLLECTION'S IMAGES as it embeds its text (operator,

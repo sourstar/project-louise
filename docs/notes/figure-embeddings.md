@@ -52,6 +52,9 @@ a space without figures hashes as it always did, so no held collection moves.
   by cosine in the same function; the text side is untouched by construction.
 - cons: a collection that adds figures gets a new `space_id`, so it is re-created
   (D7); a second model entry holds the text weights twice while figures embed.
+  *Amended 2026-12-25* (the operator, through München: "it is a waste of space to have 2
+  models"): one load serves both while a figures collection is in use
+  (docs/notes/one-nemotron-load.md).
 - rejected: a second space per collection (breaks invariant 1); a `modality =
   "image"` collection of its own (an image would be split from its record).
 
@@ -442,3 +445,15 @@ VEGA tag form `image` (09's tag section).
   run is gated without fresh contexts (statement version 5), and the keeper
   counts the figure load with its context. Tests:
   tests/hold/test_ignored_inputs.py (7).
+- 2026-12-25: THE READER CHOOSES TEXT, IMAGES OR BOTH (the operator: "the
+  search for text, images or both above the quality/speed switch box";
+  docs/notes/text-image-search.md). `search_in` on every door (the Ask page,
+  `/api/search`, `/v1/chat/completions`, `/api/ask/search`, the MCP's
+  `louise_search`); Text is the search as it was, Images the figure leg
+  alone (no text, catalogue or vector search; the query embedded once), Both
+  the four fused. `FIGURE_LEG` stays off: the default is unchanged until the
+  leg is measured. Found with it: a collection that embeds only its images
+  had no figure search (the leg took its vector from a vector leg that
+  embeds nothing without a text table); the leg now embeds the query itself
+  there (`embeddings.query_vector`, the same run check).
+
