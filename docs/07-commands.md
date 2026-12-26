@@ -2017,7 +2017,14 @@ knows, it is queued as that command. What signs, or outlives a request, is
 queued (202) and followed at `/api/v1/jobs/<id>`. A command with no explicit
 route is queued as above. `/openapi.json` describes the explicit routes.
 
-**Versions side by side.** Within a version a route, a key a request may leave
+**One version until production** (operator, 2026-12-26: "This is a development
+system keep /api/v1/ until we switch to production"). Until the operator says
+that Louise is in production, `/api/v1/` is the only version: a change that would
+break a client is made in it, named and dated in this section, the web interface
+and the phone client changed with it. No `/api/v2/` is opened and no old form is
+kept. What follows binds from that switch on.
+
+**Versions side by side** (from production on). Within a version a route, a key a request may leave
 out and a key of an answer may be ADDED at any time, and a client ignores the
 keys it does not know. Nothing else changes in it. Removing or renaming a route
 or a key, giving one another meaning, or requiring a new one is an amendment of

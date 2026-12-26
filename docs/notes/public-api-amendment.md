@@ -13,7 +13,8 @@ ROUTE IS BUILT.
 1. 07 §7.4 says of the GUI's routes that "no client outside the node should
    rely on them". It says the opposite from now on: every route is public.
 2. Each of the GUI's routes gets a public address under `/api/v1`.
-3. A change that would break a client opens a new version beside the old one.
+3. Once in production, a change that would break a client opens a new version
+   beside the old one; until then `/api/v1` is changed in place.
 4. An error has one shape. Today there are three.
 5. A request made with the login cookie must show that it comes from Louise's
    own page.
@@ -34,7 +35,9 @@ under it?
 | **A2. Versions side by side** (`/api/v1`, `/api/v2`) | An old app keeps working | Two sets of routes to keep and test; every address changes now |
 | A3. No promise (status quo) | Nothing to do | An old app breaks with no reason given |
 
-**DECIDED: A2** (the draft had recommended A1).
+**DECIDED: A2** (the draft had recommended A1), **from production on**. Until
+then `/api/v1` alone, changed in place (operator, 2026-12-26, verbatim: "This is
+a development system keep /api/v1/ until we switch to production").
 
 ### B. A button and a command of the same name
 
@@ -73,8 +76,8 @@ What A2 fixed beyond the draft, so that it can be kept:
 
 - every GUI route is `/api/v1/…`; `/api/versions` lists what the node answers;
 - a new version answers every route, so a client uses one version throughout;
-- commands with no explicit route are outside the promise: they follow the
-  command line, which would otherwise be frozen by old clients;
+- commands with no explicit route are outside the promise, in production too:
+  they follow the command line, which old clients would otherwise freeze;
 - clients that are not the GUI's kind keep their unversioned addresses: OpenAI's,
   MCP, LocalAGI, the peers, cron's `/api/mode`, and `/api/control`, `/api/search`,
   `/api/verify`.
