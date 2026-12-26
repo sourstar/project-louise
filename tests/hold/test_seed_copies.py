@@ -55,6 +55,18 @@ def _jobs(n, *, hold=None, first=None):
     return [job(i) for i in range(n)], started, ended, live
 
 
+def _refuse_once_job_1_runs(hold, box):
+    """Job 0's refusal, raised once job 1 is in flight (bounded), so the
+    test does not hang on which copy thread starts first."""
+    def refuse():
+        deadline = time.monotonic() + 5
+        while 1 not in box["started"] and time.monotonic() < deadline:
+            time.sleep(0.005)
+        threading.Timer(0.3, hold.set).start()
+        raise CodexError("its pieces root is not the snapshot's")
+    return refuse
+
+
 def test_parts_are_copied_several_at_a_time_and_counted(eight):
     jobs, started, ended, live = _jobs(12)
     counts = {"copied": 0, "present": 0}
@@ -74,12 +86,9 @@ def test_the_node_profile_bounds_the_copies(monkeypatch):
 
 
 def test_a_refusal_cancels_the_copies_not_started_and_lets_those_running_finish(eight):
-    hold = threading.Event()
-
-    def refuse():
-        threading.Timer(0.3, hold.set).start()
-        raise CodexError("its pieces root is not the snapshot's")
-    jobs, started, ended, _live = _jobs(20, hold=hold, first=refuse)
+    hold, box = threading.Event(), {}
+    jobs, started, ended, _live = _jobs(20, hold=hold, first=_refuse_once_job_1_runs(hold, box))
+    box["started"] = started
     counts = {"copied": 0, "present": 0}
     with pytest.raises(CodexError, match="pieces root"):
         seed._copy_parts(jobs, counts, copies=2)
@@ -87,6 +96,28 @@ def test_a_refusal_cancels_the_copies_not_started_and_lets_those_running_finish(
     assert started == ended                          # …and every one it started finished
     assert 0 in started and len(started) <= 3        # job 0, job 1 and the one job 0's thread took next
     assert not started & set(range(3, 20))
+
+
+def test_a_refusal_starts_nothing_more_while_the_main_thread_is_late(eight, monkeypatch):
+    """The suite of 2026-12-26: all 20 copies started behind a refusal, the
+    main thread descheduled past the 0.3 s before the copies in flight ended,
+    so `cancel_futures` came too late. Here the main thread is held 0.6 s
+    on every result: the refusing copy's own thread stops the rest."""
+    import concurrent.futures as cf
+    real = cf.Future.result
+
+    def late(self, timeout=None):
+        time.sleep(0.6)
+        return real(self, timeout)
+    monkeypatch.setattr(cf.Future, "result", late)
+    hold, box = threading.Event(), {}
+    jobs, started, ended, _live = _jobs(20, hold=hold, first=_refuse_once_job_1_runs(hold, box))
+    box["started"] = started
+    counts = {"copied": 0, "present": 0}
+    with pytest.raises(CodexError, match="pieces root"):
+        seed._copy_parts(jobs, counts, copies=2)
+    assert hold.is_set()                              # it waited for job 1, in flight
+    assert started == ended == {0, 1}                # job 0 refused; nothing else started
 
 
 def test_a_stop_cancels_the_copies_not_started_and_lets_those_running_finish(eight):
