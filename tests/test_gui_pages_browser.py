@@ -182,7 +182,9 @@ def written(answers, tmp_path):
     out = {**answers, "cards": _rich(answers["cards"]), "gpu": _gpu(answers["gpu"])}
     system = out["show"]["system"]
     system["health"] = [{"names": ["chat"], "url": "http://a", "ok": True}, {"names": ["rerank"], "url": "http://b", "ok": False}]
-    system["model_pins"] = {"pins": [], "stuck": [], "failures": {"count": 1, "recent": []},
+    # a pin as model_pins.status() gives it: its holders a mapping of name to renewal time
+    system["model_pins"] = {"pins": [{"model": "vega-nemotron", "server": "http://a", "prior": False,
+                                      "holders": {"worker embed gutenberg": 1766700000.0, "a gate": 1766700001.0}}], "stuck": [], "failures": {"count": 1, "recent": []},
                             "shown": {"count": 1, "fresh": 1, "recent": [{"at": 1, "call": "pin", "model": "m", "server": "s", "holder": "a gate", "collection": None, "detail": "refused"}]}}
     system["server_models"] = ["big-model", "small-model"]
     out["log"] = {"events": [{"ts": 1766700000.0, "level": "error", "collection": "gutenberg", "stage": "embed", "doc_uid": "7", "message": "<b>it broke</b>"}]}

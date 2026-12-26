@@ -37,7 +37,7 @@ const [dir, gui] = process.argv.slice(2);
   check(cut === 3, 'a read whose connection was cut is asked again', cut);
   check(await until(() => /Arc Pro B70/.test(document.querySelector('main').textContent)), 'the card is shown');
   const said = await main();
-  for (const says of ['16.321 tokens/s', 'fan 900 RPM', 'power clamped', 'VRAM 14/32 GiB', 'Paging RAM', 'http://b: no answer', '1 unreachable', '1 failed call']) check(said.includes(says), 'the System says: ' + says);
+  for (const says of ['16.321 tokens/s', 'fan 900 RPM', 'power clamped', 'VRAM 14/32 GiB', 'Paging RAM', 'http://b: no answer', '1 unreachable', '1 failed call', '1 held', 'worker embed gutenberg', 'vega-nemotron @ http://a']) check(said.includes(says), 'the System says: ' + says);
   check(await page.evaluate(() => document.getElementById('sys-health').open && document.getElementById('sys-pins').open && !document.getElementById('sys-models').open), 'what needs an act is open by itself, the rest closed');
   check(!node.calls.some(c => c.path === '/api/node/log'), 'the log is not asked for before it is opened');
   await page.evaluate(() => { document.getElementById('sys-log').open = true; });

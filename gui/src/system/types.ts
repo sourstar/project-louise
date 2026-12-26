@@ -10,7 +10,8 @@ export interface ModeOfUse {
   down_in_force: string; up_in_force: string; network: string | null; network_key: string | null; embedding: string | null;
 }
 interface Failure { at: number; call: string; model: string; server: string; holder: string; collection: string | null; detail: string }
-interface Pin { model: string; server: string; prior: boolean; holders: string[]; restore_attempts?: number }
+// holders: each holder's name and the time its hold was last renewed (state/model-pins.json, app/engines/model_pins.py)
+interface Pin { model: string; server: string; prior: boolean; holders: Record<string, number>; restore_attempts?: number }
 export interface SystemShown {
   models: ModelUse[]; server_models: string[]; tts_steps_range: [number, number];
   modes: { mode: string; rows: ModeOfUse[]; networks: [string, string][]; embeddings: [string, string][]; one_model: string | null; budget: { down: string; up: string } };
