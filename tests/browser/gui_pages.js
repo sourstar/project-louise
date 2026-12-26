@@ -67,6 +67,7 @@ const [dir, gui] = process.argv.slice(2);
   // ---- Connect, Help ----
   await node.visit('/app/connect', '#skill');
   check(/\/v1/.test(await main()) && /mcpServers/.test(await main()) && await page.evaluate(() => document.querySelector('#skill a').getAttribute('href')) === '/api/ask/skill.md', 'Connect is filled in');
+  check(await page.evaluate(() => document.getElementById('phone').getAttribute('href') === 'louise://connect?node=' + encodeURIComponent(location.origin)), 'and tells the phone\'s app the address, never the key');
   await node.visit('/app/help#packs', '#packs');
   check(await page.evaluate(() => document.querySelector('.help-tabs .active').textContent) === 'Sharing (P2P)', 'an address with a section opens its tab');
   await press('.help-tabs', 'Reference');

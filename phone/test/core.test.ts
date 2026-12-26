@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { events, follow } from '../src/job.ts';
+import { Node, type Answer, type Asked } from '../src/node.ts';
+import { nodeOf } from '../src/pair.ts';
+import { about, direction, heading, point, where } from '../src/place.ts';
+import { Reading } from '../src/reading.ts';
+import { RATE, Recording } from '../src/recording.ts';
+import { cut } from '../src/sentences.ts';
+
+const stream = (...parts: (string | Uint8Array)[]) => new ReadableStream<Uint8Array>({ start(c) { for (const p of parts) c.enqueue(typeof p === 'string' ? new TextEncoder().encode(p) : p); c.close(); } });
+const ok = (over: Partial<Answer>): Answer => ({ ok: true, status: 200, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(4), body: null, ...over });
+
+test('a link names a node by its address alone', () => {
+  assert.equal(nodeOf('louise://connect?node=' + encodeURIComponent('http://192.168.1.5:8090')), 'http://192.168.1.5:8090');
+  assert.equal(nodeOf('louise://connect?node=https%3A%2F%2Fnode.example%2F'), 'https://node.example');
+  for (const bad of [null, 'louise://connect', 'louise://other?node=http://a', 'louise://connect?node=javascript:x', 'louise://connect?node=http%3A%2F%2Fme%3Akey%40evil.example',
+    'louise://connect?node=http%3A%2F%2Fa%2Fpath', 'louise://connect?node=%E0%A4%A']) assert.equal(nodeOf(bad), null, String(bad));
+});
+
+test('events are read however the network cuts them, a letter in two included', async () => {
+  const bytes = new TextEncoder().encode('retry: 2000\n\nevent: status\ndata: {}\n\n: keepalive\n\nid: 7\nevent: delta\ndata: {"text":"perché"}\n\n');
+  const got = [];
+  for await (const e of events(stream(...[...bytes].map(b => new Uint8Array([b]))))) got.push(e);
+  assert.deepEqual(got, [{ id: 0, kind: 'status', data: {} }, { id: 7, kind: 'delta', data: { text: 'perché' } }]);
+});
+
+test('a lost connection is opened again from the last event heard, nothing said twice', async () => {
+  const asked: string[] = [], parts = ['id: 1\nevent: delta\ndata: {"text":"a"}\n\n', 'id: 1\nevent: delta\ndata: {"text":"a"}\n\nid: 2\nevent: delta\ndata: {"text":"b"}\n\nid: 3\nevent: end\ndata: {"state":"done"}\n\n'];
+  const node = new Node('http://n', 't', async (url: string) => { asked.push(url); return ok({ body: stream(parts[asked.length - 1]!) }); });
+  const said: string[] = [];
+  const end = await follow(node, 'j', { event: e => said.push((e.data as { text: string }).text), lost: () => said.push('lost'), back: () => said.push('back') }, new AbortController().signal, { quiet: 1000, retry: 1 });
+  assert.deepEqual(said, ['a', 'lost', 'back', 'b']);
+  assert.deepEqual(asked, ['http://n/api/ask/relay/j/events', 'http://n/api/ask/relay/j/events?after=1']);
+  assert.equal(end.state, 'done');
+});
+
+test('a silent line is cut and opened again; a job the node lost is dropped', async () => {
+  let n = 0;
+  const node = new Node('http://n', '', async (_u: string, init: Asked) => (++n === 1
+    ? ok({ body: new ReadableStream({ start(c) { init.signal!.addEventListener('abort', () => c.error(new Error('cut'))); } }) })
+    : ok({ ok: false, status: 404, json: async () => ({ detail: 'no such job' }) })));
+  const end = await follow(node, 'j', { event() {}, lost() {}, back() {} }, new AbortController().signal, { quiet: 20, retry: 1 });
+  assert.equal(end.state, 'dropped'); assert.equal(n, 2);
+});
+
+test('an answer is cut at the end of its sentences, once each', () => {
+  const text = 'La battaglia di Cannae fu vinta da Annibale [1]. Il gen. Varrone fuggì a Venosa con 3.5 legioni. Poi…\n\n- **Secondo punto** con parole a sufficienza.\n\n[2]\nFine del testo che si legge.';
+  const whole = cut(text, 0, true).pieces;
+  assert.deepEqual(whole, ['La battaglia di Cannae fu vinta da Annibale [1].', 'Il gen. Varrone fuggì a Venosa con 3.5 legioni.', 'Poi…', 'Secondo punto con parole a sufficienza.', '[2]', 'Fine del testo che si legge.'].filter(p => /\p{L}|\p{N}/u.test(p)));
+  const grown: string[] = []; let at = 0;
+  for (let n = 1; n <= text.length; n++) { const c = cut(text.slice(0, n), at, n === text.length); at = c.at; grown.push(...c.pieces); }
+  assert.deepEqual(grown, whole);
+});
+
+test('a reading asks two ahead, plays in order, says which is last, and stops', async () => {
+  const asked: string[] = [], played: number[] = [], says: object[] = [];
+  const node = new Node('http://n', '', async (_u: string, i: Asked) => {
+    asked.push(i.headers['Louise-Reading']!.split('/').slice(1).join('/'));
+    const n = asked.length;
+    return n === 2 ? ok({ ok: false, status: 400 }) : ok({ arrayBuffer: async () => new ArrayBuffer(n) });
+  });
+  await new Promise<void>(done => {
+    const r = new Reading(node, async s => { played.push(s.byteLength); }, s => { says.push(s); if (!s.speaking) done(); });
+    r.grew('The first sentence is long enough. The second'); r.grew('The first sentence is long enough. The second is long enough too. And the th');
+    r.ended('The first sentence is long enough. The second is long enough too. And the third one ends the answer.');
+  });
+  assert.deepEqual(asked, ['0', '1', '2/last']); assert.deepEqual(played, [1, 3]);
+  assert.deepEqual(says, [{ speaking: true }, { speaking: false }]);
+});
+
+const tone = (seconds: number, amp: number, rate = RATE, channels = 1) => Int16Array.from({ length: seconds * rate * channels }, (_, i) => amp * Math.sin(i / channels)).buffer;
+test('a recording waits for the car, ends after a silence, and is the WAV the node takes', () => {
+  const r = new Recording();
+  assert.equal(r.add(tone(3, 0), RATE, 1), false); assert.equal(r.awake, false);
+  assert.equal(r.add(tone(.5, 40), RATE, 1), false); assert.equal(r.awake, true); assert.equal(r.heard, false);
+  assert.equal(r.add(tone(1, 9000), RATE, 1), false); assert.equal(r.heard, true);
+  assert.equal(r.add(tone(1, 40), RATE, 1), false); assert.equal(r.add(tone(1, 40), RATE, 1), true);
+  const v = new DataView(r.wav().buffer);
+  assert.equal(v.getUint32(24, true), 16000); assert.equal(v.getUint32(40, true), 6.5 * 2 * RATE); assert.equal(v.byteLength, 44 + 13 * RATE);
+  const other = new Recording(); other.add(tone(1, 9000, 48000, 2), 48000, 2); assert.equal(other.seconds, 1);
+});
+
+test('the place and the compass in words', () => {
+  const p = { latitude: 48.13743, longitude: -11.57549, accuracy: 4.6, altitude: 519.2, speed: 13.9, at: 0 };
+  assert.equal(where(p), '48.13743° N, 11.57549° W');
+  assert.equal(about(p, 15000), 'within 5 m · altitude 519 m · 50 km/h · 15 s ago');
+  assert.equal(about({ ...p, accuracy: null, altitude: null, speed: null }, 0), '');
+  assert.deepEqual([0, 359, 45, 180, 270, 348.74, 348.76].map(point), ['N', 'N', 'NE', 'S', 'W', 'NNW', 'N']);
+  assert.equal(direction(heading({ trueHeading: 359.7, magHeading: 1, accuracy: 3 })), '0° N');
+  assert.equal(heading({ trueHeading: -1, magHeading: 90, accuracy: 3 }).north, 'magnetic');
+});

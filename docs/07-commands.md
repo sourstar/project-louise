@@ -2077,6 +2077,13 @@ words where the interface was not built. Every page is built (2026-12-26):
 tests/test_gui_browser.py, tests/test_gui_pages_browser.py: nor do the pages while
 they run, and what they read is what the node answers).*
 
+**The phone app** (`phone/`: React Native with Expo, Android; *added
+2026-12-26*) is one more client of the same routes, with a bearer token. It asks
+nobody for an address: the Connect page's link `louise://connect?node=<origin>`,
+opened on the phone, gives it the node's, never a key. The position and the
+compass are read and shown on the phone, and sent nowhere. *Enforced by test
+(tests/test_phone.py).*
+
 **The addresses.** The old address answers too until the old web interface goes;
 then neither it nor the template behind it stays. **†**: a command route
 of that name existed, queued (202); its explicit route answers at once (200). An explicit route that is under `/api` already

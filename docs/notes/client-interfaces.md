@@ -237,6 +237,37 @@ the old pages go.
 - **To work on it:** `npm ci && npm run build` in `gui/`, or `npm run dev` with
   `LOUISE_NODE=<address>` for a page that changes as it is edited.
 
+## 9. The phone app: what is built (2026-12-26)
+
+`phone/`: React Native 0.88 with Expo SDK 58, Android. Operator, 2026-12-26:
+"start the Android app while we wait"; "Add to the android app the GPS position
+and the compass value".
+
+- **It does:** connect from the node's Connect page; ask by typing or speaking;
+  the answer as it is written, read aloud when the question was spoken; its
+  sources; follow-up questions; stop; the position and the compass, shown on
+  request.
+- **Where things are.** `src/node.ts` is the only file that asks the node.
+  `job.ts`, `session.ts`, `sentences.ts`, `reading.ts`, `recording.ts`,
+  `place.ts` and `pair.ts` know nothing of the phone, and the tests run them as
+  they are; `phone.ts` is the microphone, the loudspeaker, the keystore, the
+  position and the compass; the rest draws. The API's types are `gui/`'s.
+- **The microphone** gives raw samples, sent as the WAV the node's voice
+  detection takes. "Listening" is said only once a sample is not zero: a car's
+  Bluetooth gives zeros for its first seconds (hands-free-voice.md).
+- **The compass** says true north once there is a position, magnetic before, and
+  says so when the phone reports it uncalibrated.
+- **Not there yet:** the position in a question and the guide (§6), anything with
+  the screen locked, Android Auto, models on the phone, the other pages.
+- **Packages:** Expo's own modules (audio, file system, location, secure store,
+  build properties), safe-area-context, and the web interface's react-markdown
+  with its two plugins. Exact versions, checksums in the lockfile.
+- **Not run on a phone.** Checked: the types, the logic against the app itself,
+  Android's JavaScript bundle, the screens drawn in a browser. An APK takes the
+  Android SDK (Google's licence to accept) and a signing key.
+- **To work on it:** in `phone/`, `npm ci`, then `npm run check`, `npm test`,
+  `npm run bundle`; `npm run apk` where the Android SDK is.
+
 ## Sources
 
 - LocalAI: the source at 238b1cbd (`core/http/react-ui/package.json`, `src/utils/api.js`, `core/http/app.go`, `core/http/auth/csrf_test.go`); releases [v3.7.0](https://newreleases.io/project/github/mudler/LocalAI/release/v3.7.0), [v4.0.0](https://newreleases.io/project/github/mudler/LocalAI/release/v4.0.0), [v4.8.0](https://newreleases.io/project/github/mudler/LocalAI/release/v4.8.0), [v4.12.0](https://newreleases.io/project/github/mudler/LocalAI/release/v4.12.0), [what landed in 4.0](https://localai.io/blog/what-landed-in-localai-4-0/)

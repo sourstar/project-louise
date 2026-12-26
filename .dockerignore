@@ -6,3 +6,4 @@
 # the web interface is built in its own stage, from its sources and lockfile
 **/node_modules
 app/static/gui
+phone

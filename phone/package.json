@@ -1,0 +1,32 @@
+{
+  "name": "louise-phone",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start --dev-client",
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "bundle": "expo export --platform android --output-dir dist",
+    "apk": "expo prebuild --platform android --no-install && cd android && ./gradlew assembleRelease"
+  },
+  "dependencies": {
+    "expo": "58.1.5",
+    "expo-audio": "58.0.12",
+    "expo-build-properties": "58.0.12",
+    "expo-file-system": "58.0.18",
+    "expo-location": "58.0.24",
+    "expo-secure-store": "58.0.4",
+    "react": "19.3.0",
+    "react-markdown": "10.1.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "5.11.1",
+    "remark-breaks": "4.0.0",
+    "remark-gfm": "4.0.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "typescript": "7.1.2"
+  }
+}

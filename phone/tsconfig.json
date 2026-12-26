@@ -1,0 +1,8 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true, "noUnusedLocals": true, "noUnusedParameters": true, "noUncheckedIndexedAccess": true,
+    "erasableSyntaxOnly": true, "allowImportingTsExtensions": true
+  },
+  "include": ["index.ts", "src", "../gui/src/types.ts"]
+}

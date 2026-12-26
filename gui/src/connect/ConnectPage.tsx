@@ -24,6 +24,10 @@ function Ways({ d }: { d: Connect }) {
     <>
       <div className="panel"><h2>Use Louise from other programs</h2><p>This node answers at <code>{d.base}</code>. <Key d={d} /></p></div>
       <div className="panel">
+        <h2>The Louise app (Android)</h2>
+        <p>On the phone that has the app: <a id="phone" href={'louise://connect?node=' + encodeURIComponent(location.origin)}>Open in the app</a>. It tells the app where this node is; the app then asks for your token.</p>
+      </div>
+      <div className="panel">
         <h2>Open WebUI — Louise answers</h2>
         <p>Louise searches and writes the answer with its sources. In Open WebUI: <b>Admin Settings → Connections → OpenAI API → +</b>, then:</p>
         <Table head={['field', 'value']} rows={[{ cells: ['URL', <code>{d.base}/v1</code>] }, { cells: ['API key', d.token ? <>your key <Copy text={d.token} /></> : <code>{key}</code>] }]} />
