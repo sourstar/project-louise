@@ -90,5 +90,5 @@ change that day.
 
 1. 05: the search options the API lacks and the `history` rename: DONE
    2026-12-26, [search-options-amendment.md](search-options-amendment.md).
-2. Then the debug log, the routes, and the GUI, in client-interfaces.md's order.
+2. The debug log and the routes are BUILT (2026-12-26). Then the GUI, in client-interfaces.md's order.
    The addresses written elsewhere in 05 and 07 change with each route.

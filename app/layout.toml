@@ -79,7 +79,7 @@ members = [
     "ask.ask_pdf", "ask.gutenberg_data",
     # the conversation
     "ask.plain_chat", "ask.condense", "ask.followups", "ask.fillers", "ask.question_card",
-    "ask.question_chain", "ask.query_trace",
+    "ask.question_chain", "ask.query_trace", "ask.debug_log",
     # voice
     "ask.speech", "ask.speech_numbers", "ask.transcribe", "ask.voice", "ask.voice_ping",
     "ask.voice_wake", "ask.synthetic_voice", "ask.speaker", "ask.speaker_enrol",

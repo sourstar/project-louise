@@ -477,6 +477,14 @@ at = ["app/surfaces/web.py:ask_followups", "app/surfaces/web.py:ask_followups_ch
       "app/ask/api.py:mcp_stream"]
 
 [[way]]
+name = "debug-log"
+kind = "none"
+what = "the reader's own requests, as their interface made them: address, body, status, size and times, never an answer's content (app/ask/debug_log.py; 07 §7.4)"
+at = ["app/surfaces/web.py:debug_page", "app/surfaces/web.py:debug_status", "app/surfaces/web.py:debug_switch",
+      "app/surfaces/web.py:debug_delete", "app/surfaces/web.py:debug_entries", "app/surfaces/web.py:debug_download",
+      "app/surfaces/web.py:debug_timings"]
+
+[[way]]
 name = "the-door"
 kind = "none"
 what = "who the caller is and how to connect: the login pages, `/api/me`, Help, the Connect page's skill files, `/` and `/healthz`"

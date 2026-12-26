@@ -86,7 +86,7 @@ def searched(body: SearchBody, keep=None) -> dict[str, Any]:
 async def search(body: SearchBody, request: Request) -> Response:
     """Stopped when its caller goes (app/ask/cancel.py); its result kept for
     the answer that names its `search_id` (app/ask/kept.py)."""
-    from app.ask import cancel, kept, query_trace
+    from app.ask import cancel, debug_log, kept, query_trace
     who, admin = query_trace.viewer_of(request)
     try:
         out = await cancel.while_connected(request, query_trace.run, "ask:search", who, admin, body.query,
@@ -96,6 +96,7 @@ async def search(body: SearchBody, request: Request) -> Response:
     except CodexError as e:
         code = int(getattr(e, "exit_code", 2))
         return JSONResponse({"exit": code, "error": str(e)}, status_code=STATUS.get(code, 500))
+    debug_log.note(stages=out.get("timings"))
     return JSONResponse(out)
 
 

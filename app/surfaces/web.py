@@ -164,6 +164,15 @@ def _share(done, total) -> str:
 TEMPLATES.env.filters["share"] = _share
 TEMPLATES.env.filters["size"] = gpu.size
 TEMPLATES.env.globals["gib_of"] = gpu.gib_of
+from ..ask import debug_log  # noqa: E402 — beside what it gives the pages
+
+
+def debug_home() -> Path:
+    """Where the debug logs are kept: beside the node's own store."""
+    return node_state.path().parent / debug_log.FOLDER
+
+
+TEMPLATES.env.globals.update(debug_shown=debug_log.shown_to, debug_on=lambda v: debug_log.on_for(debug_home(), v))
 
 
 def _ago(when) -> str:
@@ -1515,6 +1524,7 @@ async def ask_query(request: Request, body: AskQueryBody):
         if trace is not None:
             trace.end(error=f"{type(e).__name__}: {e}")
         raise
+    debug_log.note(stages=result.get("timings"))
     sid = keep_search(body.query, result)
     if trace is not None:
         trace.mark("search_done")
@@ -1727,6 +1737,7 @@ def _relay_search_traced(job: relay.Job, body: AskQueryBody, trace) -> dict:
         trace.mark("search_done")
     question_card.after_search(cols, speed=body.speed, ahead=ahead)
     _say_search_timings(body, result)
+    job.timings = result.get("timings")
     if trace is not None:
         trace.search_id = said["search_id"]
     job.emit("result", **said)
@@ -2217,6 +2228,7 @@ async def relay_events(request: Request, job_id: str, after: int = 0):
                     yield ": keepalive\n\n"
                     quiet = 0.0
         finally:
+            debug_log.note(stages=job.timings)
             job.detach()
 
     return StreamingResponse(gen(), media_type="text/event-stream",
@@ -2537,7 +2549,76 @@ def me(request: Request):
     if v.role != "guest" and not v.master:
         u = next((u for u in users.load() if u.name == v.name), None)
         expires = u.expires if u else None
-    return {"name": v.name, "role": v.role, "master": v.master, "expires": expires, "login_required": False}
+    return {"name": v.name, "role": v.role, "master": v.master, "expires": expires, "login_required": False,
+            "debug": debug_log.shown_to(v)}
+
+
+# ---- the debug log (docs/notes/client-interfaces.md §5; app/ask/debug_log.py) ----
+
+def _debugged(request: Request) -> str:
+    """The account whose log this is: the caller's own, no other's."""
+    from ..ask import auth
+    name = auth.account(viewer_of(request))
+    if not debug_log.allowed(name):
+        raise HTTPException(403, "the debug log is for an account an admin has turned it on for (Users)")
+    return str(name)
+
+
+class DebugBody(BaseModel):
+    recording: bool
+
+
+class DebugTimingsBody(BaseModel):
+    now: float                                  # the page's clock, ms since the epoch
+    entries: list[dict] = Field(..., max_length=debug_log.BATCH_MAX)
+
+
+@ask_router.get("/debug", response_class=HTMLResponse)
+def debug_page(request: Request):
+    _debugged(request)
+    return TEMPLATES.TemplateResponse(request, "debug.html", {"active": "debug"})
+
+
+@ask_router.get("/api/ask/debug")
+def debug_status(request: Request):
+    return debug_log.status(debug_home(), _debugged(request))
+
+
+@ask_router.post("/api/ask/debug", dependencies=NAMED)
+def debug_switch(request: Request, body: DebugBody):
+    name = _debugged(request)
+    debug_log.switch(debug_home(), name, body.recording)
+    return debug_log.status(debug_home(), name)
+
+
+@ask_router.delete("/api/ask/debug", dependencies=NAMED)
+def debug_delete(request: Request):
+    name = _debugged(request)
+    debug_log.delete(debug_home(), name)
+    return debug_log.status(debug_home(), name)
+
+
+@ask_router.get("/api/ask/debug/log")
+def debug_entries(request: Request, limit: int = 200):
+    """The newest first, each request with the browser's times of it."""
+    return {"entries": debug_log.entries(debug_home(), _debugged(request), max(1, min(limit, 5000)))}
+
+
+@ask_router.get("/api/ask/debug/download")
+def debug_download(request: Request):
+    return StreamingResponse(debug_log.lines(debug_home(), _debugged(request)), media_type="application/x-ndjson",
+                             headers={"Content-Disposition": 'attachment; filename="louise-debug.jsonl"',
+                                      "Cache-Control": "no-store"})
+
+
+@ask_router.post("/api/ask/debug/timings", dependencies=NAMED)
+def debug_timings(request: Request, body: DebugTimingsBody):
+    """The browser's own times of what this page asked and drew; kept while recording."""
+    from ..ask import auth
+    name = _debugged(request)
+    if not debug_log.recording(debug_home(), name):
+        return {"kept": 0}
+    return {"kept": debug_log.browser(debug_home(), name, body.now, body.entries, auth.tokens_of(request.headers, request.cookies))}
 
 
 def _public_base(request: Request) -> str:
@@ -2627,6 +2708,7 @@ class UserPatch(BaseModel):
     hide_collections: list[str] | None = None     # collection ids
     hide_annotations: list[str] | None = None     # annotations collection ids
     voices: list[str] | None = None               # the voices enabled beside the node's default
+    debug: bool | None = None                     # the debug log and its tab (app/ask/debug_log.py)
 
 
 class GuestPatch(BaseModel):
@@ -2667,12 +2749,12 @@ def users_patch(name: str, body: UserPatch):
     if body.voice is not None:
         u = _users_call(users.set_voice, name, None if body.voice in ("none", "") else body.voice)
     profile = {k: getattr(body, k) for k in ("first_name", "last_name", "hide_collections",
-                                             "hide_annotations", "voices") if getattr(body, k) is not None}
+                                             "hide_annotations", "voices", "debug") if getattr(body, k) is not None}
     if profile:
         u = _users_call(users.set_profile, name, **profile)
     if u is None:
         raise HTTPException(400, "nothing to change: role, expires, voice, first_name, last_name, "
-                                 "hide_collections, hide_annotations, voices")
+                                 "hide_collections, hide_annotations, voices, debug")
     return u.public(users.seen())
 
 

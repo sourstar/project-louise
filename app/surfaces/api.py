@@ -129,6 +129,10 @@ app.add_middleware(idle_trim.IdleClock)
 # (operator, 2026-12-06: "B it is better for any user trying to connect"; app/ask/ask_hold.py)
 from ..ask import ask_hold  # noqa: E402
 app.add_middleware(ask_hold.AskHold)
+# the requests of a reader who records them, timed as they waited: outermost
+# (docs/notes/client-interfaces.md §5; app/ask/debug_log.py)
+from ..ask import debug_log  # noqa: E402
+app.add_middleware(debug_log.Recorder, home=web.debug_home)
 
 def _con():
     # one connection per request keeps things simple; SQLite WAL handles it.

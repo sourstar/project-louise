@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Debug · {{ site_title() }}{% endblock %}
+{% block content %}
+<h1>Debug log</h1>
+<div class="panel">
+  <label class="check"><input type="checkbox" id="rec" onchange="setRec(this)">record what this account's pages and apps ask</label>
+  <div class="note">Every request with its status, size and times, on the node and in the browser. Answers, recordings of
+    your voice and tokens are not kept. Your questions are. The oldest lines go when the log is full.</div>
+  <div class="actions">
+    <button onclick="load()">Refresh</button>
+    <a href="/api/ask/debug/download" download><button type="button">Download</button></a>
+    <button class="danger" onclick="askDelete()">Delete</button>
+    <span class="note" id="size"></span>
+  </div>
+</div>
+<div class="panel" id="debug-log"><div class="note">loading…</div></div>
+{% endblock %}
+{% block scripts %}
+<script>
+const D='/api/ask/debug', H={'Content-Type':'application/json','X-Louise-Client':'web'};
+async function api(path,method,body){
+  const r=await fetch(D+path,{method:method||'GET',headers:H,body:body?JSON.stringify(body):undefined});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw (d.detail||r.statusText);
+  return d;
+}
+const took=v=>v==null?'':(v>=1000?(v/1000).toFixed(2)+' s':Math.round(v)+' ms');
+const bytes=v=>v==null?'':(v>=1e6?(v/1e6).toFixed(1)+' MB':v>=1e3?(v/1e3).toFixed(1)+' kB':v+' B');
+function stat(s){document.getElementById('rec').checked=s.recording;
+  document.getElementById('size').textContent=bytes(s.bytes)+' of '+bytes(s.cap_bytes)}
+async function setRec(box){
+  try{stat(await api('','POST',{recording:box.checked}));toast(box.checked?'recording: open a page':'recording stopped')}
+  catch(e){box.checked=!box.checked;toast('not changed: '+e)}
+}
+function askDelete(){
+  showModal('<h2>Delete the log?</h2><p>Every line recorded for your account is deleted. Recording stays as it is.</p>'
+    +'<div class="actions"><button class="primary" onclick="hideModal()">Keep it</button>'
+    +'<button class="danger" id="del">Delete</button></div>');
+  document.getElementById('del').onclick=async()=>{hideModal();
+    try{await api('','DELETE');load()}catch(e){toast('not deleted: '+e)}};
+}
+function row(e){
+  const w=e.browser||(e.kind==='browser'?e:{}), r=e.kind==='request'?e:{};
+  const more=Object.fromEntries(Object.entries(e).filter(([k])=>!['kind','at','path','method','status'].includes(k)));
+  return '<tr'+(r.status>=400||r.cut?' style="color:var(--err)"':'')+'><td>'+new Date(e.at*1000).toLocaleTimeString()+'</td>'
+    +'<td><details><summary>'+esc((r.method?r.method+' ':'')+(e.path||'drawing: '+e.name))+'</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'
+    +esc(JSON.stringify(more,null,1))+'</pre></details></td>'
+    +'<td>'+esc(r.status??'')+(r.cut?' cut':'')+'</td><td>'+bytes(r.size??w.size)+'</td>'
+    +'<td>'+took(r.first_ms)+'</td><td>'+took(r.ms)+'</td><td>'+took(w.first_ms)+'</td><td>'+took(w.ms)+'</td></tr>';
+}
+async function load(){
+  const log=document.getElementById('debug-log');
+  try{
+    const [s,d]=await Promise.all([api(''),api('/log?limit=300')]); stat(s);
+    log.innerHTML=d.entries.length?'<table><tr><th>time</th><th>request</th><th>status</th><th>size</th>'
+      +'<th>node: first byte</th><th>node: all</th><th>browser: first byte</th><th>browser: all</th></tr>'
+      +d.entries.map(row).join('')+'</table>':'<div class="note">Nothing recorded yet.</div>';
+  }catch(e){log.innerHTML='<div class="note">could not read the log: '+esc(e)+'</div>'}
+}
+load();
+</script>
+{% endblock %}

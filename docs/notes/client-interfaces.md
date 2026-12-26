@@ -121,6 +121,17 @@ templates moved. Gained beyond the table: the phone client is React Native
 
 ## 5. The debug mode
 
+BUILT 2026-12-26 (`app/ask/debug_log.py`, `static/debug.js`, the Debug page; 07 §7.4), as below, before the new
+interface: it records today's pages too. Two things it settles:
+
+- An answer's CONTENT is not kept, only its status, size and times, and the reason of an error: the log says what
+  things cost, and a copyrighted passage or a token shown once has no business in it.
+- `Server-Timing` joins the browser's times to the node's, but a browser gives it to a page over HTTPS alone. Over
+  plain HTTP they join by the address and the nearest time (within 5 s), so two identical requests in that time may swap theirs.
+
+What it costs a request (median of 2,000, the test image's CPU, 2026-12-26): 0.03 ms where nobody records, 0.24 ms
+where this reader does; the line is written by another thread.
+
 - **The flag:** `debug` on each user's profile (`app/ask/users.py`),
   set by an admin (the users tab and `/api/users`), never by the user.
 - **The log:** per user, every request the interface makes and its answer:

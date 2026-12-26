@@ -17,7 +17,8 @@
 <script>/* the reader's theme, before the page draws (admin.css, THE THEMES) */
 try{var t=localStorage.getItem('louise-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <script src="/static/vendor/htmx.min.js?v={{ asset_v }}"></script>
-</head>
+{% if request and request.state and request.state.viewer is defined and debug_on(request.state.viewer) %}<script src="/static/debug.js?v={{ asset_v }}"></script>
+{% endif %}</head>
 <body>
 {% set viewer = request.state.viewer if request and request.state and request.state.viewer is defined else none %}
 <nav>
@@ -39,6 +40,8 @@ try{var t=localStorage.getItem('louise-theme');if(t)document.documentElement.dat
   <a href="/library" class="{{ 'active' if active=='library' else '' }}">Library</a>
   {% endif %}
   <a href="/connect" class="{{ 'active' if active=='connect' else '' }}">Connect</a>
+  {% if viewer and debug_shown(viewer) %}<a href="/debug" class="{{ 'active' if active=='debug' else '' }}">Debug</a>
+  {% endif %}
   <a href="/help" class="{{ 'active' if active=='help' else '' }}">Help</a>
   <select class="theme" id="theme" aria-label="colour theme" title="colour theme"
           onchange="setTheme(this.value)">

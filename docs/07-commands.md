@@ -2082,7 +2082,8 @@ and is not in the tables stays where it is.
 | `GET /api/ask/connect` | `GET /connect` | how to reach the node, with the caller's own token |
 | `GET /api/ask/skill.md`, `skill.zip` | `/connect/louise-skill.md`, `.zip` | the agent skill |
 | `POST /api/login`, `POST /api/logout` | `POST /login`, `POST /admin/login`, `POST /logout` | one login: it takes the admin token too |
-| `GET /api/me` | the same | who the caller is |
+| `GET /api/me` | the same | who the caller is, and whether they have the debug log |
+| `GET`, `POST {recording}`, `DELETE /api/ask/debug`; `GET /api/ask/debug/log?limit=`, `GET /api/ask/debug/download`, `POST /api/ask/debug/timings` | none | the caller's own debug log (below): its state, its switch, its deletion; the newest entries; the whole, one JSON object a line; the browser's own times |
 
 **Library and Archive** (admin)
 
@@ -2284,7 +2285,8 @@ pinned run re-point the lists to the new id through their writer, and a
 re-creation's successor is listed beside its predecessor from its create
 and alone after the swap — `users.follow`; a users file that does not read
 refuses each of them before anything is written) and
-`voices` (the voices enabled); `[guest]` holds the same three lists for
+`voices` (the voices enabled), and `debug` (off by default: the debug log
+below; *added 2026-12-26*); `[guest]` holds the same three lists for
 readers with no account. `PATCH /admin/api/users/{name}` and
 `PATCH /admin/api/guest` write them. A collection or annotations
 collection a reader's lists hide does not exist for that reader, exactly
@@ -2601,6 +2603,15 @@ recording's report says its context's state and latency.
   evictions, parks, returns), the query, the top 50 results with their scores and `moved_by`, and the
   answer's text and how many sources it read. Joined by `search_id`. Nobody else's question is read; no
   token, cookie or key is recorded (invariant 8).
+- THE DEBUG LOG (*added 2026-12-26*, operator: "yes, start with the debug log"; docs/notes/client-interfaces.md §5;
+  `app/ask/debug_log.py`): what one reader's interface asks, and how long each part took. An ADMIN gives it to an
+  account (`debug` in `users.toml`, the users tab, `PATCH /api/users/{name}`), never the reader; the reader then has a
+  Debug page with its switch, and only while that is on is anything recorded. Each request, whatever client sent it:
+  its address, its body when it is text (16,000 characters), status, bytes in and out, the ms to the answer's first and last byte, a
+  stream's events, a search's own stages, and why it was refused; beside it the browser's times for the same request, and how
+  long the page took to draw. NOT kept: an answer's content, audio and other uploads, tokens, cookies, headers, and
+  any value named like a secret (invariant 8). It is in `<LOUISE_ROOT>/state/debug-log/<name>/`, 16 MiB at most, the
+  oldest going first; the reader reads, downloads and deletes their own and nobody else's, and it goes with the account.
 - the LocalAGI routes below require the token read from
   `DEPOSIT_TOKEN_FILE`, reads included, and that token opens nothing
   else: an agent that can write its memory cannot pause the node.
