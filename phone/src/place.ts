@@ -1,5 +1,5 @@
 /** What the position and the compass read as. */
-export interface Position { latitude: number; longitude: number; accuracy: number | null; altitude: number | null; speed: number | null; at: number }
+export interface Position { latitude: number; longitude: number; accuracy: number | null; altitude: number | null; speed: number | null; at: number; course?: number | null }   // course: the way it moves, from true north
 export interface Heading { degrees: number; north: 'true' | 'magnetic'; accuracy: number }   // accuracy: 0 (none) to 3 (high)
 
 const POINTS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
@@ -17,8 +17,10 @@ export const heading = (h: { trueHeading: number; magHeading: number; accuracy: 
 export const direction = (h: Heading): string => `${Math.round(h.degrees) % 360}° ${point(h.degrees)}`;
 /** A position this old is where the reader was. */
 const OLD_MS = 120_000;
-/** What the node is told of the place: a heading only from true north and a calibrated compass. */
+/** Moving this fast, the phone faces where it is held, and the reader where they go. */
+const MOVING = 2;
+/** What the node is told of the place: the way it moves; standing, a heading only from true north and a calibrated compass. */
 export const told = (p: Position | null, h: Heading | null, now: number) => (p && now - p.at < OLD_MS
-  ? { latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy, heading: h && h.north === 'true' && h.accuracy > 1 ? h.degrees : null } : null);
+  ? { latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy, heading: (p.speed ?? 0) >= MOVING && p.course != null && p.course >= 0 ? p.course : h && h.north === 'true' && h.accuracy > 1 ? h.degrees : null } : null);
 export const reliable = (h: Heading): string =>
   h.accuracy <= 1 ? 'not reliable: move the phone in a figure of eight' : `from ${h.north} north`;

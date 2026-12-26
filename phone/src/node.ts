@@ -3,6 +3,7 @@
  *  tests/test_phone.py reads the addresses of this folder, as test_gui.py does
  *  the web interface's. Nothing here knows the phone: the tests run it as it is. */
 import type { Me, Options } from '../../gui/src/types';
+import type { Around } from './guide.ts';
 
 export class Refused extends Error {
   readonly status: number;
@@ -55,8 +56,8 @@ export class Node {
     return r.body;
   }
   /** What is around a position, by the node's own collections: `said` is one sentence of it. */
-  places(p: { latitude: number; longitude: number; accuracy: number | null; heading: number | null; lang?: string }, signal: AbortSignal) {
-    return this.request('POST', '/api/ask/places', { type: 'application/json', data: JSON.stringify(p) }, signal).then(r => r.json() as Promise<{ said: string | null; why?: string }>);
+  places(p: { latitude: number; longitude: number; accuracy: number | null; heading: number | null; lang?: string; limit?: number }, signal: AbortSignal) {
+    return this.request('POST', '/api/ask/places', { type: 'application/json', data: JSON.stringify(p) }, signal).then(r => r.json() as Promise<Around & { said: string | null }>);
   }
   /** The microphone is open: the node keeps the question's models ready. */
   listening() { return this.request('POST', '/api/ask/active?starting=mic').then(() => {}, () => {}); }

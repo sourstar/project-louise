@@ -23,6 +23,8 @@ EARTH_M = 6_371_008.8
 #: looked at in turn, until one holds enough: a town square, then a countryside
 RADII_M = (500.0, 2_000.0, 8_000.0, 30_000.0)
 LIMIT = 8
+#: a place's names given beside the one shown: what a source may call it
+NAMES = 12
 #: a radius is enough once it holds this many
 ENOUGH = 8
 #: how far off a side can still be said: past this the phone's error decides it
@@ -75,6 +77,14 @@ def name_in(names: dict[str, str], lang: str | None) -> str:
     return next(iter(names.values()))
 
 
+def _names(names: dict[str, str]) -> list[str]:
+    """The names a source may use, those of most languages first."""
+    many: dict[str, int] = {}
+    for n in names.values():
+        many[n] = many.get(n, 0) + 1
+    return sorted(many, key=lambda n: (-many[n], n))[:NAMES]
+
+
 def _inside(con: sqlite3.Connection, keys: list[str], lang: str | None, depth: int = 4) -> list[str]:
     """What a place lies in, outward: each step the first of what the record states."""
     out: list[str] = []
@@ -91,13 +101,13 @@ def _inside(con: sqlite3.Connection, keys: list[str], lang: str | None, depth: i
     return out
 
 
-def _of(path: Path, lat: float, lon: float) -> list[tuple[float, tuple]]:
+def _of(path: Path, lat: float, lon: float, enough: int) -> list[tuple[float, tuple]]:
     with closing(sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)) as con:
         found: list[tuple[float, tuple]] = []
         for radius in RADII_M:
             rows = [r for box in _boxes(lat, lon, radius) for r in con.execute(_AROUND, box)]
             found = [(d, r) for r in rows if (d := distance_m(lat, lon, r[1], r[2])) <= radius]
-            if len(found) >= ENOUGH:
+            if len(found) >= enough:
                 break
         return found
 
@@ -125,7 +135,7 @@ def around(root: Path, lat: float, lon: float, *, heading: float | None = None, 
                 indexes.setdefault(p, c.name)
     if not indexes:
         return {"places": [], "inside": [], "said": None, "why": NONE}
-    found = [(d, r, p) for p in indexes for d, r in _of(p, lat, lon)]
+    found = [(d, r, p) for p in indexes for d, r in _of(p, lat, lon, max(ENOUGH, limit))]
     if not found:
         return {"places": [], "inside": [], "said": None,
                 "why": f"No place is known within {RADII_M[-1] / 1000:.0f} km."}
@@ -136,13 +146,14 @@ def around(root: Path, lat: float, lon: float, *, heading: float | None = None, 
     places = []
     for d, (key, plat, plon, _links, names, _in), p in found[:limit]:
         toward = bearing(lat, lon, plat, plon)
-        places.append({"key": key, "collection": indexes[p], "name": name_in(json.loads(names), lang),
+        called = json.loads(names)
+        places.append({"key": key, "collection": indexes[p], "name": name_in(called, lang), "names": _names(called),
                        "latitude": plat, "longitude": plon, "distance_m": _rounded(d), "bearing": round(toward),
                        "side": SIDES[int(((toward - heading) % 360 + 45) // 90) % 4] if sided and d > HERE_M else None})
     _d, nearest, p = min(found, key=lambda f: (f[0], f[1][0]))
     with closing(sqlite3.connect(f"file:{p}?mode=ro&immutable=1", uri=True)) as con:
         inside = _inside(con, json.loads(nearest[5]), lang)
-    return {"places": places, "inside": inside, "said": said(places, inside)}
+    return {"places": places, "inside": inside, "said": said(places[:LIMIT], inside)}
 
 
 def said(places: list[dict[str, Any]], inside: list[str]) -> str:

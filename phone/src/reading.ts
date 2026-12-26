@@ -15,6 +15,7 @@ export class Reading implements Voice {
   private now: { id: string; at: number; text: string; ended: boolean; pieces: string[]; stop: AbortController; more: () => void } | null = null;
   constructor(node: Node, play: Play, says: (state: { speaking: boolean; failed?: string }) => void) { this.node = node; this.play = play; this.says = says; }
 
+  get speaking(): boolean { return this.now !== null; }
   grew(text: string): void { this.take(text, false); }
   ended(text: string): void { this.take(text, true); }
   /** A finished answer, read from its beginning. */

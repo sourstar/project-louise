@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { Hit, Options } from '../../gui/src/types';
+import { Guide } from './guide.ts';
+import { GuidePanel } from './GuidePanel.tsx';
 import { S } from './look.ts';
 import { Markdown } from './Markdown.tsx';
 import { Refused, type Node } from './node.ts';
@@ -10,6 +12,7 @@ import { PlacePanel } from './PlacePanel.tsx';
 import { Reading } from './reading.ts';
 import { Session, type Where } from './session.ts';
 import { useStore } from './store.ts';
+import { ToldFile } from './told.ts';
 import { Button, Note, Panel } from './ui.tsx';
 
 function Source({ hit, label }: { hit: Hit; label: string }) {
@@ -26,14 +29,16 @@ function Source({ hit, label }: { hit: Hit; label: string }) {
   );
 }
 
-const WHERE_MS = 5000;
+const WHERE_MS = 5000, GUIDE_PLACES = 40;
+const locale = () => Intl.DateTimeFormat().resolvedOptions().locale;
 const PHASE = { none: '', searching: 'Searching…', answering: 'Writing the answer…', done: '', stopped: 'Stopped.' };
 
 export function AskScreen({ node, title, leave }: { node: Node; title: string; leave: () => void }) {
   const [voice, setVoice] = useState<{ speaking: boolean; failed?: string }>({ speaking: false });
   const reading = useMemo(() => new Reading(node, play, setVoice), [node]);
-  const [here, setHere] = useState(false), place = usePlace(here), [lost, setLost] = useState('');
-  const now = useRef({ here, place }); now.current = { here, place };
+  const [here, setHere] = useState(false), [guided, setGuided] = useState(false), [memory] = useState(() => new ToldFile()), guide = useRef<Guide | null>(null);
+  const place = usePlace(here || guided, guided ? (p, h) => guide.current?.at(p, h) : null), [lost, setLost] = useState('');
+  const now = useRef({ here: here || guided, place }); now.current = { here: here || guided, place };
   const session = useMemo(() => {
     const where: Where = async stop => {
       setLost('');
@@ -43,7 +48,7 @@ export function AskScreen({ node, title, leave }: { node: Node; title: string; l
       const bound = new AbortController(), end = () => bound.abort(), t = setTimeout(end, WHERE_MS);
       stop.addEventListener('abort', end);
       try {
-        const got = await node.places({ ...at, lang: Intl.DateTimeFormat().resolvedOptions().locale }, bound.signal);
+        const got = await node.places({ ...at, lang: locale() }, bound.signal);
         if (!got.said) setLost(got.why ?? 'the node knows no place around you');
         return got.said ?? '';
       } catch (e) {
@@ -73,13 +78,25 @@ export function AskScreen({ node, title, leave }: { node: Node; title: string; l
     void toggle();
   };
   const busy = s.phase === 'searching' || s.phase === 'answering';
+  const recording = useRef(false); recording.current = mic !== 'off' || writing;
+  const guiding = useMemo(() => new Guide({
+    around: (p, stop) => node.places({ ...p, lang: locale(), limit: GUIDE_PLACES }, stop),
+    tell: tale => session.tell(tale, locale().split('-')[0]!),
+    stop: () => { reading.stop(); session.stop(); }, memory,
+    // read where it is, not as last drawn: a locked screen is not drawn
+    busy: () => recording.current || reading.speaking || ['searching', 'answering'].includes(session.shown.get().phase),
+  }), [node, session, reading, memory]);
+  guide.current = guiding;
+  useEffect(() => () => guiding.set(false), [guiding]);
   const says = mic === 'connecting' ? 'The microphone is connecting (a car takes a few seconds)…' : mic === 'recording' ? 'Listening: speak now.' : writing ? 'Writing down what you said…' : PHASE[s.phase];
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <ScrollView contentContainerStyle={S.scroll} keyboardShouldPersistTaps="handled">
         <View style={[S.row, { justifyContent: 'space-between' }]}><Text style={S.h1} accessibilityRole="header">{title}</Text><Button says="Disconnect" press={leave} /></View>
-        <PlacePanel on={here} setOn={setHere} place={place} />
+        {!guided && <PlacePanel on={here} setOn={setHere} place={place} />}
+        <GuidePanel guide={guiding} told={memory} start={() => { setGuided(true); guiding.set(true); }} stop={() => { guiding.set(false); setGuided(false); }} />
+        {guided && !!place.why && <Note wrong>{place.why}</Note>}
         {!!s.question && <Text style={[S.text, S.bold]}>{s.question}</Text>}
         {!!s.near && <Note>{s.near}</Note>}
         {!!s.searchedAs && <Note>Searched as: {s.searchedAs}</Note>}

@@ -1,5 +1,6 @@
 /** The app's own logic on the app itself (tests/test_phone.py): node real.ts ADDRESS TOKEN */
 import assert from 'node:assert/strict';
+import { Guide } from '../src/guide.ts';
 import { Node, Refused, type Fetch } from '../src/node.ts';
 import { Reading } from '../src/reading.ts';
 import { RATE, Recording } from '../src/recording.ts';
@@ -41,6 +42,16 @@ assert.equal(played.length, 2);
 assert.equal(session.follows, true);
 await session.ask('and who tells it');
 assert.equal(session.shown.get().phase, 'done', session.shown.get().notice);
+// the guide: the place beside, told of in the reader's language; nothing where no source speaks of it
+const told = new Map<string, { level: 1 | 2; at: number }>();
+const guide = new Guide({ around: (p, stop) => node.places({ ...p, lang: 'de-DE', limit: 40 }, stop), tell: t => session.tell(t, 'de'), stop: () => session.stop(),
+  busy: () => reading.speaking, memory: { of: k => told.get(k) ?? null, set: (k, level, at) => { told.set(k, { level, at }); } } });
+guide.set(true);
+const here = () => guide.at({ latitude: 48.1373, longitude: 11.5755, accuracy: 5, altitude: null, speed: 0, at: Date.now() }, null);
+for (const t0 = Date.now(); !told.size && Date.now() - t0 < 20_000; await new Promise(r => setTimeout(r, 50))) here();
+assert.deepEqual([...told].map(([k, v]) => [k, v.level]), [['wikidata:Q4', 1]]);
+assert.equal(session.shown.get().question, 'Frauenkirche · 230 m');
+guide.set(false);
 session.forget();
 assert.equal(session.follows, false);
 console.log('ALL PASSED');

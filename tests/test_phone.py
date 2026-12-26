@@ -52,13 +52,19 @@ def test_one_file_asks_the_node_and_nothing_writes_a_log():
 
 
 def test_the_place_goes_to_the_node_alone_and_only_while_asked():
-    """The phone's own geocoder would send it to Google; it is read in the
-    foreground alone, and told by one request."""
+    """The phone's own geocoder would send it to Google. It is told by one
+    request. With the screen locked it is read for the guide alone, under
+    Android's own notification and with no "all the time" permission."""
     source = {f.name: f.read_text(encoding="utf-8") for f in SOURCES}
-    assert not any("eocodeAsync" in t or "BackgroundPermission" in t or "startLocationUpdates" in t for t in source.values())
+    assert not any("eocodeAsync" in t or "BackgroundPermission" in t for t in source.values())
     assert {n for n, t in source.items() if "expo-location" in t} == {"phone.ts"}
     assert {n for n, t in source.items() if ".places(" in t} == {"AskScreen.tsx"}
     assert "if (!now.current.here) return '';" in source["AskScreen.tsx"]
+    assert {n for n, t in source.items() if "foregroundService" in t} == {"phone.ts"}
+    assert "else await Location.stopLocationUpdatesAsync(GUIDE);" in source["phone.ts"], "an ended app is not followed"
+    # what was told says where the reader has been: written by one file, sent by none
+    assert {n for n, t in source.items() if "expo-file-system" in t} == {"phone.ts", "told.ts"}
+    assert "node" not in re.sub(r"/\*.*?\*/", "", source["told.ts"], flags=re.S)
     android = json.loads((PHONE / "app.json").read_text(encoding="utf-8"))["expo"]["android"]
     assert not any("BACKGROUND" in p for p in android["permissions"]) and android["allowBackup"] is False
 
@@ -83,9 +89,10 @@ def test_the_logic_on_the_app_itself(isolated_config, monkeypatch, tmp_path):
     from app.ask import condense
     from app.engines import llm
     from app.surfaces import api
-    calls = _searches(monkeypatch, [_hit(1), _hit(2)])
+    calls = _searches(monkeypatch, [_hit(1), _hit(2, text="Die FRAUENKIRCHE steht in München.")])
     munich(monkeypatch, tmp_path)
     turns: list = []
+    langs: list = []
     monkeypatch.setattr(condense, "_ask", lambda t, q: turns.append(t) or json.dumps({"question": f"{q} in München"}))
 
     def stream(messages, temperature=0.3):
@@ -94,7 +101,7 @@ def test_the_logic_on_the_app_itself(isolated_config, monkeypatch, tmp_path):
         return SimpleNamespace(whole=True)
     monkeypatch.setattr(llm, "chat_stream", stream)
     monkeypatch.setattr(api.retrieval, "build_answer_messages",
-                        lambda q, r, answer_lang=None, **kw: [{"role": "system", "content": "s"},
+                        lambda q, r, answer_lang=None, **kw: langs.append(answer_lang) or [{"role": "system", "content": "s"},
                                                                {"role": "user", "content": q}])
     clips: list[bytes] = []
     monkeypatch.setattr(transcribe, "transcribe", lambda audio, name, ctype, fields, **kw: clips.append(audio) or transcribe.Answer(
@@ -107,7 +114,11 @@ def test_the_logic_on_the_app_itself(isolated_config, monkeypatch, tmp_path):
         assert "ALL PASSED" in _node("test/real.ts", address, token)
     # the recording is the form the node's voice detection takes
     assert len(clips) == 1 and transcribe.pcm16_mono_16k(clips[0]) is not None
-    assert read == [("Captain Ahab hunts the white whale [1].", 0, False), ("He dies in the attempt at the end [2].", 1, True)]
+    assert read[:2] == [("Captain Ahab hunts the white whale [1].", 0, False), ("He dies in the attempt at the end [2].", 1, True)]
     # where the reader is came before the question, and the question was searched with it
     assert turns[0][-2]["content"].startswith("I am in Altstadt, München.")
     assert calls[0][0] == "who hunts the whale in München"
+    # the guide: each place a question of its own, no conversation before it, answered in the reader's language
+    assert [c[0] for c in calls[2:]] == ["What is Marienplatz, Altstadt, München, and what is its history?",
+                                         "What is Frauenkirche, Altstadt, München, and what is its history?"]
+    assert langs == [None, None, "de"] and len(turns) == 2

@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { events, follow } from '../src/job.ts';
 import { Node, type Answer, type Asked } from '../src/node.ts';
 import { nodeOf } from '../src/pair.ts';
+import { Guide, next, reach, tale, type Around, type Did, type Memory, type Near, type Tale } from '../src/guide.ts';
+import { speaks } from '../src/session.ts';
 import { about, direction, heading, point, told, where } from '../src/place.ts';
 import { Reading } from '../src/reading.ts';
 import { RATE, Recording } from '../src/recording.ts';
@@ -92,5 +94,61 @@ test('the place and the compass in words', () => {
   const h = (accuracy: number, north: 'true' | 'magnetic' = 'true') => ({ degrees: 90, north, accuracy });
   assert.equal(told(p, h(3), 1000)?.heading, 90);
   assert.equal(told(p, h(1), 1000)?.heading, null); assert.equal(told(p, h(3, 'magnetic'), 1000)?.heading, null); assert.equal(told(p, null, 1000)?.heading, null);
+  const moving = { ...p, course: 200 };
+  assert.equal(told(moving, h(3), 0)?.heading, 200); assert.equal(told({ ...moving, speed: 0.5 }, h(3), 0)?.heading, 90); assert.equal(told({ ...moving, course: -1 }, null, 0)?.heading, null);
   assert.equal(told(p, null, 121_000), null); assert.equal(told(null, h(3), 0), null);
+});
+
+const near = (key: string, distance_m = 100, side: string | null = null): Near => ({ key, name: 'Place ' + key, names: ['Ort ' + key], distance_m, side });
+const memory = (): Memory & { all: Map<string, { level: 1 | 2; at: number }> } => {
+  const all = new Map<string, { level: 1 | 2; at: number }>();
+  return { all, of: k => all.get(k) ?? null, set: (k, level, at) => { all.set(k, { level, at }); } };
+};
+
+test('the guide takes what is ahead and within reach, new before known, and nothing twice', () => {
+  const m = memory(), places = [near('a', 400), near('b', 200, 'behind'), near('c', 240)], none = new Set<string>();
+  assert.deepEqual([null, 1.4, 13.9, 100].map(reach), [250, 250, 834, 3000]);
+  assert.equal(next(places, 0, m, 0, none)?.place.key, 'b'); assert.equal(next(places, 14, m, 0, none)?.place.key, 'a');
+  assert.equal(next(places, 0, m, 0, new Set(['b']))?.place.key, 'c');
+  m.set('b', 1, 0); m.set('c', 1, 0);
+  assert.equal(next(places, 0, m, 1000, none), null);
+  assert.deepEqual(next(places, 0, m, 90_000_000, none), { place: places[1], level: 2 });
+  m.set('b', 2, 0); m.set('c', 2, 0);
+  assert.equal(next(places, 0, m, 90_000_000, none), null);
+  assert.equal(tale(places[0]!, ['Altstadt', 'München'], 1).question, 'What is Place a, Altstadt, München, and what is its history?');
+  assert.equal(tale(near('a', 1240, 'ahead'), [], 2).title, 'Place a · 1.2 km · ahead');
+});
+
+test('a source speaks of a place by one of its names, however it is accented', () => {
+  const hit = (title: string, text: string) => [{ title, text }] as never;
+  assert.equal(speaks(hit('', 'Die Kirche von SAO TOME steht'), ['Church', 'São Tomé']), true);
+  assert.equal(speaks(hit('A book', 'about whales'), ['Frauenkirche', 'a']), false);
+  assert.equal(speaks([], ['Frauenkirche']), false);
+});
+
+test('the guide goes on by the positions alone, waits for the reader, and stops', async () => {
+  let now = 1_000_000, busy = false, asked = 0, stops = 0, did: Did = 'told', hold: ((d: Did) => void) | null = null;
+  let around: () => Promise<Around> = async () => ({ places: [near('a'), near('b'), near('c')], inside: ['Town'] });
+  const tales: Tale[] = [], m = memory();
+  const g = new Guide({ around: () => { asked++; return around(); }, tell: async t => { tales.push(t); return hold ? new Promise<Did>(d => { hold = d; }) : did; },
+    stop: () => { stops++; hold?.('stopped'); }, busy: () => busy, memory: m, now: () => now });
+  const at = async (after = 2000) => { now += after; g.at({ latitude: 1, longitude: 1, accuracy: 5, altitude: null, speed: 0, at: now }, null); for (let i = 0; i < 9; i++) await null; };
+  const names = () => tales.map(t => t.names[0]!.slice(-1)).join('');
+  await at(); assert.equal(asked, 0, 'off, nothing is asked');
+  g.set(true); await at(); assert.equal(names(), 'a'); assert.deepEqual(m.of('a')?.level, 1);
+  busy = true; await at(20_000); await at(20_000); assert.equal(names(), 'a', 'it is being read, or the reader speaks');
+  busy = false; await at(5000); assert.equal(names(), 'a', 'a pause after it');
+  await at(); assert.equal(names(), 'ab');
+  g.further(); await at(100); assert.equal(names(), 'abb'); assert.equal(m.of('b')?.level, 2);
+  did = 'nothing'; await at(20_000); assert.equal(names(), 'abbc'); assert.equal(m.of('c'), null); assert.match(g.shown.get().says, /No source/);
+  await at(20_000); assert.equal(names(), 'abbc', 'nothing is written of it: not asked again on this trip');
+  around = async () => { throw new Error('away'); };
+  await at(20_000); assert.match(g.shown.get().says, /away/);
+  const before = asked; await at(20_000); assert.equal(asked, before); await at(20_000); assert.equal(asked, before + 1);
+  // a place skipped before a word of it is not begun again
+  around = async () => ({ places: [near('d'), near('e')], inside: [] }); hold = () => {}; await at(40_000); assert.equal(names(), 'abbcd');
+  g.skip(); for (let i = 0; i < 9; i++) await null;
+  await at(100); assert.equal(names(), 'abbcde'); assert.equal(m.of('d'), null);
+  const s = stops; g.set(false); assert.equal(stops, s + 1); assert.deepEqual(g.shown.get(), { on: false, says: '', place: null });
+  await at(60_000); assert.equal(names(), 'abbcde');
 });

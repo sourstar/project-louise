@@ -2097,7 +2097,7 @@ they run, and what they read is what the node answers).*
 2026-12-26*) is one more client of the same routes, with a bearer token. It asks
 nobody for an address: the Connect page's link `louise://connect?node=<origin>`,
 opened on the phone, gives it the node's, never a key. The position and the
-compass are read while the reader asks for it ("Use where I am"); then each question
+compass are read while the reader asks for it ("Use where I am", or "Guide me"); then each question
 first tells the node where they are (`/api/ask/places`), and nobody else. *Enforced by test
 (tests/test_phone.py).*
 
@@ -2111,7 +2111,7 @@ and is not in the tables stays where it is.
 | new | today | what it does |
 |---|---|---|
 | `/api/ask/<rest>`, same method | `/ask/<rest>`: `relay`, `relay/<id>`, `relay/<id>/events`, `active`, `followups`, `suggest`, `translate`, `translate/stream`, `voice`, `voices`, `voice/name`, `voice/phrases`, `voice/heard`, `voice/fillers`, `voice/fillers/<id>`, `voice/fillers/used`, `voice/report`, `voice/timeline`, `voiceprint` | as today, but `relay`'s `search` is the body of `/api/ask/search` and its `result` event that route's answer, as JSON, not HTML |
-| `POST /api/ask/places {latitude, longitude, heading, accuracy, lang}` | none | what is around a position (*added 2026-12-26*, operator: "use the GPS position in questions"): `places`, near and well known first, each with its distance, its bearing and, where a heading is given, its side; `inside`, what the reader is in; `said`, the two in one sentence, which a client sends as an earlier turn of the conversation; `why`, in words, where there is nothing. From the collections whose records say where they are (wikidata); no other service is asked, and the position is neither kept nor logged |
+| `POST /api/ask/places {latitude, longitude, heading, accuracy, lang, limit}` | none | what is around a position (*added 2026-12-26*, operator: "use the GPS position in questions"): `places`, near and well known first, each with the names sources may call it (`names`, 12 at most), its distance, its bearing and, where a heading is given, its side; `inside`, what the reader is in; `said`, the two in one sentence, which a client sends as an earlier turn of the conversation; `why`, in words, where there is nothing. From the collections whose records say where they are (wikidata); no other service is asked, and the position is neither kept nor logged |
 | `POST /api/ask/pdf` | `POST /ask/pdf` | one body: the page's `mode`, `results` and `reranked_from` are added to it |
 | `GET /api/ask/options` | `GET /ask` | what the page offers: collections, annotations, languages, limits, voice, and whether a collection can be searched by its images (`image_search`) |
 | `GET /api/ask/document?collection=&id=` | `GET /read/<c>/<id>` | the text, its highlights, footnotes, plates and credits |

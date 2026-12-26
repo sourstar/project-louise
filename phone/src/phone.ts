@@ -4,8 +4,9 @@ import { fetch } from 'expo/fetch';
 import { File, Paths } from 'expo-file-system';
 import * as Location from 'expo-location';
 import * as SecureStore from 'expo-secure-store';
+import * as Tasks from 'expo-task-manager';
 import { useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, PermissionsAndroid } from 'react-native';
 import type { Fetch } from './node.ts';
 import { heading, type Heading, type Position } from './place.ts';
 import type { Play } from './reading.ts';
@@ -23,11 +24,12 @@ export const keep = (k: Kept | null) => (k ? SecureStore.setItemAsync('node', JS
 
 // ---- the loudspeaker ---------------------------------------------------------------
 let count = 0;
+let guiding = false;                 // the guide is on: it is heard with the screen locked too
 export const play: Play = async (sound, stop) => {
   const file = new File(Paths.cache, `said-${++count % 8}.wav`);     // the player takes a file: the last eight, written over
   file.create({ overwrite: true });
   file.write(new Uint8Array(sound));
-  await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true, interruptionMode: 'duckOthers' });
+  await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true, interruptionMode: 'duckOthers', shouldPlayInBackground: guiding });
   if (stop.aborted) return;
   const player = createAudioPlayer({ uri: file.uri });
   try {
@@ -82,14 +84,30 @@ export function useMicrophone(done: (r: Recording) => void, failed: (why: string
 
 // ---- the place: GPS and compass -----------------------------------------------------------
 export interface Place { position: Position | null; heading: Heading | null; why: string }
+const seen = (l: Location.LocationObject): Position => ({ latitude: l.coords.latitude, longitude: l.coords.longitude, accuracy: l.coords.accuracy,
+  altitude: l.coords.altitude, speed: l.coords.speed, course: l.coords.heading, at: l.timestamp });
+
+// WITH THE SCREEN LOCKED Android gives an app its positions only under a foreground service, which
+// shows a notification for as long as it runs; begun by the reader, it needs no "all the time"
+// permission. The task is defined where the app starts, as expo-task-manager asks.
+const GUIDE = 'guide';
+let followed: ((l: Location.LocationObject) => void) | null = null;
+Tasks.defineTask<{ locations: Location.LocationObject[] }>(GUIDE, async ({ data }) => {
+  if (followed) data?.locations.forEach(followed);
+  else await Location.stopLocationUpdatesAsync(GUIDE);       // left by an app that was ended
+});
+
 const NOWHERE: Place = { position: null, heading: null, why: '' };
-/** Followed while `on` and the app is in front. */
-export function usePlace(on: boolean): Place {
+/** Followed while `on` and the app is in front; while `guided`, with the screen locked too, each position given to it. */
+export function usePlace(on: boolean, guided: ((p: Position, h: Heading | null) => void) | null = null): Place {
   const [place, setPlace] = useState(NOWHERE), [front, setFront] = useState(AppState.currentState !== 'background');
   useEffect(() => { const s = AppState.addEventListener('change', to => setFront(to === 'active')); return () => s.remove(); }, []);
+  const tell = useRef(guided); tell.current = guided;
+  const locked = !!guided, runs = on && (front || locked);
   useEffect(() => {
     if (!on) { setPlace(NOWHERE); return; }
-    if (!front) return;
+    if (!runs) return;
+    let compass: Heading | null = null;
     let gone = false;
     const held: Location.LocationSubscription[] = [];
     const hold = (s: Location.LocationSubscription) => { if (gone) s.remove(); else held.push(s); };
@@ -102,14 +120,23 @@ export function usePlace(on: boolean): Place {
         else if (!await Location.hasServicesEnabledAsync()) say({ why: 'The phone\'s location is off: turn it on to see the position.' });
         else {
           say({ why: '' });
-          const seen = (l: Location.LocationObject) => say({ why: '', position: { latitude: l.coords.latitude, longitude: l.coords.longitude, accuracy: l.coords.accuracy,
-            altitude: l.coords.altitude, speed: l.coords.speed, at: l.timestamp } });
-          hold(await Location.watchPositionAsync({ accuracy: Location.Accuracy.High, timeInterval: 2000, distanceInterval: 0 }, seen, why => say({ why })));
+          const at = (l: Location.LocationObject) => { if (gone) return; const position = seen(l); say({ why: '', position }); tell.current?.(position, compass); };
+          const often = { accuracy: Location.Accuracy.High, timeInterval: 2000, distanceInterval: 0 };
+          if (!locked) hold(await Location.watchPositionAsync(often, at, why => say({ why })));
+          else {
+            // refused, the guide goes on and its notification is not seen
+            await PermissionsAndroid.request('android.permission.POST_NOTIFICATIONS').catch(() => {});
+            if (gone) return;
+            followed = at; guiding = true;
+            await Location.startLocationUpdatesAsync(GUIDE, { ...often, foregroundService: { notificationTitle: 'Louise is your guide',
+              notificationBody: 'It follows where you are to tell of the places around you. Open Louise to end it.', killServiceOnDestroy: true } });
+            hold({ remove: () => { if (followed === at) { followed = null; guiding = false; void Location.stopLocationUpdatesAsync(GUIDE).catch(() => {}); } } });
+          }
         }
       } catch (e) { say({ why: 'The position could not be read: ' + (e instanceof Error ? e.message : String(e)) }); }
-      try { hold(await Location.watchHeadingAsync(h => say({ heading: heading(h) }))); } catch { /* a phone without a compass */ }
+      try { hold(await Location.watchHeadingAsync(h => { compass = heading(h); say({ heading: compass }); })); } catch { /* a phone without a compass */ }
     })();
     return () => { gone = true; held.forEach(s => s.remove()); };
-  }, [on, front]);
+  }, [on, runs, locked]);
   return place;
 }

@@ -275,10 +275,34 @@ and the compass value".
   measurement on the node. NOT MEASURED: the time to build the index from wikidata's records, its
   size, and how well the chat model rewrites "here", which its instructions do not
   name; to be read on the node.
-- **Not there yet:** the guide (§6), anything with
-  the screen locked, Android Auto, models on the phone, the other pages.
+- **The guide, first step** (operator, 2026-12-26: "start the guide while we
+  wait"; `src/guide.ts`). "Guide me": as the reader moves, it tells aloud of the
+  places around, one at a time, near and well known first.
+  - **What is next.** The node's order of `/api/ask/places` (40 asked), within a
+    minute of the way (250 m on foot, 3 km at most); driven, not what is behind.
+    A place is told of once; on another day, further ("what happened there, who
+    lived there"); then no more. "More" and "Next" do it now.
+  - **A tale is a question** ("What is X, Town, and what is its history?"), its
+    search and its answer the same as any, in the phone's language, facts only.
+    Where no source found names the place, nothing is said: no answer is asked of
+    the chat model, and the next place is taken.
+  - **The reader first.** A question, a recording or a reading stops or holds it;
+    it goes on 6 s after. "Tell me more" follows the last tale.
+  - **The screen locked.** Android stops a locked app's timers, not its positions
+    under a foreground service with a notification (expo-task-manager, named in
+    §6's decision; no "all the time" permission): the guide takes every step when
+    a position comes. Asking by voice still needs the app open.
+  - **What was told** is a file on the phone (`told.json`): it says where the
+    reader has been, so it is in no backup, is not sent, and can be forgotten
+    there. §6 keeps this on the node, for several listeners: that comes with them.
+  - **Moving, the direction is the way it goes** (GPS), not the compass, for "on
+    the right" in a question too.
+  - **NOT MEASURED, NOT TRIED on a phone:** the time from a place to its first
+    word, how often the sources speak of one, the locked screen, the battery.
+- **Not there yet:** the guide's listeners (who is in the car, what each was
+  told, their consent), the microphone with the screen locked, Android Auto, models on the phone, the other pages.
 - **Packages:** Expo's own modules (audio, file system, location, secure store,
-  build properties), safe-area-context, and the web interface's react-markdown
+  task manager, build properties), safe-area-context, and the web interface's react-markdown
   with its two plugins. Exact versions, checksums in the lockfile.
 - **Not run on a phone yet.** Checked: the types, the logic against the app
   itself, the screens drawn in a browser. A test APK was built on 2026-12-26

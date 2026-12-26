@@ -198,6 +198,9 @@ def test_what_is_around_is_named_measured_and_sided(monkeypatch, tmp_path):
     assert got["places"][1]["distance_m"] == 230 and got["inside"] == ["Altstadt", "München"]
     assert got["said"] == ("I am in Altstadt, München. Around me, the nearest and best known first: Marienplatz (0 m); "
                            "Frauenkirche (230 m, to the left).")
+    assert [p["names"] for p in got["places"]] == [["Marienplatz"], ["Frauenkirche", "Munich Frauenkirche"]]
+    assert len(places.around(tmp_path, 48.1373, 11.5755, limit=1)["places"]) == 1
+    assert places._names({f"l{i}": f"N{i % 20}" for i in range(39)} | {"x": "N7"})[0] == "N7"
     assert places.around(tmp_path, 48.1373, 11.5755, heading=300)["places"][1]["side"] == "ahead"
     assert places.around(tmp_path, 48.1373, 11.5755, heading=300, accuracy=400)["places"][1]["side"] is None
     assert places.around(tmp_path, 48.1373, 11.5755)["places"][1]["name"] == "Munich Frauenkirche"
