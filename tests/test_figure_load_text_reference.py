@@ -31,6 +31,12 @@ def _codex(*, figures: bool = True, projector: str = PROJECTOR):
     return SimpleNamespace(space=space)
 
 
+@pytest.fixture(autouse=True)
+def _no_held_collections(monkeypatch):
+    from app.rage import family
+    monkeypatch.setattr(family, "held_collections", lambda: [])
+
+
 @pytest.fixture()
 def node(tmp_path, monkeypatch):
     monkeypatch.setenv("LOUISE_ROOT", str(tmp_path))
@@ -80,3 +86,32 @@ def test_a_space_with_no_figures_side_is_unchanged(tmp_path, monkeypatch):
     codex = _codex(figures=False)
     assert rage.text_weights_of(codex, "document", "sha256:" + "55" * 32) == "sha256:" + "55" * 32
     assert rage.text_weights_of(codex, "document", TEXT) == TEXT
+
+
+def _held(monkeypatch, codex):
+    from app.rage import family
+    monkeypatch.setattr(family, "held_collections", lambda: [SimpleNamespace(codex=codex)])
+
+
+def test_a_text_only_space_finds_its_text_reference_by_a_held_figure_load(tmp_path, monkeypatch):
+    """München, live c720e98: EUR-Lex5 (no figures side) refused for want of a
+    CPU reference under the one load's digest. The digest of a held
+    collection's figure load of the same text weights maps to them."""
+    monkeypatch.setenv("LOUISE_ROOT", str(tmp_path))
+    text_only = _codex(figures=False)
+    rage.put(text_only, "document", run_id="sha256:" + "c0" * 32,
+             run={"driver": "cpu", "engine": {}, "weights": TEXT}, vectors=VECTORS)
+    sib = _codex()
+    _held(monkeypatch, sib)
+    load = codex_mod.figures_load_weights(sib.space)
+    assert rage.text_weights_of(text_only, "document", load) == TEXT
+    got = rage.resolve(text_only, "document", load, len(VECTORS))
+    assert got is not None and got.weights == TEXT
+
+
+def test_a_held_figure_load_of_other_text_weights_is_not_taken(monkeypatch):
+    sib = _codex()
+    sib.space.encoder = SimpleNamespace(weights="sha256:" + "77" * 32)
+    _held(monkeypatch, sib)
+    load = codex_mod.figures_load_weights(sib.space)
+    assert rage.text_weights_of(_codex(figures=False), "document", load) == load
