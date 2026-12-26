@@ -4,7 +4,9 @@ the client carrying a figure, the CPU reference's key for the figures role,
 the `figures` table, and the pass that fills it (app/hold/figure_embed.py).
 """
 import hashlib
+import inspect
 import io
+import signal
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -747,3 +749,107 @@ def test_the_main_picture_rule_is_part_of_the_cursors_rule():
     import unittest.mock as um
     with um.patch.object(fe, "rule_of", lambda c: {"max_side": 64}):
         assert fe.rule_identity(codex) != fe.rule_identity(codex, main=True)
+
+
+# THE DELETION IS ITS OWN VERB (operator, 2026-12-26, through München: tied to the
+# embedding pass it "is fucking wrong"): `hold figures drop-left-out`, no encoder -------------
+
+def test_left_out_rows_counts_what_the_pass_counts(part):
+    store = _Store()
+    fe.build(_Codex(), parts=[part], figures_for=_figures_for(part), held=store.held(),
+             embed=_embed([]), write=store.write, drop=store.drop, faults={})
+    store.rows["g:2:f1"] = dict(store.rows["g:2:f0"], id="g:2:f1", seq=1, figure=_sha(part.bad))
+    ids, cut = fe.left_out_rows([part], figures_for=_main_for(part), held=store.held())
+    assert ids == ["g:2:f1"] and not cut
+    out = fe.build(_Codex(), parts=[part], figures_for=_main_for(part), held=store.held(),
+                   embed=_embed([]), write=store.write, drop=store.drop, faults={}, dry_run=True)
+    assert out.left_out == len(ids), "one reading for the count and the deletion"
+    stop = threading.Event()
+    stop.set()
+    assert fe.left_out_rows([part], figures_for=_main_for(part), held=store.held(), stop=stop) == ([], True)
+
+
+def _drop_cli(monkeypatch, ids, *, stop_after=None):
+    from app.surfaces import louise
+    from app.engines import collections as collections_mod, embeddings
+    from app.hold import collection as col, land, read_run, records as rec
+    from app.store import db, figure_vectors as fv
+    codex = SimpleNamespace(space=SimpleNamespace(figures=object(), dim=4, dtype="f32"), plugin="met")
+    monkeypatch.setattr(col, "resolve", lambda root, c, exact=True: ("met", codex))
+    monkeypatch.setattr(col, "shard_dir_of", lambda root, name: Path("/nowhere"))
+    monkeypatch.setattr(fe, "rule_of", lambda c: None)
+    monkeypatch.setattr(collections_mod, "PLUGIN_REGISTRY", {"met": SimpleNamespace(FIGURES_EMBEDDED="main")})
+    monkeypatch.setattr(rec, "local_collection", lambda root, n, c: SimpleNamespace(name="met"))
+    monkeypatch.setattr(read_run, "_hooks", lambda p: (None, None))
+    monkeypatch.setattr(fe, "placer", lambda local: None)
+    monkeypatch.setattr(louise, "_latest_snapshot", lambda root, name, s: SimpleNamespace(
+        snapshot_id="s1", shards=[SimpleNamespace(slice="all", n=0)]))
+    leased = []
+    monkeypatch.setattr(louise, "_take_figures_lease", lambda root, name: leased.append(name))
+
+    def no_model(*_a, **_k):
+        raise AssertionError("a deletion asks no encoder and no embed setting")
+    monkeypatch.setattr(db, "model_work_off", no_model)
+    monkeypatch.setattr(fe, "figures_work_off", no_model)
+    monkeypatch.setattr(embeddings, "figures_side", no_model)
+    monkeypatch.setattr(embeddings, "embed_figures", no_model)
+    monkeypatch.setattr(fe, "left_out_rows", lambda parts, **k: (list(ids), False))
+    table = {i: 1 for i in ids} | {"kept:f0": 1}
+    drops: list[list[str]] = []
+
+    def drop(local, batch):
+        drops.append(list(batch))
+        for i in batch:
+            table.pop(i)
+        if stop_after is not None and len(drops) == stop_after:
+            signal.raise_signal(signal.SIGTERM)
+        return len(batch)
+    monkeypatch.setattr(fv, "held", lambda local: {})
+    monkeypatch.setattr(fv, "drop", drop)
+    monkeypatch.setattr(fv, "compact", lambda local: "ok")
+    monkeypatch.setattr(fv, "count", lambda local: len(table))
+    return louise, leased, drops, table
+
+
+def test_without_rows_it_only_counts(monkeypatch, capsys):
+    louise, leased, drops, _t = _drop_cli(monkeypatch, ["m:1:f1", "m:2:f1"])
+    assert louise.cmd_figures_drop_left_out(SimpleNamespace(root="/x", collection="met", rows=None)) == 0
+    out = capsys.readouterr().out
+    assert "2 held row(s) of pictures past the main one (~0.0 MB of vectors)" in out
+    assert "drop-left-out met 2" in out and drops == [] and leased == ["met"]
+
+
+def test_a_count_that_is_not_the_one_found_drops_nothing(monkeypatch, capsys):
+    louise, _l, drops, _t = _drop_cli(monkeypatch, ["m:1:f1", "m:2:f1"])
+    assert louise.cmd_figures_drop_left_out(SimpleNamespace(root="/x", collection="met", rows=3)) == 2
+    assert "holds 2 row(s)" in capsys.readouterr().err and drops == []
+
+
+def test_the_confirmed_count_is_dropped_in_commits_with_no_model_work(monkeypatch, capsys):
+    louise, _l, drops, table = _drop_cli(monkeypatch, [f"m:{i}:f1" for i in range(5)])
+    monkeypatch.setattr(louise, "DROP_LEFT_OUT_BATCH", 2)
+    assert louise.cmd_figures_drop_left_out(SimpleNamespace(root="/x", collection="met", rows=5)) == 0
+    assert [len(b) for b in drops] == [2, 2, 1] and set(table) == {"kept:f0"}
+    assert "5 row(s) of pictures past the main one dropped" in capsys.readouterr().out
+
+
+def test_a_stop_finishes_its_commit_and_says_how_many_went(monkeypatch, capsys):
+    louise, _l, drops, table = _drop_cli(monkeypatch, [f"m:{i}:f1" for i in range(5)], stop_after=1)
+    monkeypatch.setattr(louise, "DROP_LEFT_OUT_BATCH", 2)
+    old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        assert louise.cmd_figures_drop_left_out(SimpleNamespace(root="/x", collection="met", rows=5)) == 130
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+    assert [len(b) for b in drops] == [2] and len(table) == 4
+    assert "2 of 5 row(s) dropped, 3 kept" in capsys.readouterr().err
+
+
+def test_the_embedding_pass_no_longer_deletes():
+    from app.surfaces import louise
+    src = inspect.getsource(louise.cmd_figures_embed)
+    refusal = src.index("--drop-left-out is its own verb now")
+    assert refusal < src.index("embeddings.figures_side("), "refused before any model work"
+    assert refusal < src.index("figures_work_off("), "and before the embed setting: the Met's embed is off"
+    assert "drop_left_out=" not in src, "the pass is never asked to delete"
