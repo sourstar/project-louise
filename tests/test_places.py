@@ -3,6 +3,8 @@ docs/notes/client-interfaces.md §9)."""
 from __future__ import annotations
 
 import sqlite3
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -120,6 +122,44 @@ def test_a_failed_build_is_said_once_and_a_part_still_coming_waited_for(monkeypa
     part.write_bytes(data)
     got = place_index.maintain(root, snaps.get, log=said.append, isolated=True)
     assert got and place_index.held(tree) is not None, "in a process of its own"
+
+
+def test_a_stopped_build_reads_no_part_twice(monkeypatch, tmp_path):
+    parts = [(f"r{i}", _part(tmp_path / f"{i}.jsonl.zst", [e])) for i, e in enumerate(MUNICH[1:5])]
+    read, real = [], place_index.index_part
+    monkeypatch.setattr(place_index, "index_part", lambda *a: read.append(a[0]) or real(*a))
+    dest = tmp_path / "index"
+    got = place_index.build(parts, "wikidata", dest, stop=iter([False, True]).__next__)
+    assert "stopped" in got and len(read) == 2 and not (dest / place_index.FILE).exists()
+    got = place_index.build(parts, "wikidata", dest)
+    assert len(read) == len(set(read)) == 4 and (got["places"], got["parts"], got["read_now"]) == (4, 4, 2)
+    assert got["peak_mib"] > 0 and not (dest / "parts").exists()
+    # the same bytes as one that was never stopped
+    place_index.build(parts, "wikidata", tmp_path / "whole")
+    assert (dest / place_index.FILE).read_bytes() == (tmp_path / "whole" / place_index.FILE).read_bytes()
+
+
+def test_the_index_the_tool_builds_is_the_one_the_worker_finds(monkeypatch, tmp_path, capsys):
+    from app.share import seeder
+    from tools.measure import place_index_build
+    root, snaps, _ = held(monkeypatch, tmp_path, "wikidata")
+    monkeypatch.setattr(seeder, "cached_snapshot", snaps.get)
+    assert place_index_build.main("wikidata") == 0 and '"places": 4' in capsys.readouterr().out
+    monkeypatch.setattr(place_index, "build", lambda *a, **kw: pytest.fail("built again"))
+    place_index.maintain(root, snaps.get, log=lambda m: None)
+    assert place_index.held(next(iter(snaps))) is not None
+    assert place_index_build.main("nothing") == 1
+
+
+def test_no_process_of_a_build_goes_past_its_bound():
+    """The kernel's own limit, inherited by the pool's children: a MemoryError
+    that fails the build, never the container's memory cap."""
+    code = ("import subprocess, sys; from app.hold import place_index as p; p.DATA_LIMIT = 300 << 20; p.bounded()\n"
+            "child = 'try:\\n bytearray(400 << 20)\\nexcept MemoryError: print(\"refused\")'\n"
+            "print(subprocess.run([sys.executable, '-c', child], capture_output=True, text=True).stdout)")
+    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert run.stdout.strip() == "refused", run.stderr
+    assert (place_index.READERS + 1) * place_index.DATA_LIMIT <= 4 << 30
 
 
 def test_the_look_is_the_r_tree_s_and_the_key_s(monkeypatch, tmp_path):
