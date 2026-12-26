@@ -19,9 +19,24 @@ The standard alternative is the `logging` module, whose handlers lock per
 record; the app's lines are plain prints by design (one stream, read by
 `docker logs`), and adopting `logging` would mean passing every one of them
 through it. This gives the same guarantee to the prints that exist.
+
+THE APP'S `logging` LINES REACH THE LOG (`app_lines`; München's reading on
+live 047d25d, 2026-12-26): nothing configured `logging` in the worker or the
+web, so Python's default — WARNING, through `logging.lastResort` — dropped
+every `log.info` of app/: the text load's switch (app/engines/text_load.py),
+the one load's V4 lines (app/engines/run_check.py), RAGE's keep and settings
+lines, the feed record's. The switch to the figures load happened at 07:03
+and the log never said so. `app_lines` gives the `app` logger one handler at
+INFO that writes as `lastResort` writes (the message alone, to the process's
+stderr as it is when the line is written: the tee of `log_file.tee_std`), so
+a warning reads as before and an info line is no longer lost. Third-party
+loggers keep their own levels (httpx's request lines stay out). The standard
+is the `logging` module's own Handler; a whole `dictConfig` is not needed for
+one logger.
 """
 from __future__ import annotations
 
+import logging
 import sys
 import threading
 from typing import Any
@@ -58,4 +73,30 @@ def install() -> bool:
     if isinstance(sys.stdout, WholeLines):
         return False
     sys.stdout = WholeLines(sys.stdout)
+    return True
+
+
+class _AppLines(logging.StreamHandler):
+    """Writes to `sys.stderr` as it is when the record is written — the tee
+    put in place after import, a test's capture — as `logging.lastResort`
+    resolves it. `Handler.handle` holds the handler's lock around `emit`."""
+
+    def __init__(self) -> None:
+        super().__init__(sys.stderr)
+        self.setLevel(logging.INFO)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.stream = sys.stderr
+        super().emit(record)
+
+
+def app_lines() -> bool:
+    """The `app` logger's lines at INFO and above, to this process's stderr.
+    The entry points call it (the worker, the web), never a library. True when
+    it was put in place now; False when it already was."""
+    app = logging.getLogger("app")
+    if any(isinstance(h, _AppLines) for h in app.handlers):
+        return False
+    app.addHandler(_AppLines())
+    app.setLevel(logging.INFO)
     return True

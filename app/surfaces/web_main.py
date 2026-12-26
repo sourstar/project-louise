@@ -21,6 +21,9 @@ def main(argv: list[str] | None = None) -> int:
     from ..store import log_file
     from ..ask import viewing
     log_file.tee_std("web")
+    # the app's `logging` lines at INFO (app/format/log_lines.py `app_lines`)
+    from ..format import log_lines
+    log_lines.app_lines()
     # THIS PROCESS ANSWERS READERS (07 §7.8 `hidden`, app/ask/viewing.py): outside
     # a request — a thread that lost the request's viewer — nobody is looking,
     # and nobody sees a hidden collection. Here, not at import: a test process

@@ -2580,6 +2580,9 @@ def main() -> int:
     # it and however (app/format/log_lines.py: two events on one line, 2026-11-25)
     from ..format import log_lines
     log_lines.install()
+    # and the app's `logging` lines at INFO, which Python's default dropped
+    # (the text load's switch, 2026-12-26; app/format/log_lines.py `app_lines`)
+    log_lines.app_lines()
     _warn_if_pid1()
     # THE NODE-WIDE LOCK, before any writer starts and for the worker's life
     # (app/hold/lock.py `WORKER_LOCK`): an offline pass holding it (`hold
