@@ -5,7 +5,7 @@ import { Node, type Answer, type Asked } from '../src/node.ts';
 import { nodeOf } from '../src/pair.ts';
 import { Guide, next, reach, tale, type Around, type Did, type Memory, type Near, type Tale } from '../src/guide.ts';
 import { Company } from '../src/company.ts';
-import { Guidance } from '../src/guidance.ts';
+import { Guidance, inMaps } from '../src/guidance.ts';
 import { said, Turns, type Turn } from '../src/turns.ts';
 import { Voices } from '../src/voices.ts';
 import { far, goal, wayTo } from '../src/goal.ts';
@@ -513,4 +513,10 @@ test('beside Google Maps: silent while it speaks, the sentence read again, and i
   g.set(false); await settle(); assert.deepEqual(played, ['A', 'cut', 'A']); assert.equal(over, 0); ends(); await settle(); assert.equal(over, 1);
   g.set(true); void play(say('B'), stop.signal).then(() => { over++; }); await settle(); assert.equal(played.length, 3, 'it waits for the end'); stop.abort(); await settle(); assert.deepEqual([over, played.length], [2, 3]);
   g.set(false); await settle(); assert.equal(played.length, 3); now += 46 * 60_000; assert.equal(g.shows, false);
+});
+
+test('the way given to Google Maps: the place or the words, and the turns are then its own', () => {
+  assert.equal(inMaps({ latitude: 48.0801, longitude: 7.3544 }), 'google.navigation:mode=d&q=48.0801,7.3544');
+  assert.equal(inMaps('Frauenkirche in Köln & Bonn'), 'google.navigation:mode=d&q=Frauenkirche%20in%20K%C3%B6ln%20%26%20Bonn');
+  const g = new Guidance(() => 1); assert.equal(g.shows, false); g.given(); assert.equal(g.shows, true);
 });

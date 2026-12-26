@@ -1,13 +1,15 @@
 import { useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Linking, Text, TextInput, View } from 'react-native';
 import type { Company } from './company.ts';
 import { CompanyPanel } from './CompanyPanel.tsx';
 import type { Guide } from './guide.ts';
 import { S } from './look.ts';
 import { useStore } from './store.ts';
 import { Button, Note, Panel } from './ui.tsx';
+import { guidance } from './car.ts';
 import type { Choices } from './choices.ts';
 import { far } from './goal.ts';
+import { inMaps } from './guidance.ts';
 import { said } from './turns.ts';
 import type { Place, Way } from './way.ts';
 
@@ -18,6 +20,16 @@ const called = (p: Place) => [p.name, ...p.inside.filter(i => i !== p.name).slic
 function WayPanel({ way, choices, start }: { way: Way; choices: Choices; start: () => void }) {
   const w = useStore(way.shown), { turns } = useStore(choices.shown), [name, setName] = useState('');
   const go = () => { const n = name.trim(); if (n) { setName(''); start(); way.to([n]); } };
+  const [none, setNone] = useState(false);
+  // Louise goes along: the stories of the way are hers, the turns the other's
+  const maps = () => {
+    const to = w.to ?? (w.name || name.trim());
+    if (!to) return;
+    setNone(false);
+    if (!w.name) go();
+    Linking.openURL(inMaps(to)).then(() => guidance.given(), () => setNone(true));
+  };
+  const other = <Button says="Go with Google Maps" label="Open Google Maps with this destination. Google learns where you are going" press={maps} />;
   return (
     <View style={{ gap: 6 }}>
       {!!w.name && <Text style={S.text}>To {w.to ? called(w.to) : w.name}{w.found && `: ${far(w.left_m, w.left_s, lang())}, without traffic`}</Text>}
@@ -26,12 +38,15 @@ function WayPanel({ way, choices, start }: { way: Way; choices: Choices; start: 
       {w.others.map(o => <Button key={o.key} says={`Rather ${called(o)}`} label={`Go to ${called(o)} instead`} press={() => { start(); way.to(o); }} />)}
       {w.name ? <View style={S.row}>
           <Button says={turns ? 'Turns: said aloud' : 'Turns: silent'} label={turns ? 'The turns are said aloud. Silence them' : 'The turns are silent. Say them aloud'} press={() => choices.choose({ turns: !turns })} />
+          {other}
           <Button says="End the route" press={() => way.end()} />
         </View> :
         <View style={S.row}>
           <TextInput style={S.input} accessibilityLabel="Where to" placeholder="Where to? A town, a sight" placeholderTextColor="#7f909d" value={name} onChangeText={setName} onSubmitEditing={go} returnKeyType="go" />
           {!!name.trim() && <Button says="Go" label="Find the way there" kind="primary" press={go} />}
+          {!!name.trim() && other}
         </View>}
+      {none && <View accessibilityLiveRegion="polite"><Note>Google Maps did not open. Is it on this phone?</Note></View>}
       {!!w.name && <Note>The way is drawn on the map in the car, and the guide tells of what lies along it. The turns know nothing of traffic, closures or lanes: the signs and the road come first.</Note>}
     </View>
   );
