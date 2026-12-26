@@ -164,9 +164,11 @@ def test_the_admin_api(client):
 
 
 def test_me_says_who_is_asking(client):
-    assert client.get("/api/me").json()["role"] == "guest"
+    guest = client.get("/api/me").json()
+    assert guest["role"] == "guest"
     _, token = users.add("ada", expires="2030-01-01")
-    assert client.get("/api/me").json() == {"name": None, "role": None, "login_required": True}
+    # nobody is told the node's title, which heads the login page (07 §7.4), and no more
+    assert client.get("/api/me").json() == {"name": None, "role": None, "login_required": True, "title": guest["title"]}
     me = client.get("/api/me", headers={"Authorization": f"Bearer {token}"}).json()
     assert (me["name"], me["role"], me["expires"]) == ("ada", "user", "2030-01-02T00:00:00Z")
 
