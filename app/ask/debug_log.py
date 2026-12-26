@@ -396,7 +396,7 @@ def entries(home: Path, name: str, limit: int = 200) -> list[dict[str, Any]]:
     return sorted([*requests, *left], key=lambda e: e["at"], reverse=True)[:limit]
 
 
-def delete(home: Path, name: str) -> None:
+def clear(home: Path, name: str) -> None:
     """The log deleted; the switch stays as it is."""
     flush()
     with _LOCK:

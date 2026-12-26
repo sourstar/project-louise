@@ -394,7 +394,7 @@ def _once(fn):
 
 router.post("/api/users")(_once(web.users_add))
 router.patch("/api/users/{name}")(web.users_patch)
-router.delete("/api/users/{name}")(web.users_remove)
+router.add_api_route("/api/users/{name}", web.users_remove, methods=["DELETE"])
 router.post("/api/users/{name}/reissue")(_once(web.users_reissue))
 router.post("/api/users/{name}/revoke")(web.users_revoke)
 router.patch("/api/guest")(web.guest_patch)

@@ -2594,7 +2594,7 @@ def debug_switch(request: Request, body: DebugBody):
 @ask_router.delete("/api/ask/debug", dependencies=NAMED)
 def debug_delete(request: Request):
     name = _debugged(request)
-    debug_log.delete(debug_home(), name)
+    debug_log.clear(debug_home(), name)
     return debug_log.status(debug_home(), name)
 
 
