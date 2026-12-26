@@ -2,8 +2,9 @@
 
 **Status: RESEARCHED 2026-12-26, nothing built.** Operator, 2026-12-26:
 "start from the TEI set"; the scans: "go with text only, each page linked to
-its scan" (§6, A). **STOPPED at the licence (§4): BnF's AI clause must be
-answered before any book archive is fetched.**
+its scan" (§6, A). The licence (§4): the operator chose B, "You confirm this is
+academic, non-profit research", so the work goes on under the free research
+use. Open: the terms page as a file, for `TERMS.txt`.
 
 ## 1. The origin form
 
@@ -61,6 +62,35 @@ Two small letters, not a drawn sample: every projection here is rough.
   good in the books read. Headings are inferred and unreliable (a title page
   becomes several `div`s). Not measured: the error rate.
 
+### 2.1 Drawn sample, 2026-12-26 — replaces the projections above
+
+From `siecles`: 250 books of 9,012 of the 1700s; 300 of the 28,090 in
+`18_3.zip`, whose decades match all 116,513 books of the 1800s within a point;
+all of `16` and `19`; 100 of the 678 undated. Tokens counted with
+Nemotron-3-Embed-1B-BF16's tokenizer over the whole body, before any cleaning.
+
+| | books | tokens a book (± standard error) | total |
+|---|---|---|---|
+| 1600s | 22 | 56,631 (all counted) | 1 M |
+| 1700s | 9,012 | 85,135 ± 13,272 | 0.77 G |
+| 1800s | 116,513 | 80,819 ± 8,227 | 9.42 G |
+| 1900s | 45 | 162,908 (all counted) | 7 M |
+| undated | 678 | 50,645 ± 13,461 | 34 M |
+| **all** | **126,270** | | **~10.2 G** |
+
+- **Embedding: ~8 card-days** at gutenberg-nemo's measured 15,070 tokens/s
+  (nemotron-embed.md), give or take ~20 %. Chunk overlap and headers not in it.
+- **Not well-formed: 9 % (52 of 550), and nothing is lost**: lxml's
+  `recover=True` keeps every word and every `pb` of all 717 books measured.
+- About 5 % of books hold under 500 words. ~1.5 % have no `pb`, so no page link.
+- **OCR is good in running text.** Words found in fewer than 3 of the sampled
+  books (rough: rare names and foreign words count too): median 1.8 % in the
+  1800s, 3.9 % in the 1700s; over 20 % in 4 books of 524. Seven random passages
+  of the 1800s read: all legible, a few slips each. No error rate against a
+  corrected text yet.
+- BnF states an OCR rate per book in its IIIF manifest ("Taux OCR"); it is not
+  in the TEI. Median 99.96 % over about 30 books drawn, lowest 82 %.
+
 ## 3. The scans
 
 **Not in the set: text only, no image and no figure element.** Each page is
@@ -86,21 +116,23 @@ Read 2026-12-26 from the operator's copy of BnF's "Conditions d'utilisation"
   generative AI is free only "à des fins de recherche scientifique académique,
   à but non lucratif". It is "payante pour les autres utilisations", under an
   authorisation and a licence.** Contact: prestations.numeriques@bnf.fr.
+- BnF's IIIF manifests state `NoC-NC/1.0` (rightsstatements.org: no copyright,
+  non-commercial use only) for every book asked, about 30.
 - Partner libraries' and third parties' documents have terms of their own.
 
 Louise embeds the text and gives it to a language model, so the clause reads on
-it, private use included. Whether it binds for public-domain works, or yields
+it, private use included. **Decided by the operator, 2026-12-26: B, the use is
+academic, non-profit research.** The collection stays within that: attribution
+on every result, and a peer that takes it is held to the same condition. Whether it binds for public-domain works, or yields
 to the text-and-data-mining exceptions of EU and French law, is a lawyer's
 question and is not decided here. A third party's copy of the same OCR (Hugging
 Face, `PleIAs/French-PD-Books`) does not settle it.
 
 ## 5. Before a plugin is written
 
-1. BnF's authorisation, or the operator's statement that the use is academic
-   non-profit research (§4); then the terms page saved as a file.
-2. `siecles` checked against its own indexes once fetched.
-3. A drawn sample across centuries: OCR quality, share of books not worth
-   embedding, tokens, and from them the embedding time.
+1. The terms page saved as a file (§4).
+2. `siecles` checked against its own indexes once fetched whole.
+3. What is done with the ~5 % of near-empty books: held, embedded or not.
 
 ## 6. The scans — DECIDED: A (operator, 2026-12-26)
 
