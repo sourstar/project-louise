@@ -4,7 +4,7 @@
 const { start } = require('./gui_node');
 const [dir, gui] = process.argv.slice(2);
 (async () => {
-  const node = await start({ dir, gui }), { check, until, press, sent, dialog, page } = node;
+  const node = await start({ dir, gui }), { check, until, press, sent, arrived, dialog, page } = node;
   node.pages();
   const G = '[data-collection=gutenberg]', W = '[data-collection=wikipedia]', FILE = '/api/hold/config/apply';
   node.api[FILE] = ({ body, json }) => json({ set: body.set, also: body.set.embed === 'p2p' ? { share: true } : {}, blocked: body.set.embed === 'all' ? ['The node is paused.'] : [], applied_now: true, label: body.set.title || 'x' });
@@ -58,7 +58,7 @@ const [dir, gui] = process.argv.slice(2);
     await page.keyboard.press('Enter'); await closed();
     check(sent(address).length === n, 'Enter does nothing');
     await press(G, button); await open(); await go(); await closed();
-    check(await until(() => true) && JSON.stringify(sent(address).at(-1)) === JSON.stringify(body) && sent(address).length === n + 1, 'confirmed, it is sent once', sent(address));
+    check(await arrived(address, n + 1) && JSON.stringify(sent(address).at(-1)) === JSON.stringify(body) && sent(address).length === n + 1, 'confirmed, it is sent once', sent(address));
   }
   await press(G, 'unfreeze'); await open();
   check(/kept since 2026-12-01/.test(await dialog()), 'unfreeze says what stops being kept');
@@ -90,9 +90,8 @@ const [dir, gui] = process.argv.slice(2);
   check(await until(() => !/12 pending/.test(document.getElementById('grow_result').textContent)), 'a plan of another choice is not shown for this one');
   await press('[data-grow-group=hold]', 'DE'); await press('[role=dialog]', 'Preview'); await until(() => /12 pending/.test(document.getElementById('grow_result').textContent));
   await press('[role=dialog]', 'Confirm and run');
-  await closed();   // the box closes as the request leaves: its arrival is waited for
-  for (const t0 = Date.now(); !sent('/api/hold/collection/grow/run').length && Date.now() - t0 < 6000;) await new Promise(r => setTimeout(r, 25));
-  check(JSON.stringify(sent('/api/hold/collection/grow/run')) === '[{"collection":"gutenberg","profile":"en,it","extras":["epub"]}]', 'and run', sent('/api/hold/collection/grow/run'));
+  await closed();
+  check(await arrived('/api/hold/collection/grow/run') && JSON.stringify(sent('/api/hold/collection/grow/run')) === '[{"collection":"gutenberg","profile":"en,it","extras":["epub"]}]', 'and run', sent('/api/hold/collection/grow/run'));
   // which held languages are embedded
   await press(G, 'grow profile'); await open(); let n = sent(FILE).length;
   await press('[data-grow-group=embed]', 'English'); await press('[role=dialog]', 'Save the embedded');
@@ -100,7 +99,7 @@ const [dir, gui] = process.argv.slice(2);
   await press('[data-grow-group=embed]', 'Italian'); await press('[role=dialog]', 'Save the embedded');
   check(await until(() => /en: not embedded here/.test(document.querySelector('[role=dialog]').textContent)) && /it: queued for the encoder — about 4\.020 documents/.test(await dialog()), 'what leaves and what is queued is said before saving', await dialog());
   await go(); await closed();
-  check(sent(FILE).length === n + 1 && JSON.stringify(sent(FILE).at(-1).set) === '{"embed_slices":["it"]}', 'then written', sent(FILE).at(-1));
+  check(await arrived(FILE, n + 1) && sent(FILE).length === n + 1 && JSON.stringify(sent(FILE).at(-1).set) === '{"embed_slices":["it"]}', 'then written', sent(FILE).at(-1));
 
   // ---- take, create, annotate ----
   let state = 0;
