@@ -4787,7 +4787,10 @@ def system_shown() -> dict:
     with ThreadPoolExecutor(1) as beside:
         asked = beside.submit(_models_at, config.CHAT_URL, timeout=1.5) if config.CHAT_URL else None
         health = _health_pings()
-        names = asked.result() if asked else []
+        try:
+            names = asked.result(timeout=5) if asked else []
+        except TimeoutError:                     # past the request's own 1.5 s: the page is not held up by it
+            names = []
     return {
         "models": _node_models(),
         "server_models": names,
