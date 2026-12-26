@@ -196,8 +196,10 @@ def _claim_index_keeper() -> None:
     (a built index is skipped) and bounded (a failed build is said once per
     snapshot); paused with the node's index work (`_maintenance_allowed`);
     out at the worker's stop within a second, or between two parts of a
-    build."""
-    from app.hold import annotations_stream, cascade_keeper, claim_index
+    build. Then, the same way, the PLACE INDEX of a collection whose records
+    say where they are (`place_index.maintain`, 2026-12-26)."""
+    from app.hold import annotations_stream, cascade_keeper, claim_index, place_index
+    from app.share import seeder
     worker_shared._lower_own_priority(INDEX_MAINTAINER_NICE)
 
     def log(m: str) -> None:
@@ -220,6 +222,11 @@ def _claim_index_keeper() -> None:
                 claim_index.maintain(root, stop=worker_shared._stop.is_set, log=log, failed=failed, isolated=True)
             except Exception as e:   # noqa: BLE001 — the thread outlives a bad pass
                 log(f"claim index pass failed: {type(e).__name__}: {e}")
+            try:
+                place_index.maintain(root, seeder.cached_snapshot, stop=worker_shared._stop.is_set, log=log,
+                                     failed=failed, isolated=True)
+            except Exception as e:   # noqa: BLE001 — the thread outlives a bad pass
+                log(f"place index pass failed: {type(e).__name__}: {e}")
         deadline = time.monotonic() + CLAIM_INDEX_INTERVAL_S
         while not worker_shared._stop.is_set() and not _claim_index_poke.is_set() and time.monotonic() < deadline:
             worker_shared._stop.wait(1.0)

@@ -129,7 +129,8 @@ def test_every_process_pool_in_the_app_names_its_children():
             if name in ("ProcessPoolExecutor", "_Executor") and not any(k.arg == "initializer" for k in node.keywords):
                 bare.append(f"{f.relative_to(root.parent)}:{node.lineno}")
     assert bare == [], f"an executor of processes whose children are not named: {bare}"
-    for mod, comm in (("app/hold/claim_index.py", "CLAIMS_COMM"), ("app/hold/annotation_methods.py", "METHOD_COMM"),
+    for mod, comm in (("app/hold/claim_index.py", "CLAIMS_COMM"), ("app/hold/place_index.py", "PLACES_COMM"),
+                      ("app/hold/annotation_methods.py", "METHOD_COMM"),
                       ("app/hold/relocate.py", "RELOCATE_COMM"), ("app/ask/preview_child.py", "PREVIEW_COMM")):
         src = (root.parent / mod).read_text(encoding="utf-8")
         assert src.count("parallel.watch_parent()") == src.count(f"parallel.name_process(parallel.{comm})"), mod

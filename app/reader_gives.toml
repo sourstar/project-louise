@@ -294,6 +294,23 @@ terms = "app/ask/traverse.py:_acknowledged: licensing.state_on_disk(root, name, 
 tested = "open: as the reader page — a copy no search enters is still given here by its address"
 red = "not: an edge joins two ids, and a red collection's pointer records carry them (04 §4.4)"
 
+[[way]]
+name = "around"
+kind = "reads"
+what = "the places around a position, from the collections whose records say where they are (`/api/ask/places`)"
+at = ["app/ask/api.py:places"]
+asks = ["places_mod.around"]
+through = ["app/ask/places.py:around: for c in _collections()",
+           "app/ask/places.py:_collections: query_service.resolve_collections(None)",
+           "app/ask/query_service.py:resolve_collections: withheld_reason(c) is None"]
+[way.heeds]
+hidden = "app/ask/query_service.py:resolve_collections: collections_mod.hidden_here(c)"
+private = "app/ask/query_service.py:resolve_collections: collections_mod.is_private(c)"
+terms = "app/ask/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
+tested = "app/ask/query_service.py:withheld_reason: copy_state.withholds(collection)"
+[way.unheeded]
+red = "not: a name and where it is, no text"
+
 # ---- parts of a question's answer ---------------------------------------------------
 
 [[way]]

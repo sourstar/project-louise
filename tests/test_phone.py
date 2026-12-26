@@ -15,6 +15,7 @@ import pytest
 from app.ask import speech, transcribe, users
 from tests import browser_support
 from tests.test_debug_log_browser import served
+from tests.test_places import munich
 from tests.test_public_api import _hit, _paths, _searches
 
 PHONE = Path(__file__).resolve().parents[1] / "phone"
@@ -50,11 +51,14 @@ def test_one_file_asks_the_node_and_nothing_writes_a_log():
         assert "console." not in text, f"{f.name}: a log may carry a key or a position"
 
 
-def test_the_place_stays_on_the_phone():
-    """The position and the compass reach their panel alone: no request carries them."""
-    readers = {f.name for f in SOURCES if re.search(r"\busePlace\b|expo-location|place\.ts", f.read_text(encoding="utf-8"))}
-    assert readers == {"phone.ts", "PlacePanel.tsx"}
-    assert "node.ts" not in (PHONE / "src/PlacePanel.tsx").read_text(encoding="utf-8")
+def test_the_place_goes_to_the_node_alone_and_only_while_asked():
+    """The phone's own geocoder would send it to Google; it is read in the
+    foreground alone, and told by one request."""
+    source = {f.name: f.read_text(encoding="utf-8") for f in SOURCES}
+    assert not any("eocodeAsync" in t or "BackgroundPermission" in t or "startLocationUpdates" in t for t in source.values())
+    assert {n for n, t in source.items() if "expo-location" in t} == {"phone.ts"}
+    assert {n for n, t in source.items() if ".places(" in t} == {"AskScreen.tsx"}
+    assert "if (!now.current.here) return '';" in source["AskScreen.tsx"]
     android = json.loads((PHONE / "app.json").read_text(encoding="utf-8"))["expo"]["android"]
     assert not any("BACKGROUND" in p for p in android["permissions"]) and android["allowBackup"] is False
 
@@ -73,10 +77,16 @@ def test_the_logic_alone():
     _node("--test", "test/core.test.ts")
 
 
-def test_the_logic_on_the_app_itself(isolated_config, monkeypatch):
+def test_the_logic_on_the_app_itself(isolated_config, monkeypatch, tmp_path):
+    if not (PHONE / "node_modules/react").is_dir():
+        pytest.skip("the phone app's packages are not installed (npm ci in phone/)")
+    from app.ask import condense
     from app.engines import llm
     from app.surfaces import api
-    _searches(monkeypatch, [_hit(1), _hit(2)])
+    calls = _searches(monkeypatch, [_hit(1), _hit(2)])
+    munich(monkeypatch, tmp_path)
+    turns: list = []
+    monkeypatch.setattr(condense, "_ask", lambda t, q: turns.append(t) or json.dumps({"question": f"{q} in München"}))
 
     def stream(messages, temperature=0.3):
         yield "Captain Ahab hunts the white whale [1]. He dies "
@@ -98,3 +108,6 @@ def test_the_logic_on_the_app_itself(isolated_config, monkeypatch):
     # the recording is the form the node's voice detection takes
     assert len(clips) == 1 and transcribe.pcm16_mono_16k(clips[0]) is not None
     assert read == [("Captain Ahab hunts the white whale [1].", 0, False), ("He dies in the attempt at the end [2].", 1, True)]
+    # where the reader is came before the question, and the question was searched with it
+    assert turns[0][-2]["content"].startswith("I am in Altstadt, München.")
+    assert calls[0][0] == "who hunts the whale in München"

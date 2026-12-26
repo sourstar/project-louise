@@ -12,8 +12,10 @@ export interface Shown {
   answer: string;
   read: number | null;          // how many sources the answer was given
   notice: string;
+  near: string;                 // the sentence that said where the reader is, where one was sent
+  searchedAs: string;           // the question as searched, where it differs from the words asked
 }
-const NOTHING: Shown = { question: '', phase: 'none', hits: [], answer: '', read: null, notice: '' };
+const NOTHING: Shown = { question: '', phase: 'none', hits: [], answer: '', read: null, notice: '', near: '', searchedAs: '' };
 const TURNS = 6, ANSWER_CHARS = 20000;
 /** A fact is cited by no number: a "[reference]" the model writes all the same is taken out. */
 const uncited = (t: string) => t.replace(/\[reference\](?=\s*\[\d)/gi, '').replace(/[ \t]?\[reference\]/gi, '');
@@ -21,13 +23,17 @@ const uncited = (t: string) => t.replace(/\[reference\](?=\s*\[\d)/gi, '').repla
 /** What is read aloud, told as it is written. */
 export interface Voice { grew(text: string): void; ended(text: string): void; stop(): void }
 
+/** Where the reader is, in a sentence: '' where they do not share it. Never rejects. */
+export type Where = (stop: AbortSignal) => Promise<string>;
+
 export class Session {
   readonly shown = new Store<Shown>(NOTHING);
   private readonly node: Node;
   private readonly voice: Voice;
+  private readonly where: Where;
   private turns: Turn[] = [];
   private live: { stop: AbortController; jobs: string[] } | null = null;
-  constructor(node: Node, voice: Voice) { this.node = node; this.voice = voice; }
+  constructor(node: Node, voice: Voice, where: Where = async () => '') { this.node = node; this.voice = voice; this.where = where; }
 
   get follows(): boolean { return this.turns.length > 0; }
 
@@ -52,14 +58,21 @@ export class Session {
     this.stop();
     const live = this.live = { stop: new AbortController(), jobs: [] as string[] }, mine = () => this.live === live;
     this.shown.set({ ...NOTHING, question: q, phase: 'searching' });
-    const history = this.turns.slice(-TURNS);
     let searchId: string | null = null, raw = '';
     try {
+      // WHERE THE READER IS goes before the question as a turn of the conversation: the node, which
+      // already rewrites a follow-up to stand alone, makes "what happened here?" searchable the same
+      // way. It is this question's alone: the next one says it again, from where the reader is then.
+      const near = await this.where(live.stop.signal);
+      if (!mine()) return;
+      const here = near ? [{ role: 'user', content: near }, { role: 'assistant', content: 'Understood.' }] as Turn[] : [];
+      const history = [...this.turns.slice(here.length - TURNS), ...here];
+      this.shown.set({ near });
       const searched = await this.run(live, 'search', { search: { query: q, history, kind: 'auto' } }, (kind, data) => {
         if (kind !== 'result') return;
         const d = data as { result: SearchAnswer; search_id: string | null };
         searchId = d.search_id;
-        this.shown.set({ hits: d.result.lists.flatMap(l => l.hits).sort((a, b) => a.place - b.place) });
+        this.shown.set({ searchedAs: d.result.searched_as ?? '', hits: d.result.lists.flatMap(l => l.hits).sort((a, b) => a.place - b.place) });
       });
       if (!mine()) return;
       if (searched.state !== 'done') { this.dropped('search', searched); return; }

@@ -200,8 +200,8 @@ clear = ["child hold.update:run_child"]
 name = "claim-index"
 runs = "node.worker_maintain:_claim_index_keeper"
 life = "node"
-owns = "the derived state of the annotations collections"
-writes = "an annotations collection's claim index (derived; inside the folder where no cache drive is named)"
+owns = "the derived state of the annotations collections, and the place indexes"
+writes = "an annotations collection's claim index, a collection's place index (derived; inside the folder where no cache drive is named)"
 clear = ["writing hold.claim_index:_under_its_lock"]
 
 [[runner]]

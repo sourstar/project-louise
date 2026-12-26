@@ -50,7 +50,7 @@ from starlette.background import BackgroundTask
 from ..ask import api as ask_api
 from ..ask import auth, cancel, kept, query_service, reader, relay, retrieval
 from ..engines import collections as collections_mod, discovery, gpu, llm, spaces
-from ..store import config, db, node_state, platform_config
+from ..store import config, db, fetch_switches, node_state, platform_config
 from .. import APP_DIR
 from ..engines import translate as mt
 from ..ask import condense
@@ -3066,7 +3066,7 @@ def reader_library():
     for c in shelves:
         c["label"] = display_names.label(c["name"])
     return {"shelves": shelves, "worker_state": worker_state,
-            "fetches": node_state.mode_runs(worker_state, node_state.FETCH)}
+            "fetches": fetch_switches.mode_fetches(worker_state)}
 
 
 class GrowBody(BaseModel):

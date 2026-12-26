@@ -19,6 +19,7 @@ sister also holds must appear here, either SHARED or OWN with its reason.
 | Files cache, derived packs | `derived.place`/`tag` and `plate_cache.place`, keyed on the resolved origin | `derived.tag` |
 | Text index | `text_index.copy_marks` (2026-11-10) | `same_record` under the share's identity |
 | The parse (rdf) | `text_index.copies_parse`, `worker_rdf.copy_round` (2026-12-20) | the same |
+| Place index (2026-12-26) | `place_index.maintain`, on a named fast drive | the content of the snapshot's parts (`key_of`) |
 | A step-sister's gate | `read_run.adopt_sister_gate` | its method |
 
 ## Still done twice: work (CPU, I/O)

@@ -711,6 +711,55 @@ def index_names(extra: dict) -> tuple[list[tuple[str, str]], int]:
 
 WikidataSource.index_names = staticmethod(index_names)
 
+#: the Earth: a crater of the Moon has coordinates too
+_EARTH = "Q2"
+
+
+def _best(statements) -> list[dict]:
+    """The best-ranked statements, as Wikidata's own "truthy" data takes them:
+    the preferred ones, else the normal ones; never a deprecated one, nor one
+    whose `end time` (P582) says it is over."""
+    live = [s for s in statements or () if isinstance(s, dict) and "P582" not in (s.get("qualifiers") or {})
+            and (s.get("mainsnak") or {}).get("snaktype", "value") == "value"]
+    return [s for s in live if s.get("rank") == "preferred"] or [s for s in live if s.get("rank", "normal") == "normal"]
+
+
+def _value(statement: dict) -> dict:
+    v = ((statement.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+    return v if isinstance(v, dict) else {}
+
+
+def index_place(extra: dict) -> tuple | None:
+    """`(key, latitude, longitude, sitelinks, names, inside)` of an entity that
+    has a place on Earth (P625) and an article somewhere — what a place index
+    is made of (app/hold/place_index.py). `names`: its labels, those that only
+    repeat the English or the `mul` one left out; `inside`: the keys of what
+    it lies in (P131), else its country's (P17). A pure function of `extra`."""
+    links = len(extra.get("sitelinks") or {})
+    claims = extra.get("claims") or {}
+    spots = [_value(s) for s in _best(claims.get("P625"))]
+    spots = [v for v in spots if str(v.get("globe") or _EARTH).rsplit("/", 1)[-1] == _EARTH]
+    if not links or not spots or not ids.is_entity_id(extra.get("id")):
+        return None
+    try:
+        lat, lon = float(spots[0]["latitude"]), float(spots[0]["longitude"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    labels = {lang: v.get("value") for lang, v in (extra.get("labels") or {}).items() if isinstance(v, dict) and v.get("value")}
+    usual = labels.get("en") or labels.get("mul")
+    names = {lang: v for lang, v in sorted(labels.items()) if lang in ("en", "mul") or v != usual}
+    if not names:
+        return None
+    inside = [v["id"] for v in map(_value, _best(claims.get("P131")) or _best(claims.get("P17"))) if ids.is_entity_id(v.get("id"))]
+    return ids.canonical(extra["id"]), lat, lon, links, names, [ids.canonical(i) for i in inside]
+
+
+WikidataSource.index_place = staticmethod(index_place)
+#: a record's line without these bytes has no place: never decoded
+WikidataSource.PLACE_MARK = b'"P625"'
+
 
 def sorted_keys(keys: list[str]) -> list[str]:
     """09 §9.5's order for `keys`: by their UTF-8 bytes (a str's code points
