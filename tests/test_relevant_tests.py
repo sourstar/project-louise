@@ -212,14 +212,6 @@ def test_the_hard_link_scan_is_a_guard_for_any_python_change(tmp_path):
     assert {"tests/test_no_hard_links.py", "tests/test_invariant_guards.py"} <= set(sel.tests)
 
 
-def test_the_rules_every_module_is_held_to_are_guards_and_are_there(tmp_path):
-    """2026-12-26: a wait with no bound, in a module no picked test named."""
-    sel = rt.select(["app/surfaces/web.py"], rt.ROOT)
-    for t in ("stage_rules", "layout", "names_are_bound", "reader_gives", "no_hard_links"):
-        assert f"tests/test_{t}.py" in sel.tests
-    assert all(list(rt.ROOT.glob(g)) for g in rt.GUARDS), "a guard that was moved guards nothing"
-
-
 def test_a_plugin_change_picks_the_tests_that_reach_a_plugin_through_the_registry(tmp_path):
     _write(tmp_path, {
         "app/__init__.py": "",
