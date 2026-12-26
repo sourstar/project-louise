@@ -27,7 +27,7 @@ from app.refs import roads
 #: put in the image by the Dockerfile
 PROGRAM = Path("/usr/share/louise/brouter")
 JAR, PROFILE = "brouter.jar", "car-fast.brf"
-JAVA = "java"
+JAVA = str(PROGRAM / "java/bin/java")
 HEAP = "256M"
 #: the whole question's bound, every try in it
 BOUND_S = 100.0

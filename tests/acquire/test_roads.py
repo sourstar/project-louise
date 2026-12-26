@@ -212,5 +212,8 @@ def test_the_command_says_what_is_there_and_what_to_do():
 def test_the_image_has_the_program_the_way_is_found_with():
     from pathlib import Path
     said = (Path(__file__).parents[2] / "Dockerfile").read_text(encoding="utf-8")
-    for needed in (f"{route.PROGRAM}/{route.JAR}", f"{route.PROGRAM}/{route.PROFILE}", "openjdk-21-jre-headless", "sha256sum -c"):
-        assert needed in said
+    stage = said.split(" AS brouter\n")[1].split("\nFROM ")[0]
+    for needed in (f"/build/brouter/{route.JAR}", f"/build/brouter/{route.PROFILE}", "--output /build/brouter/java", "sha256sum -c"):
+        assert needed in stage
+    assert said.count(f"COPY --from=brouter /build/brouter {route.PROGRAM}\n") == 2, "the node's image and the tests'"
+    assert route.JAVA == f"{route.PROGRAM}/java/bin/java"
