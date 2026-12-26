@@ -98,6 +98,12 @@ class Ledger:
                     return False
         return True
 
+    def lacks(self, prefix: str, ids: Iterable[str]) -> list[str]:
+        """Those of `ids` not held as `prefix`, in their order."""
+        with self._open() as con:
+            return [i for i in ids if con.execute("SELECT 1 FROM heads WHERE prefix=? AND id=?",
+                                                  (prefix, i)).fetchone() is None]
+
     def unread(self) -> list[tuple[str, str, str]]:
         """The files on disk the ledger does not name — a stop between a page's
         landing and its row, or a ledger lost: (path, format, the verb that

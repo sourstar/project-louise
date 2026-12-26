@@ -17,6 +17,7 @@ ON DISK, under the corpus:
     oai/<run>/<prefix>/<offset>.xml.zst     one page, the origin's bytes, zstd
     oai/<run>/<prefix>/tail/<at>/<offset>.xml.zst   what changed while it ran
     oai/<run>/<prefix>/record/<digest>.xml.zst      a record no page brought
+    oai/<run>/<prefix>/<offset>.unserved.json       what a broken page lists and nothing serves
     oai/<run>/complete.json                the run's completion, written last
     oai/ledger.sqlite                      which record is in which file
 
@@ -42,6 +43,15 @@ stays open and the next pass goes on. An update (`from=`) that ends with MORE
 held than listed has met deletions, which this repository does not announce
 (`deletedRecord=no`): they are looked for by a walk every `walk_every_s`, and
 one is recorded as gone only when `GetRecord` says that it does not exist.
+
+ONE RECORD CAN BREAK A PAGE. Internet Culturale lists two identifiers whose
+records do not exist: every `ListRecords` that covers one answers 500, always,
+in both formats, and the 99 others of its page go with it. So a page the origin
+answers 5xx to, attempt after attempt, is taken by name: its identifiers from
+`ListIdentifiers`, each record not held by `GetRecord`. A record is NOT SERVED
+only where the origin itself says that it does not exist (`idDoesNotExist`);
+any other failure leaves the page to be asked again. What is not served is
+named beside the page and in `complete.json`, and counted against the list.
 
 THE LEDGER is derived from the files: a page that is not in it is read again.
 """
@@ -80,11 +90,15 @@ ZSTD_LEVEL = 9
 #: how long the last unit waits for the pages still in flight beside it, from
 #: the last one that landed
 IN_FLIGHT_S = 60.0
+#: this many 5xx among one page's attempts, the others drops, and the page is
+#: broken rather than the connection
+FAULTS = 2
 #: an update asks from this long before the last one began: a datestamp may be
 #: older than the moment its record could be seen
 OVERLAP = timedelta(days=1)
 _TIME = "%Y-%m-%dT%H:%M:%SZ"
 _PAGE = re.compile(rf"{ROOT}/(\d{{8}}T\d{{6}}Z)/([^/]+)/(\d{{8,}})\.xml\.zst")
+UNSERVED = ".unserved.json"
 _MARK = re.compile(rf"{ROOT}/(\d{{8}}T\d{{6}}Z)/complete\.json")
 
 
@@ -241,10 +255,12 @@ class OaiHarvest:
         what = f"{verb} {params.get('resumptionToken') or params.get('identifier') or params.get('from') or ''}"
         policy = backoff.Policy.of(self.spec)
         r_ = backoff.Retry(what, policy)
+        faults = 0
         for _ in r_:
             try:
                 raw = self._get(endpoint, {"verb": verb, **params}, r_)
                 if raw is None:
+                    faults += 1
                     continue
                 return raw, read_answer(raw, verb)
             except (OaiError, Refused, TransferAborted, backoff.Deferred, backoff.DeadlinePassed):
@@ -255,7 +271,14 @@ class OaiHarvest:
                 raise TransportError(f"{what}: {e}") from e
             except _CutShort as e:
                 r_.episode(str(e), cause=e)
-        r_.give_up()
+        try:
+            r_.give_up()
+        except backoff.Deferred:
+            raise
+        except TransportError as e:
+            if faults >= FAULTS:
+                raise _ServerFault(str(e)) from e
+            raise
         raise AssertionError("give_up raises")
 
     def _get(self, endpoint: Endpoint, params: dict[str, str], r_: backoff.Retry) -> bytes | None:
@@ -411,7 +434,9 @@ class OaiHarvest:
             # The answer is landed as it came; it brings no record
             if e.code != "badResumptionToken" or self._total(endpoint, prefix, since)[0] > offset:
                 raise
-            raw, heads = _PAST_THE_END, ()
+            raw, heads = _NO_RECORD, ()
+        except _ServerFault as e:
+            return self._by_name(endpoint, prefix, offset, since, rel, e)
         else:
             heads = a.heads
         ledger = Ledger(self.corpus)
@@ -420,6 +445,50 @@ class OaiHarvest:
         _land(self.corpus / rel, _packed(raw))
         ledger.record(prefix, rel, heads)
         return len(raw)
+
+    def _by_name(self, endpoint: Endpoint, prefix: str, offset: int, since: str | None, rel: str,
+                 why: TransportError) -> int:
+        """A page the origin cannot give (module docstring): each of its
+        records by its name, then the page's place taken by an answer of none.
+        A stop between two records keeps those landed."""
+        raw, a = self._page(endpoint, "ListIdentifiers", prefix, offset, since)
+        ledger, moved, unserved = Ledger(self.corpus), len(raw), []
+        run = rel.split("/")[1]
+        for ident in ledger.lacks(prefix, [h.identifier for h in a.heads if not h.deleted]):
+            budget_stop()
+            try:
+                raw, one = self._record(endpoint, prefix, ident)
+            except OaiError as e:
+                if e.code != "idDoesNotExist":
+                    raise
+                unserved.append(ident)
+                continue
+            self._land_record(run, prefix, ident, raw, one)
+            moved += len(raw)
+        if unserved:
+            _land_json((self.corpus / rel).with_name(f"{offset:08d}{UNSERVED}"),
+                       {"identifiers": unserved, "at": _said(self._clock()), "page": str(why)[:300]})
+        _land(self.corpus / rel, _packed(_NO_RECORD))
+        ledger.record(prefix, rel, ())
+        self._notes.append(f"{prefix} page {offset:,}: the origin answers it with an error; its records were asked "
+                           f"for by name" + (f", and {len(unserved)} it lists do(es) not exist there: "
+                                             f"{', '.join(unserved)[:300]}" if unserved else ""))
+        return moved
+
+    def _land_record(self, run: str, prefix: str, ident: str, raw: bytes, a: Answer) -> None:
+        rel = f"{ROOT}/{run}/{prefix}/record/{hashlib.sha256(ident.encode()).hexdigest()[:32]}.xml.zst"
+        _land(self.corpus / rel, _packed(raw))
+        Ledger(self.corpus).record(prefix, rel, a.heads)
+
+    def unserved(self) -> dict[str, list[str]]:
+        """What the origin lists and says does not exist, for each format, less
+        what has come since."""
+        ledger, out = Ledger(self.corpus), {}
+        for p in self.prefixes:
+            ids = {i for f in (self.corpus / ROOT).glob(f"*/{p}/**/*{UNSERVED}")
+                   for i in json.loads(f.read_bytes())["identifiers"]}
+            out[p] = ledger.lacks(p, sorted(ids))
+        return out
 
     # -- a run's completion
 
@@ -449,8 +518,9 @@ class OaiHarvest:
         for last in (False, True):
             moved += self._tail(endpoint, at, run)
             now = {p: self._total(endpoint, p, None)[0] for p in self.prefixes}
-            held = ledger.counts(self.prefixes)
-            if held == now and (walked or not walk_due):
+            held, unserved = ledger.counts(self.prefixes), self.unserved()
+            whole = {p: held[p] + len(unserved[p]) for p in self.prefixes}
+            if whole == now and (walked or not walk_due):
                 verified = run["caught_up_to"]
                 break
             if run["since"] and not walk_due and not walked and all(held[p] >= now[p] for p in now):
@@ -460,17 +530,20 @@ class OaiHarvest:
             if last:
                 raise self._unequal(run_id, held, now)
             self._notes.append(f"harvest {run_id}: held {_say(held)}, the origin lists {_say(now)}: its whole "
-                               f"identifier list is walked" + (" (monthly)" if held == now else ""))
+                               f"identifier list is walked" + (" (monthly)" if whole == now else ""))
             moved += self._walk(endpoint, at, ledger)
             walked = True
         if walked:
             ledger.walk_end()
         _land_json(dest, {"run": run_id, "held": held, "listed": now, "walked": walked,
+                          "unserved": unserved,
                           "completed": _said(self._clock()), "caught_up_to": run["caught_up_to"],
                           "verified": verified,
                           "in_one_format_only": {p: ledger.only_in(p, o) for p in self.prefixes
                                                  for o in self.prefixes if o != p}})
-        self._notes.append(f"harvest {run_id} complete: held {_say(held)}, the origin lists {_say(now)}")
+        self._notes.append(f"harvest {run_id} complete: held {_say(held)}, the origin lists {_say(now)}"
+                           + (f"; it lists and does not serve {_say({p: len(i) for p, i in unserved.items()})}"
+                              if any(unserved.values()) else ""))
         return moved
 
     def _unequal(self, run_id: str, held: dict[str, int], now: dict[str, int]) -> Waiting:
@@ -536,11 +609,10 @@ class OaiHarvest:
                     if e.code not in ("idDoesNotExist", "cannotDisseminateFormat"):
                         raise
                     return 0                             # gone since, or not in this format: the count decides
-                rel = f"{ROOT}/{at.name}/{p}/record/{hashlib.sha256(ident.encode()).hexdigest()[:32]}.xml.zst"
-                _land(self.corpus / rel, _packed(raw))
-                ledger.record(p, rel, a.heads)
+                self._land_record(at.name, p, ident, raw, a)
                 return len(raw)
             moved += self._each(record, missing)
+            self._forget_unlisted(p, set(missing))
             unlisted = ledger.unlisted(p, src)
 
             def exists(ident: str, p: str = p, src: str = src) -> int:
@@ -562,6 +634,15 @@ class OaiHarvest:
                 self._notes.append(f"{len(unlisted):,} held {p} record(s) not on the origin's list, each asked "
                                    f"for" + (f"; {left:,} undecided" if left else ""))
         return moved
+
+    def _forget_unlisted(self, prefix: str, listed: set[str]) -> None:
+        """An identifier not served, and no longer on the origin's list: it is
+        not counted against the list again."""
+        for f in (self.corpus / ROOT).glob(f"*/{prefix}/**/*{UNSERVED}"):
+            said = json.loads(f.read_bytes())
+            keep = [i for i in said["identifiers"] if i in listed]
+            if keep != said["identifiers"]:
+                _land_json(f, {**said, "identifiers": keep})
 
     def _record(self, endpoint: Endpoint, prefix: str, ident: str) -> tuple[bytes, Answer]:
         raw, a = self._ask(endpoint, "GetRecord", {"metadataPrefix": prefix, "identifier": ident})
@@ -622,8 +703,13 @@ class _CutShort(TransportError):
     """The answer stopped before its end: the connection's fault, asked again."""
 
 
-#: what is landed for a page past the end of a list that grew shorter
-_PAST_THE_END = (b'<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/"><ListRecords/></OAI-PMH>')
+class _ServerFault(TransportError):
+    """The origin's own error, attempt after attempt: this question breaks it."""
+
+
+#: what is landed for a page past the end of a list that grew shorter, and for
+#: one whose records were asked for by name
+_NO_RECORD = (b'<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/"><ListRecords/></OAI-PMH>')
 
 
 def _when(said: str) -> float:

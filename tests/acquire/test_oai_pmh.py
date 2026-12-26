@@ -335,6 +335,72 @@ def test_a_count_that_never_agrees_leaves_the_run_open(serve, tmp_path):
     assert _done(coll)["held"] == {"mag": 23, "pico": 23}, "the next pass goes on with the same run"
 
 
+def _broken(repo: Repository, *idents: str) -> None:
+    """Listed records that do not exist, as two of ICCU's: every page of
+    records over one answers 500, `GetRecord` says idDoesNotExist."""
+    def status(q):
+        if q["verb"] != "ListRecords" or "resumptionToken" not in q:
+            return 200
+        off = int(q["resumptionToken"].split("!")[3])
+        since = q["resumptionToken"].split("!")[0]
+        page = sorted((d, i) for i, d in repo.records.items() if d >= since)[off:off + PAGE]
+        return 500 if any(i in idents for _d, i in page) else 200
+    repo.status = status
+    say = repo.answer
+    repo.answer = lambda q: ((_OPEN.format(at=stamp(repo.now)) + repo._error("idDoesNotExist")).encode()
+                             if q["verb"] == "GetRecord" and q["identifier"] in idents else say(q))
+
+
+def test_a_page_one_record_breaks_gives_all_its_others(serve, tmp_path):
+    repo, url = serve(23)
+    coll, spec = _collection(tmp_path), _spec(repo, url)
+    _broken(repo, "oai:x:0007")
+    got = _pass(coll, spec)
+    if _done(coll) is None:                              # its records arrived after the last unit's wait
+        got = _pass(coll, spec)
+    assert _held(coll, "mag") == _held(coll, "pico") == set(repo.records) - {"oai:x:0007"}
+    done = _done(coll)
+    assert done["held"] == {"mag": 22, "pico": 22} and done["listed"] == {"mag": 23, "pico": 23}
+    assert done["unserved"] == {"mag": ["oai:x:0007"], "pico": ["oai:x:0007"]} and not done["walked"]
+    assert any("1 mag, 1 pico" in m and "does not serve" in m for m in got["said"]), got["said"]
+    n = len(repo.asked)
+    assert _pass(coll, spec)["fetched"] == 0 and len(repo.asked) == n, "the broken page is not asked for again"
+
+
+def test_a_page_is_not_given_up_where_the_origin_does_not_say_why(serve, tmp_path):
+    """500 to the page and to one of its records too: nothing says that the
+    record does not exist, so the page is asked for again."""
+    repo, url = serve(12)
+    coll, spec = _collection(tmp_path), _spec(repo, url)
+    _broken(repo, "oai:x:0007")
+    page = repo.status
+    repo.status = lambda q: 500 if q.get("identifier") == "oai:x:0008" else page(q)
+    _pass(coll, spec)
+    assert _done(coll) is None and not list((coll.corpus_dir / "oai").rglob("*.unserved.json"))
+    assert not (_runs(coll)[0] / "mag" / "00000005.xml.zst").is_file(), "the page is still to be fetched"
+    assert {"oai:x:0005", "oai:x:0006"} <= _held(coll, "mag"), "what came by name stands"
+
+
+def test_an_unserved_record_that_comes_or_goes_is_counted_no_more(serve, tmp_path):
+    repo, url = serve(12)
+    coll, spec = _collection(tmp_path), _spec(repo, url)
+    say = repo.answer
+    _broken(repo, "oai:x:0007")
+    for _ in range(3):
+        if not _runs(coll) or _done(coll) is None:
+            _pass(coll, spec)
+    assert _done(coll)["unserved"]["mag"] == ["oai:x:0007"]
+    repo.now += 40 * DAY                                 # past the monthly walk
+    repo.status, repo.answer = (lambda q: 200), say
+    repo.edit("oai:x:0007")                              # repaired at the origin
+    for _ in range(3):
+        if len(_runs(coll)) < 2 or _done(coll) is None:
+            _pass(coll, spec)
+    done = _done(coll)
+    assert done["held"] == done["listed"] == {"mag": 12, "pico": 12}
+    assert done["unserved"] == {"mag": [], "pico": []}
+
+
 def test_records_deleted_while_it_runs_are_confirmed_one_by_one(serve, tmp_path):
     repo, url = serve(40)
     coll, spec = _collection(tmp_path), _spec(repo, url)
