@@ -17,8 +17,8 @@ from typing import Any
 
 from ..store import config, vector_place
 from ..plugins import (
-    deposit, embedded, eurlex, git, gutenberg, legi, louvre, met, neuris, normattiva, pubmed, step, wikidata,
-    wikipedia, wikisource)
+    deposit, embedded, eurlex, git, gutenberg, internetculturale, legi, louvre, met, neuris, normattiva, pubmed,
+    step, wikidata, wikipedia, wikisource)
 from ..plugins.base import CorpusSource
 
 # `genome` and `packed` were boxed on 2026-09-14 and removed on 2026-11-01
@@ -31,6 +31,8 @@ PLUGIN_REGISTRY: dict[str, CorpusSource] = {
     # a software project: one repository at a commit (docs/06 §6.8)
     "git": git.SOURCE,
     "gutenberg": gutenberg.SOURCE,
+    # the catalogue of the Italian libraries' digital objects (docs/notes/internetculturale-collection.md)
+    "internetculturale": internetculturale.SOURCE,
     "legi": legi.SOURCE,
     # the Louvre's notices; its pictures origin-only (docs/notes/louvre.md, 04 §4.4)
     "louvre": louvre.SOURCE,

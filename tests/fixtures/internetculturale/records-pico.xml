@@ -1,0 +1,406 @@
+<?xml version="1.0" encoding="UTF-8" ?><OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/"><responseDate>2026-12-26T09:00:00Z</responseDate><request>x</request><ListRecords><record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:teca.bmlonline.it:21:XXXX:Plutei:IT%3AFI0100_Plutei_57.01_0004</identifier><datestamp>2010-12-13T17:48:55Z</datestamp><setSpec>biblioteca_medicea_laurenziana_-_firenze</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=www.bml.firenze.sbn.it/plutei;collection=Plutei;agency=Biblioteca Medicea Laurenziana - Firenze - IT-FI0100;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>IT:FI0100_Plutei_57.01_0004</dc:identifier>
+<dc:title>IV. Somnium, seu Gallus</dc:title>
+<dc:creator>[Luciani]</dc:creator>
+<dc:creator>Lucianus</dc:creator>
+<dc:date xsi:type="W3CDTF">s.d.</dc:date>
+<dcterms:rightsHolder>Biblioteca Medicea Laurenziana - Firenze - IT-FI0100</dcterms:rightsHolder>
+<dc:identifier>name=segnatura; value=Biblioteca Medicea Laurenziana - Firenze - IT-FI0100, Plut.57.01</dc:identifier>
+<dc:date xsi:type="W3CDTF">s.d.</dc:date>
+<dc:type xsi:type="dcterms:DCMIType">Text</dc:type>
+<dc:type xsi:type="dcterms:DCMIType">PhysicalObject</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#manoscritti</dc:subject>
+<dc:type xml:lang="it">Manoscritto</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=oai%3Ateca.bmlonline.it%3A21%3AXXXX%3APlutei%3AIT%253AFI0100_Plutei_57.01_0004</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=oai%3Ateca.bmlonline.it%3A21%3AXXXX%3APlutei%3AIT%253AFI0100_Plutei_57.01_0004</pico:preview>
+<pico:object xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=normal&amp;id=oai%3Ateca.bmlonline.it%3A21%3AXXXX%3APlutei%3AIT%253AFI0100_Plutei_57.01_0004</pico:object>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:teca.bmlonline.it:21:XXXX:Plutei:IT%3AFI0100_Plutei_57.34_0024</identifier><datestamp>2010-12-13T17:48:56Z</datestamp><setSpec>biblioteca_medicea_laurenziana_-_firenze</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=www.bml.firenze.sbn.it/plutei;collection=Plutei;agency=Biblioteca Medicea Laurenziana - Firenze - IT-FI0100;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>IT:FI0100_Plutei_57.34_0024</dc:identifier>
+<dc:title>XXV. De Accentibus Graecis</dc:title>
+<dc:title>
+</dc:title>
+<dc:creator>s.a.</dc:creator>
+<dc:creator>s.a.</dc:creator>
+<dc:date xsi:type="W3CDTF">s.d.</dc:date>
+<dcterms:rightsHolder>Biblioteca Medicea Laurenziana - Firenze - IT-FI0100</dcterms:rightsHolder>
+<dc:identifier>name=segnatura; value=Biblioteca Medicea Laurenziana - Firenze - IT-FI0100, Plut.57.34</dc:identifier>
+<dc:date xsi:type="W3CDTF">s.d.</dc:date>
+<dc:type xsi:type="dcterms:DCMIType">Text</dc:type>
+<dc:type xsi:type="dcterms:DCMIType">PhysicalObject</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#manoscritti</dc:subject>
+<dc:type xml:lang="it">Manoscritto</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=oai%3Ateca.bmlonline.it%3A21%3AXXXX%3APlutei%3AIT%253AFI0100_Plutei_57.34_0024</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=oai%3Ateca.bmlonline.it%3A21%3AXXXX%3APlutei%3AIT%253AFI0100_Plutei_57.34_0024</pico:preview>
+<pico:object xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=normal&amp;id=oai%3Ateca.bmlonline.it%3A21%3AXXXX%3APlutei%3AIT%253AFI0100_Plutei_57.34_0024</pico:object>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.bibliotecaitaliana.it:2:NT0001:bibit001639</identifier><datestamp>2011-01-07T10:31:11Z</datestamp><setSpec>biblioteca_italiana_bibit_-_roma</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=http://www.bibliotecaitaliana.it;agency=IT:BibIt;completeness=digitalizzazione incompleta</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>bibit001639</dc:identifier>
+<dc:title>Grida del 24 ottobre 1436</dc:title>
+<dc:publisher>Roma : Biblioteca Italiana</dc:publisher>
+<dc:subject>Documenti</dc:subject>
+<dc:subject>400</dc:subject>
+<dc:date xsi:type="W3CDTF">2003</dc:date>
+<dc:format>electronic - 5627 byte</dc:format>
+<dc:source> -  :  , </dc:source>
+<dc:language xsi:type="ISO639-2">ita</dc:language>
+<dc:date xsi:type="W3CDTF">2003</dc:date>
+<dc:type xsi:type="dcterms:DCMIType">InteractiveResource</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#multimedia_e_risorse_interattive</dc:subject>
+<dc:type xml:lang="it">Testo digitale</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=oai%3Awww.bibliotecaitaliana.it%3A2%3ANT0001%3Abibit001639</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=oai%3Awww.bibliotecaitaliana.it%3A2%3ANT0001%3Abibit001639</pico:preview>
+<pico:object xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=normal&amp;id=oai%3Awww.bibliotecaitaliana.it%3A2%3ANT0001%3Abibit001639</pico:object>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.bibliotecaitaliana.it:2:NT0001:bibit000182</identifier><datestamp>2011-01-07T10:31:10Z</datestamp><setSpec>biblioteca_italiana_bibit_-_roma</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=http://www.bibliotecaitaliana.it;agency=IT:BibIt;completeness=digitalizzazione incompleta</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>bibit000182</dc:identifier>
+<dc:identifier>IT\ICCU\FER\0062619</dc:identifier>
+<dc:title>El libro dell'amore</dc:title>
+<dc:creator>Ficino, Marsilio</dc:creator>
+<dc:publisher>Roma : Biblioteca Italiana</dc:publisher>
+<dc:subject>Trattati</dc:subject>
+<dc:subject>400</dc:subject>
+<dc:date xsi:type="W3CDTF">20042004</dc:date>
+<dc:format>electronic - 282651 byte</dc:format>
+<dc:source>Ficino, Marsilio. El libro dell'amore / Marsilio Ficino ; a cura di Niccoli, Sandra - Firenze : Olschki , 1987</dc:source>
+<dc:source>IT\ICCU\FER\0062619</dc:source>
+<dc:language xsi:type="ISO639-2">ita</dc:language>
+<dc:date xsi:type="W3CDTF">20042004</dc:date>
+<dc:type xsi:type="dcterms:DCMIType">InteractiveResource</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#multimedia_e_risorse_interattive</dc:subject>
+<dc:type xml:lang="it">Testo digitale</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=oai%3Awww.bibliotecaitaliana.it%3A2%3ANT0001%3Abibit000182</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=oai%3Awww.bibliotecaitaliana.it%3A2%3ANT0001%3Abibit000182</pico:preview>
+<pico:object xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=normal&amp;id=oai%3Awww.bibliotecaitaliana.it%3A2%3ANT0001%3Abibit000182</pico:object>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:mag_GEO0028415</identifier><datestamp>2011-02-14T13:54:35Z</datestamp><setSpec>biblioteca_nazionale_marciana_-_venezia</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=http://geoweb.venezia.sbn.it/mag/GeoWeb.html;collection=http://geoweb.venezia.sbn.it/geoweb/CarteGeografiche_03.html;agency=IT:VNM;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>GEO0028415</dc:identifier>
+<dc:title>Palazzo di Madama</dc:title>
+<dc:creator>*Rossi, *Giovanni *Giacomo : de</dc:creator>
+<dc:format>Tav. [11] f.11</dc:format>
+<dc:relation>'fa parte di:' </dc:relation>
+<dc:type xsi:type="dcterms:DCMIType">StillImage</dc:type>
+<dc:type xsi:type="dcterms:DCMIType">PhysicalObject</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#carte_geografiche_mappe</dc:subject>
+<dc:type xml:lang="it">Cartografia a stampa</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=mag_GEO0028415</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=mag_GEO0028415</pico:preview>
+<pico:object xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=normal&amp;id=mag_GEO0028415</pico:object>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:mag_GEO0027257</identifier><datestamp>2011-02-14T13:54:22Z</datestamp><setSpec>biblioteca_nazionale_marciana_-_venezia</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=http://geoweb.venezia.sbn.it/mag/GeoWeb.html;collection=http://geoweb.venezia.sbn.it/geoweb/CarteGeografiche_03.html;agency=IT:VNM;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>GEO0027257</dc:identifier>
+<dc:title>[Flotta reale nella tempesta, con mostri marini]</dc:title>
+<dc:creator>Callot, Jacques</dc:creator>
+<dc:subject>Imbarcazioni</dc:subject>
+<dc:date xsi:type="W3CDTF">prima meta' 17. sec.</dc:date>
+<dc:format>[N. 28]</dc:format>
+<dc:relation>'fa parte di:' </dc:relation>
+<dcterms:rightsHolder>Biblioteca Nazionale Marciana, Venezia, Italia</dcterms:rightsHolder>
+<dc:identifier>name=segnatura; value=Biblioteca Nazionale Marciana, Venezia, Italia, 29.d.81</dc:identifier>
+<dc:date xsi:type="W3CDTF">prima meta' 17. sec.</dc:date>
+<dc:type xsi:type="dcterms:DCMIType">StillImage</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#beni_librari</dc:subject>
+<dc:type xml:lang="it">Materiale grafico</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=mag_GEO0027257</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=mag_GEO0027257</pico:preview>
+<pico:object xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=normal&amp;id=mag_GEO0027257</pico:object>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:mag_GEO0007928</identifier><datestamp>2011-02-14T13:51:57Z</datestamp><setSpec>biblioteca_nazionale_marciana_-_venezia</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=http://geoweb.venezia.sbn.it/mag/CartografiaMarciana.html;collection=http://geoweb.venezia.sbn.it/mag/Coronelli.html;agency=IT:VNM;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>GEO0007928</dc:identifier>
+<dc:title>Inghilterra ("Inghilterra")</dc:title>
+<dc:creator>Coronelli, Vincenzo</dc:creator>
+<dc:relation>'fa parte di:' 2. parte</dc:relation>
+<dcterms:rightsHolder>Biblioteca Nazionale Marciana, Venezia, Italia</dcterms:rightsHolder>
+<dc:identifier>name=segnatura; value=Biblioteca Nazionale Marciana, Venezia, Italia, 225.d.14</dc:identifier>
+<dc:type xsi:type="dcterms:DCMIType">StillImage</dc:type>
+<dc:type xsi:type="dcterms:DCMIType">PhysicalObject</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#beni_librari</dc:subject>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#carte_geografiche_mappe</dc:subject>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=mag_GEO0007928</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=mag_GEO0007928</pico:preview>
+<pico:object xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=normal&amp;id=mag_GEO0007928</pico:object>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:mag_GEO0028782</identifier><datestamp>2011-01-13T14:51:05Z</datestamp><setSpec>biblioteca_nazionale_marciana_-_venezia</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=http://geoweb.venezia.sbn.it/mag/GeoWeb.html;collection=http://geoweb.venezia.sbn.it/geoweb/CarteGeografiche_03.html;agency=IT:VNM;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>GEO0028782</dc:identifier>
+<dc:title>Solachi</dc:title>
+<dc:subject>Abbigliamento 2</dc:subject>
+<dc:date xsi:type="W3CDTF">1684</dc:date>
+<dcterms:extent>160 x 90 mm (foglio)</dcterms:extent>
+<dc:format>p. 124</dc:format>
+<dc:language xsi:type="ISO639-2">ita</dc:language>
+<dc:relation>'fa parte di:' </dc:relation>
+<dcterms:rightsHolder>Biblioteca Nazionale Marciana, Venezia, Italia</dcterms:rightsHolder>
+<dc:identifier>name=segnatura; value=Biblioteca Nazionale Marciana, Venezia, Italia, 81.d.221</dc:identifier>
+<dc:date xsi:type="W3CDTF">1684</dc:date>
+<dc:type xsi:type="dcterms:DCMIType">StillImage</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#beni_librari</dc:subject>
+<dc:type xml:lang="it">Materiale grafico</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=mag_GEO0028782</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=mag_GEO0028782</pico:preview>
+<pico:object xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=normal&amp;id=mag_GEO0028782</pico:object>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.imss.fi.it:17:FI0029:301071</identifier><datestamp>2011-01-14T15:53:08Z</datestamp><setSpec>museo_galileo_-_firenze</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=http://www.imss.fi.it/biblio/ibibdig.html;agency=IMSS;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso privato</dcterms:accessRights>
+<dc:identifier>http://fermi.imss.fi.it/rd/bdv?/bdviewer@selid=917832</dc:identifier>
+<dc:identifier>301071</dc:identifier>
+<dc:title>Diffesa et offesa delle piazze</dc:title>
+<dc:creator>Floriani, Pietro Paolo</dc:creator>
+<dc:publisher>In Macerata : apresso Giuliano Carboni, 1630.</dc:publisher>
+<dc:date xsi:type="W3CDTF">1630-01-01T00:00:00</dc:date>
+<dc:date xsi:type="W3CDTF">1630-01-01T00:00:00</dc:date>
+<dc:type xsi:type="dcterms:DCMIType">Text</dc:type>
+<dc:type xsi:type="dcterms:DCMIType">PhysicalObject</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#beni_librari</dc:subject>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=oai%3Awww.imss.fi.it%3A17%3AFI0029%3A301071</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=oai%3Awww.imss.fi.it%3A17%3AFI0029%3A301071</pico:preview>
+<pico:object xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=normal&amp;id=oai%3Awww.imss.fi.it%3A17%3AFI0029%3A301071</pico:object>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:192.168.10.31:22:RM0200:IT-DDS0000001659001300</identifier><datestamp>2015-07-29T14:41:24Z</datestamp><setSpec>istituto_centrale_per_i_beni_sonori_ed_audiovisivi_-_roma</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=www.icbsa.it;collection=fondo compact disc;agency=Istituto centrale per i beni sonori ed audiovisivi - Roma;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso privato</dcterms:accessRights>
+<dc:identifier>IT-DDS0000001659001300</dc:identifier>
+<dc:title>Let's spend the night together (vocale)</dc:title>
+<dc:publisher>Centergross, Fano d Argelato (BO) : AFOM EDIZIONI MUSICALI</dc:publisher>
+<dc:date xsi:type="W3CDTF">1990</dc:date>
+<dc:format>1 compact disc, traccia</dc:format>
+<dc:relation>'fa parte di:' Rolling Stones {IT-DDS0000001659000000}</dc:relation>
+<dcterms:rightsHolder>Istituto centrale per i beni sonori ed audiovisivi - Roma - IT-RM0200</dcterms:rightsHolder>
+<dc:identifier>name=segnatura; value=Istituto centrale per i beni sonori ed audiovisivi - Roma - IT-RM0200, inv. 185319, 157/14998/1</dc:identifier>
+<dc:date xsi:type="W3CDTF">1990</dc:date>
+<dc:type xsi:type="dcterms:DCMIType">Sound</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#audioregistrazioni</dc:subject>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.1#musica</dc:subject>
+<dc:type xml:lang="it">Registrazione sonora musicale</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=oai%3A192.168.10.31%3A22%3ARM0200%3AIT-DDS0000001659001300</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=normal&amp;id=oai%3A192.168.10.31%3A22%3ARM0200%3AIT-DDS0000001659001300</pico:preview>
+<pico:object xsi:type="pico:Anchor">title=Audio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=normal&amp;id=oai%3A192.168.10.31%3A22%3ARM0200%3AIT-DDS0000001659001300&amp;getAudio=true</pico:object>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.internetculturale.sbn.it/Teca:20:NT0000:RML0027679_52192</identifier><datestamp>2025-09-19T19:11:17Z</datestamp><setSpec>biblioteca_di_storia_moderna_e_contemporanea_-_roma</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=http://www.bsmc.it;collection=La Repubblica Romana del 1849. Periodici;agency=Biblioteca di Storia moderna e contemporanea - Roma;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>RML0027679</dc:identifier>
+<dc:title>Il *contemporaneo
+    			 (1848:articolo comunicato)
+    		</dc:title>
+<dc:publisher>[S.l. : s.n.] , 1846-1849 (Roma : tip. Monaldi)</dc:publisher>
+<dc:description>A. 1, n. 1 (12 dic. 1846)-a. 3, n. 139 (29 giu. 1849)</dc:description>
+<dc:description>Settimanale. Poi la periodicità varia</dc:description>
+<dc:description>Dal 3 giu. 1848 il compl. del tit.: giornale quotidiano</dc:description>
+<dc:description>Il formato varia in 47 cm.</dc:description>
+<dc:format>3 v. ; 61 cm.</dc:format>
+<dc:language xsi:type="ISO639-2">ita</dc:language>
+<dcterms:rightsHolder>Biblioteca di Storia moderna e contemporanea - Roma - IT-RM0255</dcterms:rightsHolder>
+<dc:identifier>name=segnatura; value=Biblioteca di Storia moderna e contemporanea - Roma - IT-RM0255, 23.6.e.4</dc:identifier>
+<dc:date xsi:type="W3CDTF">1848</dc:date>
+<dc:type xsi:type="dcterms:DCMIType">Text</dc:type>
+<dc:type xsi:type="dcterms:DCMIType">PhysicalObject</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#beni_librari</dc:subject>
+<dc:type xml:lang="it">Testo a stampa</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3ARML0027679_52192</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3ARML0027679_52192</pico:preview>
+<pico:object xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/digitalObject/Uk1MMDAyNzY3OV81MjE5Mg__/first/full/byOaiId</pico:object>
+<pico:iiifResource xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/iiif/v3/resourceByOaiId.json?id=Uk1MMDAyNzY3OV81MjE5Mg__</pico:iiifResource>
+<pico:iiifCompliant xsi:type="dcterms:URI">http://iiif.io/api/image</pico:iiifCompliant>
+<pico:iiifImplementation xsi:type="dcterms:URI">http://iiif.io/api/image/2/level2.json</pico:iiifImplementation>
+<pico:iiifManifest xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/iiif/v3/manifestByOaiId.json?id=Uk1MMDAyNzY3OV81MjE5Mg__</pico:iiifManifest>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:192.168.10.31:22:RM0200:IT-DDS0000001687000300</identifier><datestamp>2015-07-29T14:57:30Z</datestamp><setSpec>istituto_centrale_per_i_beni_sonori_ed_audiovisivi_-_roma</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=www.icbsa.it;collection=fondo compact disc;agency=Istituto centrale per i beni sonori ed audiovisivi - Roma;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso privato</dcterms:accessRights>
+<dc:identifier>IT-DDS0000001687000300</dc:identifier>
+<dc:title>Suonno a Marechiaro</dc:title>
+<dc:publisher>Milano : SAAR</dc:publisher>
+<dc:contributor>Murolo, Roberto &lt;1912-2003&gt; [interprete]</dc:contributor>
+<dc:date xsi:type="W3CDTF">1992</dc:date>
+<dc:format>1 compact disc, traccia</dc:format>
+<dc:language xsi:type="ISO639-2">npi</dc:language>
+<dc:relation>'fa parte di:' Reginella {IT-DDS0000001687000000}</dc:relation>
+<dcterms:rightsHolder>Istituto centrale per i beni sonori ed audiovisivi - Roma - IT-RM0200</dcterms:rightsHolder>
+<dc:identifier>name=segnatura; value=Istituto centrale per i beni sonori ed audiovisivi - Roma - IT-RM0200, inv. 185327, 157/14998/9</dc:identifier>
+<dc:date xsi:type="W3CDTF">1992</dc:date>
+<dc:type xsi:type="dcterms:DCMIType">Sound</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#audioregistrazioni</dc:subject>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.1#musica</dc:subject>
+<dc:type xml:lang="it">Registrazione sonora musicale</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=oai%3A192.168.10.31%3A22%3ARM0200%3AIT-DDS0000001687000300</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=normal&amp;id=oai%3A192.168.10.31%3A22%3ARM0200%3AIT-DDS0000001687000300</pico:preview>
+<pico:object xsi:type="pico:Anchor">title=Audio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=normal&amp;id=oai%3A192.168.10.31%3A22%3ARM0200%3AIT-DDS0000001687000300&amp;getAudio=true</pico:object>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.internetculturale.sbn.it/Teca:20:NT0000:IT-PI112_MG.93.144</identifier><datestamp>2025-09-19T20:56:43Z</datestamp><setSpec>biblioteca_universitaria_-_pisa</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=http://www.pisa.sbn.it/biblioteca/;collection=Carteggi del padre camaldolese matematico Guido Grandi;agency=Biblioteca Universitaria - Pisa;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>IT-PI112_MG.93.144</dc:identifier>
+<dc:creator>Magliabechi Antonio</dc:creator>
+<dc:contributor>Grandi Guido (pseud. Dubeno Erimanzio)</dc:contributor>
+<dc:format>lettera, 1 cc.</dc:format>
+<dc:relation>MS.GRANDI.93 ; Lettere 248 autografe di vari a Guido Grandi, in latino o italiano</dc:relation>
+<dcterms:rightsHolder>Biblioteca Universitaria di Pisa - IT-PI0112</dcterms:rightsHolder>
+<dc:identifier>name=segnatura; value=Biblioteca Universitaria di Pisa - IT-PI0112, inv. 381484, Ms.93</dc:identifier>
+<dcterms:temporal xsi:type="dcterms:Period">start=1687; end=1742;</dcterms:temporal>
+<dc:type xsi:type="dcterms:DCMIType">Text</dc:type>
+<dc:type xsi:type="dcterms:DCMIType">PhysicalObject</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#manoscritti</dc:subject>
+<dc:type xml:lang="it">manoscritto</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3AIT-PI112_MG.93.144</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3AIT-PI112_MG.93.144</pico:preview>
+<pico:object xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/digitalObject/SVQtUEkxMTJfTUcuOTMuMTQ0/first/full/byOaiId</pico:object>
+<pico:iiifResource xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/iiif/v3/resourceByOaiId.json?id=SVQtUEkxMTJfTUcuOTMuMTQ0</pico:iiifResource>
+<pico:iiifCompliant xsi:type="dcterms:URI">http://iiif.io/api/image</pico:iiifCompliant>
+<pico:iiifImplementation xsi:type="dcterms:URI">http://iiif.io/api/image/2/level2.json</pico:iiifImplementation>
+<pico:iiifManifest xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/iiif/v3/manifestByOaiId.json?id=SVQtUEkxMTJfTUcuOTMuMTQ0</pico:iiifManifest>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.internetculturale.sbn.it/Teca:20:NT0000:FR0084-07A04_19b</identifier><datestamp>2025-09-19T21:30:07Z</datestamp><setSpec>biblioteca_statale_del_monumento_nazionale_-_montecassino</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=http://www.officine.it/montecassino/;agency=Biblioteca Statale del Monumento Nazionale di Montecassino;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>FR0084-07A04_19b</dc:identifier>
+<dc:title>*D. Placido Abela</dc:title>
+<dc:creator>Abela, Placido</dc:creator>
+<dc:publisher>Autografo</dc:publisher>
+<dc:date xsi:type="W3CDTF">[fine 19.sec.]</dc:date>
+<dcterms:extent>230x290 mm</dcterms:extent>
+<dc:format>1 partitura: c.1v</dc:format>
+<dc:relation>'titolo uniforme' *O salutaris hostia; B</dc:relation>
+<dc:relation>'fa parte di: ' *2 Brani sacri {FR0084-07A04_19ab}</dc:relation>
+<dcterms:rightsHolder>Biblioteca Statale del Monumento Nazionale di Montecassino - IT-FR0084</dcterms:rightsHolder>
+<dc:identifier>name=segnatura; value=Biblioteca Statale del Monumento Nazionale di Montecassino - IT-FR0084, 7-A-4/19b</dc:identifier>
+<dc:date xsi:type="W3CDTF">[fine 19.sec.]</dc:date>
+<dc:type xsi:type="dcterms:DCMIType">Text</dc:type>
+<dc:type xsi:type="dcterms:DCMIType">PhysicalObject</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#manoscritti</dc:subject>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#spartiti_musicali</dc:subject>
+<dc:type xml:lang="it">Musica manoscritta</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3AFR0084-07A04_19b</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3AFR0084-07A04_19b</pico:preview>
+<pico:object xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/digitalObject/RlIwMDg0LTA3QTA0XzE5Yg__/first/full/byOaiId</pico:object>
+<pico:iiifResource xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/iiif/v3/resourceByOaiId.json?id=RlIwMDg0LTA3QTA0XzE5Yg__</pico:iiifResource>
+<pico:iiifCompliant xsi:type="dcterms:URI">http://iiif.io/api/image</pico:iiifCompliant>
+<pico:iiifImplementation xsi:type="dcterms:URI">http://iiif.io/api/image/2/level2.json</pico:iiifImplementation>
+<pico:iiifManifest xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/iiif/v3/manifestByOaiId.json?id=RlIwMDg0LTA3QTA0XzE5Yg__</pico:iiifManifest>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.internetculturale.sbn.it/Teca:20:NT0000:N:IEI0103821_1542</identifier><datestamp>2025-09-27T17:30:01Z</datestamp><setSpec>biblioteca_comunale_augusta_-_perugia</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=http://turismo.comune.perugia.it/pagine/augusta;collection=Periodici storici della Biblioteca Augusta di Perugia;agency=Biblioteca comunale Augusta - Perugia;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>IEI0103821</dc:identifier>
+<dc:title>Osservatore del Trasimeno
+    			 (1856:A. 31, giu., 3, fasc. 45)
+    		</dc:title>
+<dc:publisher>[S.l. : s.n.] ; Perugia : tip. Corbinesi e Santucci</dc:publisher>
+<dc:description>Settimanale. Dal 1833: bisettimanale</dc:description>
+<dc:description>[numerazione] A. 7, n. 1 (4 gen. 1831)-a. 35., n. 73 (11 set. 1860)</dc:description>
+<dc:format>40 v. ; 28 cm</dc:format>
+<dc:language xsi:type="ISO639-2">ita</dc:language>
+<dc:relation>Osservatore del lago Trasimeno</dc:relation>
+<dc:relation>Il Trasimeno</dc:relation>
+<dcterms:rightsHolder>Biblioteca comunale Augusta - Perugia - IT-PG0109</dcterms:rightsHolder>
+<dc:identifier>name=segnatura; value=Biblioteca comunale Augusta - Perugia - IT-PG0109, inv. 205284, PER.I B 8 9-38</dc:identifier>
+<dc:date xsi:type="W3CDTF">1856</dc:date>
+<dcterms:temporal xsi:type="dcterms:Period">start=1831; end=1860;</dcterms:temporal>
+<dc:type xsi:type="dcterms:DCMIType">Text</dc:type>
+<dc:type xsi:type="dcterms:DCMIType">PhysicalObject</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#beni_librari</dc:subject>
+<dc:type xml:lang="it">Testo a stampa</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3AN%3AIEI0103821_1542</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3AN%3AIEI0103821_1542</pico:preview>
+<pico:object xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/digitalObject/TjpJRUkwMTAzODIxXzE1NDI_/first/full/byOaiId</pico:object>
+<pico:iiifResource xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/iiif/v3/resourceByOaiId.json?id=TjpJRUkwMTAzODIxXzE1NDI_</pico:iiifResource>
+<pico:iiifCompliant xsi:type="dcterms:URI">http://iiif.io/api/image</pico:iiifCompliant>
+<pico:iiifImplementation xsi:type="dcterms:URI">http://iiif.io/api/image/2/level2.json</pico:iiifImplementation>
+<pico:iiifManifest xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/iiif/v3/manifestByOaiId.json?id=TjpJRUkwMTAzODIxXzE1NDI_</pico:iiifManifest>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.internetculturale.sbn.it/Teca:20:NT0000:N:ASILS_Fondo_Giulio_Andreotti_Scritti1136</identifier><datestamp>2025-09-19T07:13:56Z</datestamp><setSpec>archivio_storico_dell%27istituto_luigi_sturzo_-_roma</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=Conservazione e valorizzazione del Fondo Giulio Andreotti;collection=Scritti e discorsi dell'archivio personale di Giulio Andreotti;agency=Archivio storico dell'Istituto Luigi Sturzo - Roma;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>ASILS_Fondo_Giulio_Andreotti_Scritti1136</dc:identifier>
+<dc:title>Intervista. Per "Gioia"</dc:title>
+<dc:creator>Giulio Andreotti</dc:creator>
+<dc:subject>ANDREOTTI, GIULIO - SCRITTI</dc:subject>
+<dc:date xsi:type="W3CDTF">1984</dc:date>
+<dcterms:rightsHolder>Archivio storico dell'Istituto Luigi Sturzo - Roma - IT-RM0110</dcterms:rightsHolder>
+<dc:date xsi:type="W3CDTF">1984</dc:date>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3AN%3AASILS_Fondo_Giulio_Andreotti_Scritti1136</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3AN%3AASILS_Fondo_Giulio_Andreotti_Scritti1136</pico:preview>
+<pico:object xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=normal&amp;id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3AN%3AASILS_Fondo_Giulio_Andreotti_Scritti1136</pico:object>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.internetculturale.sbn.it/Teca:20:NT0000:N:TO00197310_181</identifier><datestamp>2026-02-10T11:12:54Z</datestamp><setSpec>biblioteca_civica_carlo_negroni_-_novara</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=https://biblioteca.comune.novara.it/index.php/progetti-e-programmi/progetti-digitali;collection=Periodici storici del novarese;agency=Biblioteca civica Carlo Negroni - Novara;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>TO00197310</dc:identifier>
+<dc:title>La vedetta : gazzetta della Divisione di Novara
+    			 (1862:A.04, ott., 9, fasc. 41, suppl)
+    		</dc:title>
+<dc:publisher>Novara : [s.n.] Tipografia Rusconi</dc:publisher>
+<dc:description>Settimanale ; Il complemento del titolo varia</dc:description>
+<dc:contributor>Novara &lt;Divisione&gt;</dc:contributor>
+<dc:format>20 volumi ; 42 cm</dc:format>
+<dc:language xsi:type="ISO639-2">ita</dc:language>
+<dcterms:rightsHolder>Biblioteca civica Carlo Negroni - Novara - IT-NO0054</dcterms:rightsHolder>
+<dc:identifier>name=segnatura; value=Biblioteca civica Carlo Negroni - Novara - IT-NO0054, inv. 253136 (ex PER 5214), PER NOV ATLA 18</dc:identifier>
+<dc:date xsi:type="W3CDTF">1862</dc:date>
+<dcterms:temporal xsi:type="dcterms:Period">start=1859; end=1878;</dcterms:temporal>
+<dc:type xsi:type="dcterms:DCMIType">Text</dc:type>
+<dc:type xsi:type="dcterms:DCMIType">PhysicalObject</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#beni_librari</dc:subject>
+<dc:type xml:lang="it">Testo a stampa</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3AN%3ATO00197310_181</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3AN%3ATO00197310_181</pico:preview>
+<pico:object xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/digitalObject/TjpUTzAwMTk3MzEwXzE4MQ__/first/full/byOaiId</pico:object>
+<pico:iiifResource xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/iiif/v3/resourceByOaiId.json?id=TjpUTzAwMTk3MzEwXzE4MQ__</pico:iiifResource>
+<pico:iiifCompliant xsi:type="dcterms:URI">http://iiif.io/api/image</pico:iiifCompliant>
+<pico:iiifImplementation xsi:type="dcterms:URI">http://iiif.io/api/image/2/level2.json</pico:iiifImplementation>
+<pico:iiifManifest xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/iiif/v3/manifestByOaiId.json?id=TjpUTzAwMTk3MzEwXzE4MQ__</pico:iiifManifest>
+</pico:record>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.internetculturale.sbn.it/Teca:20:NT0000:N:EVA_216_A322462</identifier><datestamp>2025-09-20T18:14:13Z</datestamp><setSpec>biblioteca_nazionale_braidense_-_milano</setSpec></header><metadata><pico:record xmlns:pico="http://purl.org/pico/1.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://purl.org/pico/1.0/ http://www.culturaitalia.it/pico/schemas/1.0/pico.xsd">
+<pico:isDigitisedBy xml:lang="it" xsi:type="mag:GEN">stprog=http://www.braidense.it/;collection=Emeroteca digitale Braidense;agency=Biblioteca nazionale Braidense - Milano;completeness=digitalizzazione completa</pico:isDigitisedBy>
+<dcterms:accessRights xml:lang="it">accesso pubblico</dcterms:accessRights>
+<dc:identifier>EVA_216_A322462</dc:identifier>
+<dc:identifier>CFI0413229</dc:identifier>
+<dc:title>Sommario</dc:title>
+<dc:relation>'fa parte di:' Il Politecnico (1930:A. 78, feb., 1, fasc. 2) {EVA_216_F17936}</dc:relation>
+<dcterms:rightsHolder>Biblioteca nazionale Braidense - Milano - IT-MI0185</dcterms:rightsHolder>
+<dc:type xsi:type="dcterms:DCMIType">Text</dc:type>
+<dc:type xsi:type="dcterms:DCMIType">PhysicalObject</dc:type>
+<dc:subject xsi:type="pico:Thesaurus">http://culturaitalia.it/pico/thesaurus/4.2#beni_librari</dc:subject>
+<dc:type xml:lang="it">Testo a stampa</dc:type>
+<dcterms:isReferencedBy xsi:type="pico:Anchor">title=consulta la scheda esterna;URL=https://www.internetculturale.it/jmms/iccuviewer/iccu.jsp?id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3AN%3AEVA_216_A322462</dcterms:isReferencedBy>
+<pico:preview xsi:type="pico:Anchor">title=frontespizio;URL=https://www.internetculturale.it/jmms/thumbnailProxy.jsp?type=web&amp;id=oai%3Awww.internetculturale.sbn.it%2FTeca%3A20%3ANT0000%3AN%3AEVA_216_A322462</pico:preview>
+<pico:object xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/digitalObject/TjpFVkFfMjE2X0EzMjI0NjI_/first/full/byOaiId</pico:object>
+<pico:iiifResource xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/iiif/v3/resourceByOaiId.json?id=TjpFVkFfMjE2X0EzMjI0NjI_</pico:iiifResource>
+<pico:iiifCompliant xsi:type="dcterms:URI">http://iiif.io/api/image</pico:iiifCompliant>
+<pico:iiifImplementation xsi:type="dcterms:URI">http://iiif.io/api/image/2/level2.json</pico:iiifImplementation>
+<pico:iiifManifest xsi:type="dcterms:URI">https://tdi.iccu.sbn.it/TecaDigitaleSystem/iiif/v3/manifestByOaiId.json?id=TjpFVkFfMjE2X0EzMjI0NjI_</pico:iiifManifest>
+</pico:record>
+</metadata></record></ListRecords></OAI-PMH>

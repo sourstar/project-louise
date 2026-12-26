@@ -144,15 +144,19 @@ def test_only_wikipedia_is_mutable_today():
     # object, so it does NOT get CDC
     # step (2026-11-29): a step-sister is re-read when her source moves on —
     # one short text per figure, the `abstract` chunker, so no CDC either
+    # internetculturale (2026-12-26): the libraries correct their catalogue
+    # entries in place; one short description each, `abstract`, no CDC
     # louvre (2026-12-11): the Louvre revises its notices (`modified `, the
     # sitemap's lastmod) — one short notice per object, `abstract`, no CDC
     assert mutable == {"wikipedia", "normattiva", "wikidata", "legi", "neuris", "eurlex", "wikisource",
-                       "met", "step", "louvre"}
+                       "met", "step", "louvre", "internetculturale"}
     assert chunking.chunker_name(collections_mod.PLUGIN_REGISTRY["step"].chunking_profile,
                                  Mutability.MUTABLE) == chunking.ABSTRACT
     assert chunking.chunker_name(collections_mod.PLUGIN_REGISTRY["met"].chunking_profile,
                                  Mutability.MUTABLE) == chunking.ABSTRACT
     assert chunking.chunker_name(collections_mod.PLUGIN_REGISTRY["louvre"].chunking_profile,
+                                 Mutability.MUTABLE) == chunking.ABSTRACT
+    assert chunking.chunker_name(collections_mod.PLUGIN_REGISTRY["internetculturale"].chunking_profile,
                                  Mutability.MUTABLE) == chunking.ABSTRACT
     # normattiva akn_article; legi, neuris and eurlex the shared legal
     # layer's legal_article (2026-11-08): neither gets CDC

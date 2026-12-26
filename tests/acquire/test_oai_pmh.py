@@ -453,11 +453,26 @@ def test_nothing_is_asked_before_the_acknowledgement(serve, tmp_path):
 
 
 def test_a_record_is_fetched_again_by_its_name(serve, tmp_path):
+    """records-vs-origin: its identifier, in every format, into one folder; a
+    second ask of one check costs nothing."""
     repo, url = serve(5)
     spec = _spec(repo, url)
-    path, moved = spec.unit_fetcher.refetch(spec, "mag/oai:x:0002", tmp_path)
-    got = oai_pmh.read_answer(oai_pmh.unpacked(path), "GetRecord")
-    assert [h.identifier for h in got.heads] == ["oai:x:0002"] and moved > 0
+    folder, moved = spec.unit_fetcher.refetch(spec, "oai:x:0002", tmp_path)
+    for p in FORMATS:
+        path = oai_pmh.asked_again(tmp_path, p, "oai:x:0002")
+        assert path.parent == folder
+        got = oai_pmh.read_answer(oai_pmh.unpacked(path), "GetRecord")
+        assert [h.identifier for h in got.heads] == ["oai:x:0002"]
+    assert moved > 0 and repo.count("GetRecord") == 2
+    assert spec.unit_fetcher.refetch(spec, "oai:x:0002", tmp_path) == (folder, 0)
+    assert repo.count("GetRecord") == 2
+
+
+def test_a_record_the_origin_no_longer_has_is_missing_there(serve, tmp_path):
+    repo, url = serve(5)
+    spec = _spec(repo, url)
+    with pytest.raises(FileNotFoundError, match="idDoesNotExist"):
+        spec.unit_fetcher.refetch(spec, "oai:x:0099", tmp_path)
 
 
 # ---- Internet Culturale ----------------------------------------------------------

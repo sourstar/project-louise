@@ -140,11 +140,11 @@ a minute, so ~13 h for the whole archive.
 
 | field | from |
 |---|---|
-| `native_id` | the OAI identifier after `oai:www.internetculturale.it/metaoaicat:` |
+| `native_id` | 63 bits of the OAI identifier's BLAKE2b-64, a whole number, as a step-sister's: the text index and the vector table take no text id (*amended 2026-12-26*: it was the identifier's own end). Two of 1.28 million share one with odds of 1 in 11 million; whether any does is counted on the whole harvest (§9, step 5). The identifier is `extra.identifier` |
 | `origin` | the OAI identifier; `GetRecord` in both formats re-fetches it |
-| `origin_hash` | over the two `<metadata>` elements' bytes, `mag` then `pico`. The headers stay out: one record of 1,200 had different datestamps in the two formats |
+| `origin_hash` | over the record's set (`<setSpec>`, the library it states) and the two `<metadata>` elements' bytes, `mag` then `pico`. The headers' identifier and datestamp stay out: one record of 1,200 had different datestamps in the two formats |
 | title, authors, date, language, subjects | `mag`, then `pico`, by the catalogue card's rules below |
-| `extra` | everything else in either format, nothing dropped (invariant 11): library, shelfmark, inventory number, year and issue, image list, structure, OCR links, thesaurus, IIIF, sets, access |
+| `extra` | the card below, and both formats whole as `extra.mag` and `extra.pico` (invariant 11): shelfmark, inventory number, year and issue, image list, structure, OCR links, thesaurus, IIIF. Only XML itself is dropped: prefixes, schema addresses, comments |
 
 - A record with one format so far is **deferred**, never an error.
 - Some are `access_rights 0` ("accesso privato"): in the 25,600-record sample all
@@ -153,7 +153,12 @@ a minute, so ~13 h for the whole archive.
 - The sound archive's ids contain a private address (`192.168.10.31`). It is the
   origin's identifier and is kept as it is.
 - `origin_versions = "replaces"`, `mutability = mutable`, `erasure =
-  retractable`, `native_id_order = "bytes"`.
+  retractable`, `native_id_order = "numeric"`. No cutoff rule: the record holds no
+  day of its last change.
+- **A correction waits for its run to be whole.** The first harvest's pages are read
+  as they land; an update's pages, and the tail that catches up what changed
+  meanwhile, count once `complete.json` is there, so a new `mag` is never paired
+  with an old `pico`.
 - Slices by kind (below).
 
 ### The catalogue card: fixed rules only
@@ -181,7 +186,7 @@ slices and `extra`'s keys are fixed for its life.
 | level | `extra.level` | `mag`'s `bib level`: `m` whole work, `s` issue, `a` part, `d` document, `f` archive unit, `c` collection | all but 6 |
 | belongs to | `extra.part_of` | `dc:relation` "'fa parte di:' title (year: issue) {id}", split into title, year, issue, id; for an issue, its title's catalogue identifier (§6) | 7,765 of 8,129 parts |
 | collection | `extra.collection` | `mag`'s `collection`; where that is a web address, `pico`'s; where both are, the names table | missing chiefly at the National Library in Florence |
-| library | `extra.library` | the OAI set, one name each, with the ISIL code ending `dcterms:rightsHolder` (`IT-MI0185`) | all; the code 80.9 % |
+| library | `extra.library`, `extra.holder`, `extra.isil` | the OAI set, one name each; and who holds the original, which may be another, as `dcterms:rightsHolder` or `mag`'s holdings write it, with its ISIL code (`IT-MI0185`) | all; the code 80.9 % |
 | date | `date`, `extra.date_span` | the dates table | 80.7 %; 97.5 % with the articles' |
 | language | `lang`, `extra.languages` | the languages table | 62.7 % |
 | people | `creators`, `extra.people` | name, life dates and role split: `Verdi, Giuseppe <1813-1901>`, `Cave, Nick [autore]`. The role is read only from a closed list (`autore`, `interprete`, `fotografo principale`…), because brackets also hold parts of a name (`Aristidis`). `Anonimo`, `Anonymus`, `Anonymo`, `s.a.` read "anonymous" | 42.9 % |
@@ -201,6 +206,24 @@ has none.
 | `articles` | `testo a stampa` | `a` | 4,294, all the Braidense's |
 | `books` | `testo a stampa`, `materiale a stampa`, `testo digitale` | the rest | 3,195 |
 | `not-stated` | none (82 of the 178 are the Marciana's, 50 Andreotti's papers) | any | 178 |
+
+**Where neither format has a type word, the origin's thesaurus says the kind**
+(*added 2026-12-26*, building the plugin): the term `pico` files the record
+under. On 34,000 harvested records that have both a type word and a term,
+the two name the same kind every time.
+
+| the thesaurus term | kind |
+|---|---|
+| `carte_geografiche_mappe` | `maps` |
+| `spartiti_musicali`, `edizioni_musicali` | `sheet-music` |
+| `audioregistrazioni` | `sound` |
+| `manoscritti` | `manuscripts` |
+| `beni_librari` alone, DCMI class `Text` | printed text, by its level |
+| `beni_librari` alone, DCMI class `StillImage` | `images` |
+
+It reads the Marciana's atlas plates (maps) and the Museo Galileo's old prints
+(books). On a quarter of the harvest so far, `not-stated` fell from 1,825 of
+26,100 records to 50 of 29,800, all Andreotti's papers, which state no type at all.
 
 **Languages**: `ita`, `it`, `IT`, `ITA`, `italiano` read `it`; so for Latin,
 French, English, German, Spanish, Portuguese, Dutch and Greek, in any case and as
@@ -224,7 +247,10 @@ sample of each.
 
 **Dates**: `extra.date_span` is the first and last year, `YYYY/YYYY` (EDTF, ISO
 8601-2); `date` is the stated date, or a range's first year, and null where only
-a century is known. The first source that reads wins: `mag`, then `pico`, then, for an
+a century is known. **An issue's own year goes first** (`mag`'s `piece year`; *added
+2026-12-26*): the date beside it is its periodical's whole run, `1881-1945` on an
+issue of 1899. Two stated dates are the ends of a range, as `pico` writes the same
+two (`start=1900; end=1959;`). Otherwise the first source that reads wins: `mag`, then `pico`, then, for an
 article, the year in its "part of" line (4,294 of 4,294; articles state no date
 of their own).
 
@@ -238,6 +264,8 @@ of their own).
 | `inizio` · `metà` · `fine 18. sec.` | `1701/1733` · `1734/1767` · `1768/1800`: its thirds (below) |
 | `fine 18. sec.-inizio 19. sec.` | `1768/1833`: from the first part's start to the second's end |
 | `metà XIX secolo dal 1840 al 1860` | `1840/1860`: stated years win over the words |
+| `post 1415`, `1853 sgg.` | `1415/..`, `1853/..` |
+| `19..` | `1900/1999` |
 | `s.d.`, `191951-5-1`, `seconda metà 06. sec.` | not read; the words kept |
 
 **Early, mid and late are the thirds of the range they qualify** (operator,
@@ -335,11 +363,15 @@ harvest is needed.
 
 1. From the node: ICCU's open-data page, and the harvest's speed on 50 pages.
 2. **Done 2026-12-26**: the harvester and the terms (§4).
-3. `app/plugins/internetculturale/`: `source.py`, `oai.py`, `pairing.py`
-   (`terms.py` and `TERMS.txt` are in). Fixtures are real records: a manuscript, a
+3. **Done 2026-12-26**: the plugin, `app/plugins/internetculturale/`: `oai.py` (a
+   page's records), `pairing.py` (their two formats), `card.py` and `dates.py` (the
+   card's rules), `source.py`. Run over the harvest so far, 119,200 records: every one of the
+   29,800 parsed became a record; 13 dates, 36 language words and 50 kinds were not read;
+   the first scan took 39 s, a record 2.5 ms to read and parse on one core.
+  Fixtures are real records: a manuscript, a
    newspaper issue with OCR, a sound recording with private access, an IIIF
-   object, a song in Neapolitan, an article, a record of each kind, the record with two datestamps, the one with no title. A coverage
+   object, a song in Neapolitan, an article, a record of each kind, one with no title. A coverage
    test: every field of both formats reaches the record.
 4. The harvest on the node, under `deploy/supervise-pass.sh`.
-5. Counts on the whole harvest (the card's tables re-counted, §5; issues and what they share, OCR, IIIF, tokens),
+5. Counts on the whole harvest (the card's tables re-counted, §5; no two records with one native id; issues and what they share, OCR, IIIF, tokens),
    then one vector per periodical title (§6), then `hold collection new`.

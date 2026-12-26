@@ -502,6 +502,25 @@ SCHEMES["legi"] = SliceScheme(
               "parts": content_parts(5_000)},
     slice_of=legi_slice)
 
+
+def internetculturale_slice(doc: CanonicalDoc, native_id: int) -> str:
+    """The catalogue card's kind (plugins/internetculturale/card.py KINDS): a
+    book, a newspaper's issue, a map. What a reader chooses to hold and embed;
+    the libraries and collections are filters."""
+    return f"kind={(doc.extra or {}).get('kind') or 'not-stated'}"
+
+
+# a catalogue entry is one chunk; the native id is a hash, so an entry added
+# sorts anywhere: PARTS CUT BY CONTENT, as legi's, and it re-issues its own part
+SCHEMES["internetculturale"] = SliceScheme(
+    keys=("kind",), records_per_shard=5_000,
+    describe={"keys": ["kind"],
+              "kind": {"field": "extra", "rule": "the catalogue card's kind: periodicals, articles, books, images, "
+                                                 "maps, manuscripts, sheet-music, sound or not-stated"},
+              "parts": content_parts(5_000)},
+    slice_of=internetculturale_slice)
+
+
 def _single_hint(row, context=None) -> str:
     """One slice for every record: the row says it without the document
     (München, 2026-12-02: met.next's plan fetched and parsed each object —

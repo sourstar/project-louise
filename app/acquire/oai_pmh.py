@@ -175,6 +175,24 @@ def unpacked(path: Path) -> bytes:
         return f.read()
 
 
+def read_in(corpus: Path, *, between: Callable[[], None]) -> int:
+    """The harvested files the ledger does not name, read into it: a stop
+    between a page's landing and its row, a corpus copied without its ledger.
+    `between` is called before each, and raises where the work is to stop."""
+    ledger = Ledger(corpus)
+    left = ledger.unread()
+    for rel, prefix, verb in left:
+        between()
+        ledger.record(prefix, rel, read_answer(unpacked(Path(corpus) / rel), verb).heads)
+    return len(left)
+
+
+def asked_again(base: Path, prefix: str, identifier: str) -> Path:
+    """Where `refetch` lands a record's `prefix` under `base`."""
+    return (Path(base) / ROOT / "asked" / hashlib.sha256(identifier.encode()).hexdigest()[:32]
+            / f"{prefix}.xml.zst")
+
+
 # ---- the harvest -----------------------------------------------------------------
 
 class OaiHarvest:
@@ -424,10 +442,7 @@ class OaiHarvest:
             budget_stop()
             time.sleep(0.5)
         ledger = Ledger(self.corpus)
-        for rel, prefix, verb in ledger.unread():
-            budget_stop()
-            raw = unpacked(self.corpus / rel)
-            ledger.record(prefix, rel, read_answer(raw, verb).heads)
+        read_in(self.corpus, between=budget_stop)
         moved, walked = 0, False
         verified = self._last_verified()
         walk_due = verified is not None and self._clock() - _when(verified) >= self.walk_every_s
@@ -582,12 +597,22 @@ class OaiHarvest:
 
     def refetch(self, spec: AcquisitionSpec, locator: str, base: Path, *,
                 parser: int | None = None) -> tuple[Path, int]:
-        """records-vs-origin: `<prefix>/<identifier>`, asked again."""
-        prefix, _, ident = locator.partition("/")
-        raw, _a = self._record(spec.endpoints[0], prefix, ident)
-        path = Path(base) / prefix / f"{hashlib.sha256(ident.encode()).hexdigest()[:32]}.xml.zst"
-        _land(path, _packed(raw))
-        return path, len(raw)
+        """records-vs-origin: a record's `origin`, its identifier, asked for
+        again in every format; the folder that holds them. Once a check."""
+        moved, path = 0, Path(base)
+        for prefix in self.prefixes:
+            path = asked_again(base, prefix, locator)
+            if path.is_file():
+                continue
+            try:
+                raw, _a = self._record(spec.endpoints[0], prefix, locator)
+            except OaiError as e:
+                if e.code not in ("idDoesNotExist", "cannotDisseminateFormat"):
+                    raise
+                raise FileNotFoundError(f"{locator}: the origin has no {prefix} of it ({e.code})") from e
+            _land(path, _packed(raw))
+            moved += len(raw)
+        return path.parent, moved
 
 
 _NO_JOB = object()

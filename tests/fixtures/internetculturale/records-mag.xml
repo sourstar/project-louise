@@ -1,0 +1,870 @@
+<?xml version="1.0" encoding="UTF-8" ?><OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/"><responseDate>2026-12-26T09:00:00Z</responseDate><request>x</request><ListRecords><record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:teca.bmlonline.it:21:XXXX:Plutei:IT%3AFI0100_Plutei_57.01_0004</identifier><datestamp>2010-12-13T17:48:55Z</datestamp><setSpec>biblioteca_medicea_laurenziana_-_firenze</setSpec></header><metadata>
+<mag:metadigit xmlns:mag="http://www.iccu.sbn.it/metaAG1.pdf" xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:audio="http://www.dds.it/MAG/pdfs/AudioDataDict.pdf" xmlns:video="http://www.dds.it/MAG/pdfs/VideoDataDict.pdf" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf http://www.iccu.sbn.it/directories/metadigit201/metadigit.xsd">
+  <mag:gen creation="2010-02-17T14:06:03" last_update="2010-12-13T18:46:42">
+    <mag:stprog>www.bml.firenze.sbn.it/plutei</mag:stprog>
+    <mag:collection>Plutei</mag:collection>
+    <mag:agency>Biblioteca Medicea Laurenziana - Firenze - IT-FI0100</mag:agency>
+    <mag:access_rights>1</mag:access_rights>
+    <mag:completeness>0</mag:completeness>
+  </mag:gen>
+  <mag:bib level="a">
+    <dc:identifier>IT:FI0100_Plutei_57.01_0004</dc:identifier>
+    <dc:title>IV. Somnium, seu Gallus</dc:title>
+    <dc:creator>[Luciani]</dc:creator>
+    <dc:creator>Lucianus</dc:creator>
+    <dc:date>s.d.</dc:date>
+    <dc:type>testo manoscritto</dc:type>
+    <mag:holdings>
+      <mag:library>Biblioteca Medicea Laurenziana - Firenze - IT-FI0100</mag:library>
+      <mag:shelfmark>Plut.57.01</mag:shelfmark>
+    </mag:holdings>
+  </mag:bib>
+  <mag:stru>
+    <mag:sequence_number>1</mag:sequence_number>
+    <mag:element>
+      <dc:identifier>IT:FI0100_Plutei_57.01</dc:identifier>
+      <mag:resource>img</mag:resource>
+      <mag:start sequence_number="1"/>
+      <mag:stop sequence_number="670"/>
+    </mag:element>
+  </mag:stru>
+</mag:metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:teca.bmlonline.it:21:XXXX:Plutei:IT%3AFI0100_Plutei_57.34_0024</identifier><datestamp>2010-12-13T17:48:56Z</datestamp><setSpec>biblioteca_medicea_laurenziana_-_firenze</setSpec></header><metadata>
+<mag:metadigit xmlns:mag="http://www.iccu.sbn.it/metaAG1.pdf" xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:audio="http://www.dds.it/MAG/pdfs/AudioDataDict.pdf" xmlns:video="http://www.dds.it/MAG/pdfs/VideoDataDict.pdf" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf http://www.iccu.sbn.it/directories/metadigit201/metadigit.xsd">
+  <mag:gen creation="2010-02-17T14:06:53" last_update="2010-12-13T18:48:18">
+    <mag:stprog>www.bml.firenze.sbn.it/plutei</mag:stprog>
+    <mag:collection>Plutei</mag:collection>
+    <mag:agency>Biblioteca Medicea Laurenziana - Firenze - IT-FI0100</mag:agency>
+    <mag:access_rights>1</mag:access_rights>
+    <mag:completeness>0</mag:completeness>
+  </mag:gen>
+  <mag:bib level="a">
+    <dc:identifier>IT:FI0100_Plutei_57.34_0024</dc:identifier>
+    <dc:title>XXV. De Accentibus Graecis</dc:title>
+    <dc:title></dc:title>
+    <dc:creator>s.a.</dc:creator>
+    <dc:creator>s.a.</dc:creator>
+    <dc:date>s.d.</dc:date>
+    <dc:type>testo manoscritto</dc:type>
+    <mag:holdings>
+      <mag:library>Biblioteca Medicea Laurenziana - Firenze - IT-FI0100</mag:library>
+      <mag:shelfmark>Plut.57.34</mag:shelfmark>
+    </mag:holdings>
+  </mag:bib>
+  <mag:stru>
+    <mag:sequence_number>1</mag:sequence_number>
+    <mag:element>
+      <dc:identifier>IT:FI0100_Plutei_57.34</dc:identifier>
+      <mag:resource>img</mag:resource>
+      <mag:start sequence_number="1"/>
+      <mag:stop sequence_number="634"/>
+    </mag:element>
+  </mag:stru>
+</mag:metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.bibliotecaitaliana.it:2:NT0001:bibit001639</identifier><datestamp>2011-01-07T10:31:11Z</datestamp><setSpec>biblioteca_italiana_bibit_-_roma</setSpec></header><metadata>
+<mag:metadigit xmlns:mag="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://www.iccu.sbn.it/metaAG1.pdf" version="2.0" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd">  
+  <mag:gen creation="2003-09-08T16:05:39.000" last_update="2009-02-11T16:35:58"> 
+    <stprog>http://www.bibliotecaitaliana.it</stprog>  
+    <agency>IT:BibIt</agency>  
+    <access_rights>1</access_rights>  
+    <completeness>1</completeness> 
+  </mag:gen>  
+  <mag:bib level="m"> 
+    <dc:identifier>bibit001639</dc:identifier>  
+    <dc:title>Grida del 24 ottobre 1436</dc:title>  
+    <dc:publisher>Roma : Biblioteca Italiana</dc:publisher>  
+    <dc:subject>Documenti</dc:subject>  
+    <dc:subject>400</dc:subject>  
+    <dc:date>2003</dc:date>  
+    <dc:type>text</dc:type>  
+    <dc:format>electronic - 5627 byte</dc:format>  
+    <dc:source>- : ,</dc:source>  
+    <dc:language>ita</dc:language> 
+  </mag:bib>  
+  <mag:doc> 
+    <mag:sequence_number>1</mag:sequence_number>  
+    <mag:nomenclature>Grida del 24 ottobre 1436 - Versione XML</mag:nomenclature>  
+    <mag:file Location="URL" xlink:href="http://www.bibliotecaitaliana.it/repository/bibit/bibit001639/bibit001639.xml"/>  
+    <mag:md5>00000000000000000000000000000000</mag:md5>  
+    <mag:filesize>5627</mag:filesize>  
+    <mag:format> 
+      <niso:name>XML</niso:name>  
+      <niso:mime>text/xml</niso:mime> 
+    </mag:format>  
+    <mag:datetimecreated>2002-10-20T00:00:00.000</mag:datetimecreated> 
+  </mag:doc> 
+</mag:metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.bibliotecaitaliana.it:2:NT0001:bibit000182</identifier><datestamp>2011-01-07T10:31:10Z</datestamp><setSpec>biblioteca_italiana_bibit_-_roma</setSpec></header><metadata>
+<mag:metadigit xmlns:mag="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://www.iccu.sbn.it/metaAG1.pdf" version="2.0" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd">  
+  <mag:gen creation="2003-05-13T10:07:49.000" last_update="2007-09-07T16:19:06.593"> 
+    <stprog>http://www.bibliotecaitaliana.it</stprog>  
+    <agency>IT:BibIt</agency>  
+    <access_rights>1</access_rights>  
+    <completeness>1</completeness> 
+  </mag:gen>  
+  <mag:bib level="m"> 
+    <dc:identifier>bibit000182</dc:identifier>  
+    <dc:identifier xsi:type="SBN">IT\ICCU\FER\0062619</dc:identifier>  
+    <dc:title>El libro dell'amore</dc:title>  
+    <dc:creator>Ficino, Marsilio</dc:creator>  
+    <dc:publisher>Roma : Biblioteca Italiana</dc:publisher>  
+    <dc:subject>Trattati</dc:subject>  
+    <dc:subject>400</dc:subject>  
+    <dc:date>20042004</dc:date>  
+    <dc:type>text</dc:type>  
+    <dc:format>electronic - 282651 byte</dc:format>  
+    <dc:source>Ficino, Marsilio. El libro dell'amore / Marsilio Ficino ; a cura di Niccoli, Sandra - Firenze : Olschki , 1987</dc:source>  
+    <dc:source>IT\ICCU\FER\0062619</dc:source>  
+    <dc:language>ita</dc:language> 
+  </mag:bib>  
+  <mag:doc> 
+    <mag:sequence_number>1</mag:sequence_number>  
+    <mag:nomenclature>El libro dell'amore - Versione XML</mag:nomenclature>  
+    <mag:file Location="URL" xlink:href="http://www.bibliotecaitaliana.it/repository/bibit/bibit000182/bibit000182.xml"/>  
+    <mag:md5>00000000000000000000000000000000</mag:md5>  
+    <mag:filesize>282651</mag:filesize>  
+    <mag:format> 
+      <niso:name>XML</niso:name>  
+      <niso:mime>text/xml</niso:mime> 
+    </mag:format>  
+    <mag:datetimecreated>2004-06-08T00:00:00.000</mag:datetimecreated> 
+  </mag:doc> 
+</mag:metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:mag_GEO0028415</identifier><datestamp>2011-02-14T13:54:35Z</datestamp><setSpec>biblioteca_nazionale_marciana_-_venezia</setSpec></header><metadata>
+<mag:metadigit xmlns:mag="http://www.iccu.sbn.it/metaAG1.pdf" xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:metaindice="http://www.internetculturale.it/metaindice" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:mods="http://www.loc.gov/mods/v3" xmlns:iccu="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd" version="2.0.1">
+  <mag:gen creation="2009-09-15T16:38:27" last_update="2009-09-15T16:38:27">
+    <mag:stprog>http://geoweb.venezia.sbn.it/mag/GeoWeb.html</mag:stprog>
+    <mag:collection>http://geoweb.venezia.sbn.it/geoweb/CarteGeografiche_03.html</mag:collection>
+    <mag:agency>IT:VNM</mag:agency>
+    <mag:access_rights>1</mag:access_rights>
+    <mag:completeness>0</mag:completeness>
+  </mag:gen>
+  <mag:bib level="m">
+    <dc:identifier>GEO0028415</dc:identifier>
+    <dc:title>Palazzo di Madama</dc:title>
+    <dc:creator>*Rossi, *Giovanni *Giacomo : de</dc:creator>
+    <dc:type>Cartografia a stampa</dc:type>
+    <dc:format>Tav. [11] f.11</dc:format>
+    <dc:relation>'fa parte di:'</dc:relation>
+  </mag:bib>
+  <mag:stru>
+    <mag:sequence_number>1</mag:sequence_number>
+    <mag:element>
+      <dc:identifier>GEO0028404</dc:identifier>
+      <mag:start sequence_number="11"/>
+      <mag:stop sequence_number="11"/>
+    </mag:element>
+  </mag:stru>
+</mag:metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:mag_GEO0027257</identifier><datestamp>2011-02-14T13:54:22Z</datestamp><setSpec>biblioteca_nazionale_marciana_-_venezia</setSpec></header><metadata>
+<mag:metadigit xmlns:mag="http://www.iccu.sbn.it/metaAG1.pdf" xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:metaindice="http://www.internetculturale.it/metaindice" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:mods="http://www.loc.gov/mods/v3" xmlns:iccu="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd" version="2.0.1">
+  <mag:gen creation="2009-09-16T16:06:38" last_update="2009-09-16T16:06:38">
+    <mag:stprog>http://geoweb.venezia.sbn.it/mag/GeoWeb.html</mag:stprog>
+    <mag:collection>http://geoweb.venezia.sbn.it/geoweb/CarteGeografiche_03.html</mag:collection>
+    <mag:agency>IT:VNM</mag:agency>
+    <mag:access_rights>1</mag:access_rights>
+    <mag:completeness>0</mag:completeness>
+  </mag:gen>
+  <mag:bib level="a">
+    <dc:identifier>GEO0027257</dc:identifier>
+    <dc:title>[Flotta reale nella tempesta, con mostri marini]</dc:title>
+    <dc:creator>Callot, Jacques</dc:creator>
+    <dc:subject>Imbarcazioni</dc:subject>
+    <dc:date>prima meta' 17. sec.</dc:date>
+    <dc:type>k</dc:type>
+    <dc:format>[N. 28]</dc:format>
+    <dc:relation>'fa parte di:'</dc:relation>
+    <holdings>
+      <library>Biblioteca Nazionale Marciana, Venezia, Italia</library>
+      <shelfmark>29.d.81</shelfmark>
+    </holdings>
+  </mag:bib>
+  <mag:stru>
+    <mag:sequence_number>1</mag:sequence_number>
+    <mag:element>
+      <dc:identifier>GEO0026983</dc:identifier>
+      <mag:start sequence_number="28"/>
+      <mag:stop sequence_number="28"/>
+    </mag:element>
+  </mag:stru>
+</mag:metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:mag_GEO0007928</identifier><datestamp>2011-02-14T13:51:57Z</datestamp><setSpec>biblioteca_nazionale_marciana_-_venezia</setSpec></header><metadata>
+<mag:metadigit xmlns:mag="http://www.iccu.sbn.it/metaAG1.pdf" xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:metaindice="http://www.internetculturale.it/metaindice" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:mods="http://www.loc.gov/mods/v3" xmlns:iccu="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd" version="2.0.1">
+  <mag:gen creation="2007-12-01T00:00:00" last_update="2007-12-01T00:00:00">
+    <mag:stprog>http://geoweb.venezia.sbn.it/mag/CartografiaMarciana.html</mag:stprog>
+    <mag:collection>http://geoweb.venezia.sbn.it/mag/Coronelli.html</mag:collection>
+    <mag:agency>IT:VNM</mag:agency>
+    <mag:access_rights>1</mag:access_rights>
+    <mag:completeness>0</mag:completeness>
+  </mag:gen>
+  <mag:bib level="a">
+    <dc:identifier>GEO0007928</dc:identifier>
+    <dc:title>Inghilterra ("Inghilterra")</dc:title>
+    <dc:creator>Coronelli, Vincenzo</dc:creator>
+    <dc:relation>'fa parte di:' 2. parte</dc:relation>
+    <holdings>
+      <library>Biblioteca Nazionale Marciana, Venezia, Italia</library>
+      <shelfmark>225.d.14</shelfmark>
+    </holdings>
+  </mag:bib>
+  <mag:stru>
+    <mag:sequence_number>1</mag:sequence_number>
+    <mag:element>
+      <dc:identifier>GEO0007728</dc:identifier>
+      <mag:start sequence_number="198"/>
+      <mag:stop sequence_number="198"/>
+    </mag:element>
+  </mag:stru>
+</mag:metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:mag_GEO0028782</identifier><datestamp>2011-01-13T14:51:05Z</datestamp><setSpec>biblioteca_nazionale_marciana_-_venezia</setSpec></header><metadata>
+<mag:metadigit xmlns:mag="http://www.iccu.sbn.it/metaAG1.pdf" xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:metaindice="http://www.internetculturale.it/metaindice" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:mods="http://www.loc.gov/mods/v3" xmlns:iccu="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd" version="2.0.1">
+  <mag:gen creation="2009-09-14T14:53:05" last_update="2009-09-14T14:53:05">
+    <mag:stprog>http://geoweb.venezia.sbn.it/mag/GeoWeb.html</mag:stprog>
+    <mag:collection>http://geoweb.venezia.sbn.it/geoweb/CarteGeografiche_03.html</mag:collection>
+    <mag:agency>IT:VNM</mag:agency>
+    <mag:access_rights>1</mag:access_rights>
+    <mag:completeness>0</mag:completeness>
+  </mag:gen>
+  <mag:bib level="a">
+    <dc:identifier>GEO0028782</dc:identifier>
+    <dc:title>Solachi</dc:title>
+    <dc:subject>Abbigliamento 2</dc:subject>
+    <dc:date>1684</dc:date>
+    <dc:type>k</dc:type>
+    <dc:format>p. 124 ; 160 x 90 mm (foglio)</dc:format>
+    <dc:language>it</dc:language>
+    <dc:relation>'fa parte di:'</dc:relation>
+    <holdings>
+      <library>Biblioteca Nazionale Marciana, Venezia, Italia</library>
+      <shelfmark>81.d.221</shelfmark>
+    </holdings>
+  </mag:bib>
+  <mag:stru>
+    <mag:sequence_number>1</mag:sequence_number>
+    <mag:element>
+      <dc:identifier>GEO0028695</dc:identifier>
+      <mag:start sequence_number="8"/>
+      <mag:stop sequence_number="8"/>
+    </mag:element>
+  </mag:stru>
+</mag:metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.imss.fi.it:17:FI0029:301071</identifier><datestamp>2011-01-14T15:53:08Z</datestamp><setSpec>museo_galileo_-_firenze</setSpec></header><metadata>
+<mag:metadigit xmlns:mag="http://www.iccu.sbn.it/metaAG1.pdf" xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:targetNamespace="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd">  
+  <mag:gen creation="2007-03-15T00:00:00" last_update="2007-03-15T00:00:00"> 
+    <mag:stprog>http://www.imss.fi.it/biblio/ibibdig.html</mag:stprog>  
+    <mag:agency>IMSS</mag:agency>  
+    <mag:access_rights>0</mag:access_rights>  
+    <mag:completeness>0</mag:completeness>  
+    <mag:img_group ID="I1"> 
+      <mag:image_metrics> 
+        <niso:samplingfrequencyunit>2</niso:samplingfrequencyunit>  
+        <niso:samplingfrequencyplane>2</niso:samplingfrequencyplane>  
+        <niso:photometricinterpretation>RGB</niso:photometricinterpretation>  
+        <niso:bitpersample>8,8,8</niso:bitpersample> 
+      </mag:image_metrics>  
+      <mag:dpi>150</mag:dpi>  
+      <mag:format> 
+        <niso:name>JPEG</niso:name>  
+        <niso:mime>image/jpeg</niso:mime>  
+        <niso:compression>JPG</niso:compression> 
+      </mag:format> 
+    </mag:img_group> 
+  </mag:gen>  
+  <mag:bib level="m"> 
+    <dc:identifier>http://fermi.imss.fi.it/rd/bdv?/bdviewer@selid=917832</dc:identifier>  
+    <dc:identifier xsi:type="IMSS">301071</dc:identifier>  
+    <dc:title>Diffesa et offesa delle piazze</dc:title>  
+    <dc:creator>Floriani, Pietro Paolo</dc:creator>  
+    <dc:publisher>In Macerata : apresso Giuliano Carboni, 1630.</dc:publisher>  
+    <dc:date>1630-01-01T00:00:00</dc:date>  
+    <mag:holdings> 
+      <mag:library/> 
+    </mag:holdings> 
+  </mag:bib> 
+</mag:metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:192.168.10.31:22:RM0200:IT-DDS0000001659001300</identifier><datestamp>2015-07-29T14:41:24Z</datestamp><setSpec>istituto_centrale_per_i_beni_sonori_ed_audiovisivi_-_roma</setSpec></header><metadata>
+<mag:metadigit xmlns:mag="http://www.iccu.sbn.it/metaAG1.pdf" xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:targetNamespace="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:fn2="http://www.w3.org/2003/11/xpath-functions" xmlns:fn="http://www.w3.org/2005/xpath-functions" xmlns:oai="http://www.openarchives.org/OAI/2.0/" xmlns:metaindice="http://www.internetculturale.it/metaindice" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:mods="http://www.loc.gov/mods/v3" xmlns:iccu="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd" version="2.0.1">  
+  <mag:gen creation="2009-03-01T06:56:34.000000" last_update="2009-03-01T06:56:34.000000"> 
+    <mag:stprog>www.icbsa.it</mag:stprog>  
+    <mag:collection>fondo compact disc</mag:collection>  
+    <mag:agency>Istituto centrale per i beni sonori ed audiovisivi - Roma</mag:agency>  
+    <mag:access_rights>0</mag:access_rights>  
+    <mag:completeness>0</mag:completeness>  
+    <mag:img_group ID="iGroup150"> 
+      <mag:image_metrics> 
+        <niso:samplingfrequencyunit>1</niso:samplingfrequencyunit>  
+        <niso:samplingfrequencyplane>1</niso:samplingfrequencyplane>  
+        <niso:photometricinterpretation>RGB</niso:photometricinterpretation>  
+        <niso:bitpersample>8,8,8</niso:bitpersample> 
+      </mag:image_metrics>  
+      <mag:dpi>150</mag:dpi>  
+      <mag:format> 
+        <niso:name>JPEG</niso:name>  
+        <niso:mime>image/jpeg</niso:mime>  
+        <niso:compression>JPG</niso:compression> 
+      </mag:format> 
+    </mag:img_group>  
+    <mag:img_group ID="iGroup300"> 
+      <mag:image_metrics> 
+        <niso:samplingfrequencyunit>1</niso:samplingfrequencyunit>  
+        <niso:samplingfrequencyplane>1</niso:samplingfrequencyplane>  
+        <niso:photometricinterpretation>RGB</niso:photometricinterpretation>  
+        <niso:bitpersample>8,8,8</niso:bitpersample> 
+      </mag:image_metrics>  
+      <mag:dpi>300</mag:dpi>  
+      <mag:format> 
+        <niso:name>JPEG</niso:name>  
+        <niso:mime>image/jpeg</niso:mime>  
+        <niso:compression>JPG</niso:compression> 
+      </mag:format> 
+    </mag:img_group>  
+    <mag:audio_group ID="aGroupInter"> 
+      <mag:audio_metrics> 
+        <mag:samplingfrequency>22.05</mag:samplingfrequency>  
+        <mag:bitrate>32</mag:bitrate> 
+      </mag:audio_metrics>  
+      <mag:format> 
+        <mag:name>mp3</mag:name>  
+        <mag:mime>audio/mp3</mag:mime>  
+        <mag:channel_configuration>Mono</mag:channel_configuration> 
+      </mag:format> 
+    </mag:audio_group>  
+    <mag:audio_group ID="aGroupIntra"> 
+      <mag:audio_metrics> 
+        <mag:samplingfrequency>44.1</mag:samplingfrequency>  
+        <mag:bitrate>256</mag:bitrate> 
+      </mag:audio_metrics>  
+      <mag:format> 
+        <mag:name>mp3</mag:name>  
+        <mag:mime>audio/mp3</mag:mime>  
+        <mag:channel_configuration>Joint stereo</mag:channel_configuration> 
+      </mag:format> 
+    </mag:audio_group> 
+  </mag:gen>  
+  <bib level="a"> 
+    <dc:identifier>IT-DDS0000001659001300</dc:identifier>  
+    <dc:title>Let's spend the night together (vocale)</dc:title>  
+    <dc:publisher>Centergross, Fano d Argelato (BO) : AFOM EDIZIONI MUSICALI</dc:publisher>  
+    <dc:date>1990</dc:date>  
+    <dc:type>registrazione sonora</dc:type>  
+    <dc:format>1 compact disc, traccia</dc:format>  
+    <dc:relation>'fa parte di:' Rolling Stones {IT-DDS0000001659000000}</dc:relation>  
+    <holdings> 
+      <library>Istituto centrale per i beni sonori ed audiovisivi - Roma - IT-RM0200</library>  
+      <inventory_number>185319</inventory_number>  
+      <shelfmark>157/14998/1</shelfmark> 
+    </holdings> 
+  </bib>  
+  <mag:stru> 
+    <mag:sequence_number>1</mag:sequence_number>  
+    <mag:element> 
+      <dc:identifier>IT-DDS0000001659000000</dc:identifier>  
+      <mag:resource>audio</mag:resource>  
+      <mag:start sequence_number="13"/> 
+    </mag:element> 
+  </mag:stru> 
+</mag:metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.internetculturale.sbn.it/Teca:20:NT0000:RML0027679_52192</identifier><datestamp>2025-09-19T19:11:17Z</datestamp><setSpec>biblioteca_di_storia_moderna_e_contemporanea_-_roma</setSpec></header><metadata>
+<metadigit xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:audio="http://www.dds.it/MAG/pdfs/AudioDataDict.pdf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:video="http://www.dds.it/MAG/pdfs/VideoDataDict.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.0.1" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd">  
+  <gen creation="2010-04-19T08:46:56" last_update="2010-08-31T14:29:38"> 
+    <stprog>http://www.bsmc.it</stprog>  
+    <collection>La Repubblica Romana del 1849. Periodici</collection>  
+    <agency>Biblioteca di Storia moderna e contemporanea - Roma</agency>  
+    <access_rights>1</access_rights>  
+    <completeness>0</completeness> 
+  </gen>  
+  <bib level="s"> 
+    <dc:identifier>RML0027679</dc:identifier>  
+    <dc:title>Il *contemporaneo</dc:title>  
+    <dc:publisher>[S.l. : s.n.] , 1846-1849 (Roma : tip. Monaldi)</dc:publisher>  
+    <dc:description>A. 1, n. 1 (12 dic. 1846)-a. 3, n. 139 (29 giu. 1849)</dc:description>  
+    <dc:description>Settimanale. Poi la periodicità varia</dc:description>  
+    <dc:description>Dal 3 giu. 1848 il compl. del tit.: giornale quotidiano</dc:description>  
+    <dc:description>Il formato varia in 47 cm.</dc:description>  
+    <dc:date>1848</dc:date>  
+    <dc:type>testo a stampa</dc:type>  
+    <dc:format>3 v. ; 61 cm.</dc:format>  
+    <dc:language>ita</dc:language>  
+    <holdings> 
+      <library>Biblioteca di Storia moderna e contemporanea - Roma - IT-RM0255</library>  
+      <shelfmark>23.6.e.4</shelfmark> 
+    </holdings>  
+    <piece> 
+      <year>1848</year>  
+      <issue>articolo comunicato</issue>  
+      <stpiece_per>(1848)</stpiece_per> 
+    </piece> 
+  </bib>  
+  <img> 
+    <sequence_number>1</sequence_number>  
+    <nomenclature>frontespizio</nomenclature>  
+    <usage>3</usage>  
+    <file xlink:href="digitalObject/rml0027679_1848_fa117_001_50910ba8207154a4ef6cc7f9b0cc296b_a49465591ed6f1a6230c444d3c5293d7" xlink:type="simple"/>  
+    <md5>a49465591ed6f1a6230c444d3c5293d7</md5>  
+    <filesize>1631976</filesize>  
+    <image_dimensions> 
+      <niso:imagelength>2418</niso:imagelength>  
+      <niso:imagewidth>1647</niso:imagewidth> 
+    </image_dimensions>  
+    <image_metrics> 
+      <niso:samplingfrequencyunit>2</niso:samplingfrequencyunit>  
+      <niso:samplingfrequencyplane>2</niso:samplingfrequencyplane>  
+      <niso:xsamplingfrequency>150</niso:xsamplingfrequency>  
+      <niso:ysamplingfrequency>150</niso:ysamplingfrequency>  
+      <niso:photometricinterpretation>RGB</niso:photometricinterpretation>  
+      <niso:bitpersample>8,8,8</niso:bitpersample> 
+    </image_metrics>  
+    <ppi>150</ppi>  
+    <format> 
+      <niso:name>jpeg</niso:name>  
+      <niso:mime>image/jpeg</niso:mime>  
+      <niso:compression>JPG</niso:compression> 
+    </format>  
+    <datetimecreated>2010-08-26T17:23:23</datetimecreated> 
+  </img> 
+</metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:192.168.10.31:22:RM0200:IT-DDS0000001687000300</identifier><datestamp>2015-07-29T14:57:30Z</datestamp><setSpec>istituto_centrale_per_i_beni_sonori_ed_audiovisivi_-_roma</setSpec></header><metadata>
+<mag:metadigit xmlns:mag="http://www.iccu.sbn.it/metaAG1.pdf" xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:targetNamespace="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:fn2="http://www.w3.org/2003/11/xpath-functions" xmlns:fn="http://www.w3.org/2005/xpath-functions" xmlns:oai="http://www.openarchives.org/OAI/2.0/" xmlns:metaindice="http://www.internetculturale.it/metaindice" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:mods="http://www.loc.gov/mods/v3" xmlns:iccu="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dc="http://purl.org/dc/elements/1.1/" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd" version="2.0.1">  
+  <mag:gen creation="2009-03-01T14:08:09.000000" last_update="2009-03-01T14:08:09.000000"> 
+    <mag:stprog>www.icbsa.it</mag:stprog>  
+    <mag:collection>fondo compact disc</mag:collection>  
+    <mag:agency>Istituto centrale per i beni sonori ed audiovisivi - Roma</mag:agency>  
+    <mag:access_rights>0</mag:access_rights>  
+    <mag:completeness>0</mag:completeness>  
+    <mag:img_group ID="iGroup150"> 
+      <mag:image_metrics> 
+        <niso:samplingfrequencyunit>1</niso:samplingfrequencyunit>  
+        <niso:samplingfrequencyplane>1</niso:samplingfrequencyplane>  
+        <niso:photometricinterpretation>RGB</niso:photometricinterpretation>  
+        <niso:bitpersample>8,8,8</niso:bitpersample> 
+      </mag:image_metrics>  
+      <mag:dpi>150</mag:dpi>  
+      <mag:format> 
+        <niso:name>JPEG</niso:name>  
+        <niso:mime>image/jpeg</niso:mime>  
+        <niso:compression>JPG</niso:compression> 
+      </mag:format> 
+    </mag:img_group>  
+    <mag:img_group ID="iGroup300"> 
+      <mag:image_metrics> 
+        <niso:samplingfrequencyunit>1</niso:samplingfrequencyunit>  
+        <niso:samplingfrequencyplane>1</niso:samplingfrequencyplane>  
+        <niso:photometricinterpretation>RGB</niso:photometricinterpretation>  
+        <niso:bitpersample>8,8,8</niso:bitpersample> 
+      </mag:image_metrics>  
+      <mag:dpi>300</mag:dpi>  
+      <mag:format> 
+        <niso:name>JPEG</niso:name>  
+        <niso:mime>image/jpeg</niso:mime>  
+        <niso:compression>JPG</niso:compression> 
+      </mag:format> 
+    </mag:img_group>  
+    <mag:audio_group ID="aGroupInter"> 
+      <mag:audio_metrics> 
+        <mag:samplingfrequency>22.05</mag:samplingfrequency>  
+        <mag:bitrate>32</mag:bitrate> 
+      </mag:audio_metrics>  
+      <mag:format> 
+        <mag:name>mp3</mag:name>  
+        <mag:mime>audio/mp3</mag:mime>  
+        <mag:channel_configuration>Mono</mag:channel_configuration> 
+      </mag:format> 
+    </mag:audio_group>  
+    <mag:audio_group ID="aGroupIntra"> 
+      <mag:audio_metrics> 
+        <mag:samplingfrequency>44.1</mag:samplingfrequency>  
+        <mag:bitrate>256</mag:bitrate> 
+      </mag:audio_metrics>  
+      <mag:format> 
+        <mag:name>mp3</mag:name>  
+        <mag:mime>audio/mp3</mag:mime>  
+        <mag:channel_configuration>Joint stereo</mag:channel_configuration> 
+      </mag:format> 
+    </mag:audio_group> 
+  </mag:gen>  
+  <bib level="a"> 
+    <dc:identifier>IT-DDS0000001687000300</dc:identifier>  
+    <dc:title>Suonno a Marechiaro</dc:title>  
+    <dc:publisher>Milano : SAAR</dc:publisher>  
+    <dc:contributor>Murolo, Roberto &lt;1912-2003&gt; [interprete]</dc:contributor>  
+    <dc:date>1992</dc:date>  
+    <dc:type>registrazione sonora</dc:type>  
+    <dc:format>1 compact disc, traccia</dc:format>  
+    <dc:language>NPI</dc:language>  
+    <dc:relation>'fa parte di:' Reginella {IT-DDS0000001687000000}</dc:relation>  
+    <holdings> 
+      <library>Istituto centrale per i beni sonori ed audiovisivi - Roma - IT-RM0200</library>  
+      <inventory_number>185327</inventory_number>  
+      <shelfmark>157/14998/9</shelfmark> 
+    </holdings> 
+  </bib>  
+  <mag:stru> 
+    <mag:sequence_number>1</mag:sequence_number>  
+    <mag:element> 
+      <dc:identifier>IT-DDS0000001687000000</dc:identifier>  
+      <mag:resource>audio</mag:resource>  
+      <mag:start sequence_number="3"/> 
+    </mag:element> 
+  </mag:stru> 
+</mag:metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.internetculturale.sbn.it/Teca:20:NT0000:IT-PI112_MG.93.144</identifier><datestamp>2025-09-19T20:56:43Z</datestamp><setSpec>biblioteca_universitaria_-_pisa</setSpec></header><metadata>
+<metadigit xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.0.1" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd">  
+  <gen creation="2010-07-27T08:46:56" last_update="2010-08-31T10:25:39"> 
+    <stprog>http://www.pisa.sbn.it/biblioteca/</stprog>  
+    <collection>Carteggi del padre camaldolese matematico Guido Grandi</collection>  
+    <agency>Biblioteca Universitaria - Pisa</agency>  
+    <access_rights>1</access_rights>  
+    <completeness>0</completeness> 
+  </gen>  
+  <bib level="d"> 
+    <dc:identifier>IT-PI112_MG.93.144</dc:identifier>  
+    <dc:creator>Magliabechi Antonio</dc:creator>  
+    <dc:contributor>Grandi Guido (pseud. Dubeno Erimanzio)</dc:contributor>  
+    <dc:date>1687</dc:date>  
+    <dc:date>1742</dc:date>  
+    <dc:type>manoscritto</dc:type>  
+    <dc:format>lettera, 1 cc.</dc:format>  
+    <dc:relation>MS.GRANDI.93 ; Lettere 248 autografe di vari a Guido Grandi, in latino o italiano</dc:relation>  
+    <holdings> 
+      <library>Biblioteca Universitaria di Pisa - IT-PI0112</library>  
+      <inventory_number>381484</inventory_number>  
+      <shelfmark>Ms.93</shelfmark> 
+    </holdings> 
+  </bib>  
+  <img> 
+    <sequence_number>1</sequence_number>  
+    <nomenclature>Lettera 33; c. 144r</nomenclature>  
+    <usage>3</usage>  
+    <file xlink:href="digitalObject/gmid0106_0dabb7855fd37260b4cb349dec4052f3_fc93823de143f24ad0bac82abed1a2a8" xlink:type="simple"/>  
+    <md5>fc93823de143f24ad0bac82abed1a2a8</md5>  
+    <filesize>172472</filesize>  
+    <image_dimensions> 
+      <niso:imagelength>831</niso:imagelength>  
+      <niso:imagewidth>599</niso:imagewidth> 
+    </image_dimensions>  
+    <image_metrics> 
+      <niso:samplingfrequencyunit>2</niso:samplingfrequencyunit>  
+      <niso:samplingfrequencyplane>2</niso:samplingfrequencyplane>  
+      <niso:xsamplingfrequency>100</niso:xsamplingfrequency>  
+      <niso:ysamplingfrequency>100</niso:ysamplingfrequency>  
+      <niso:photometricinterpretation>RGB</niso:photometricinterpretation>  
+      <niso:bitpersample>8,8,8</niso:bitpersample> 
+    </image_metrics>  
+    <ppi>100</ppi>  
+    <format> 
+      <niso:name>jpeg</niso:name>  
+      <niso:mime>image/jpeg</niso:mime>  
+      <niso:compression>JPG</niso:compression> 
+    </format>  
+    <scanning> 
+      <niso:sourcetype>scanner</niso:sourcetype>  
+      <niso:scanningagency>Siav S.p.a.</niso:scanningagency>  
+      <niso:devicesource>scanner</niso:devicesource>  
+      <niso:scanningsystem> 
+        <niso:scanner_manufacturer>Cruse</niso:scanner_manufacturer>  
+        <niso:scanner_model>CS 155 ST</niso:scanner_model>  
+        <niso:capture_software>LaserSoft Imaging</niso:capture_software> 
+      </niso:scanningsystem> 
+    </scanning>  
+    <datetimecreated>2010-05-25T18:01:46</datetimecreated> 
+  </img> 
+</metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.internetculturale.sbn.it/Teca:20:NT0000:FR0084-07A04_19b</identifier><datestamp>2025-09-19T21:30:07Z</datestamp><setSpec>biblioteca_statale_del_monumento_nazionale_-_montecassino</setSpec></header><metadata>
+<metadigit xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.0" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd">  
+  <gen creation="2008-03-03T12:42:12.000000" last_update="2008-03-03T12:42:12.000000"> 
+    <stprog>http://www.officine.it/montecassino/</stprog>  
+    <agency>Biblioteca Statale del Monumento Nazionale di Montecassino</agency>  
+    <access_rights>1</access_rights>  
+    <completeness>0</completeness> 
+  </gen>  
+  <bib level="a"> 
+    <dc:identifier>FR0084-07A04_19b</dc:identifier>  
+    <dc:title>*D. Placido Abela</dc:title>  
+    <dc:creator>Abela, Placido</dc:creator>  
+    <dc:publisher>Autografo</dc:publisher>  
+    <dc:date>[fine 19.sec.]</dc:date>  
+    <dc:type>Musica manoscritta</dc:type>  
+    <dc:format>1 partitura: c.1v ; 230x290 mm</dc:format>  
+    <dc:relation>'titolo uniforme' *O salutaris hostia; B</dc:relation>  
+    <dc:relation>'fa parte di: ' *2 Brani sacri {FR0084-07A04_19ab}</dc:relation>  
+    <holdings> 
+      <library>Biblioteca Statale del Monumento Nazionale di Montecassino - IT-FR0084</library>  
+      <shelfmark>7-A-4/19b</shelfmark> 
+    </holdings> 
+  </bib>  
+  <stru> 
+    <sequence_number>1</sequence_number> 
+  </stru> 
+</metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.internetculturale.sbn.it/Teca:20:NT0000:N:IEI0103821_1542</identifier><datestamp>2025-09-27T17:30:01Z</datestamp><setSpec>biblioteca_comunale_augusta_-_perugia</setSpec></header><metadata>
+<metadigit xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.0.1" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd">  
+  <gen creation="2019-03-15T01:51:44" last_update="2019-03-15T01:51:44"> 
+    <stprog>http://turismo.comune.perugia.it/pagine/augusta</stprog>  
+    <collection>Periodici storici della Biblioteca Augusta di Perugia</collection>  
+    <agency>Biblioteca comunale Augusta - Perugia</agency>  
+    <access_rights>1</access_rights>  
+    <completeness>0</completeness> 
+  </gen>  
+  <bib level="s"> 
+    <dc:identifier>IEI0103821</dc:identifier>  
+    <dc:title>Osservatore del Trasimeno</dc:title>  
+    <dc:publisher>[S.l. : s.n.] ; Perugia : tip. Corbinesi e Santucci</dc:publisher>  
+    <dc:description>Settimanale. Dal 1833: bisettimanale</dc:description>  
+    <dc:description>[numerazione] A. 7, n. 1 (4 gen. 1831)-a. 35., n. 73 (11 set. 1860)</dc:description>  
+    <dc:date>1831</dc:date>  
+    <dc:date>1860</dc:date>  
+    <dc:type>testo a stampa</dc:type>  
+    <dc:format>40 v. ; 28 cm</dc:format>  
+    <dc:language>it</dc:language>  
+    <dc:relation>Osservatore del lago Trasimeno</dc:relation>  
+    <dc:relation>Il Trasimeno</dc:relation>  
+    <holdings> 
+      <library>Biblioteca comunale Augusta - Perugia - IT-PG0109</library>  
+      <inventory_number>205284</inventory_number>  
+      <shelfmark>PER.I B 8 9-38</shelfmark> 
+    </holdings>  
+    <piece> 
+      <year>1856</year>  
+      <issue>A. 31, giu., 3, fasc. 45</issue>  
+      <stpiece_per>(18560603)31:045</stpiece_per> 
+    </piece> 
+  </bib>  
+  <img> 
+    <sequence_number>1</sequence_number>  
+    <nomenclature>Pagina 1</nomenclature>  
+    <usage>3</usage>  
+    <file Location="URL" xlink:href="digitalObject/iei0103821_1856060300310450001_54126cc64f2d034f9229905f40c6ca62_881bbea2abc9b26b2e14bf9fd532b102"/>  
+    <md5>881bbea2abc9b26b2e14bf9fd532b102</md5>  
+    <filesize>3117714</filesize>  
+    <image_dimensions> 
+      <niso:imagelength>4011</niso:imagelength>  
+      <niso:imagewidth>2714</niso:imagewidth> 
+    </image_dimensions>  
+    <image_metrics> 
+      <niso:samplingfrequencyunit>2</niso:samplingfrequencyunit>  
+      <niso:samplingfrequencyplane>2</niso:samplingfrequencyplane>  
+      <niso:xsamplingfrequency>200</niso:xsamplingfrequency>  
+      <niso:ysamplingfrequency>200</niso:ysamplingfrequency>  
+      <niso:photometricinterpretation>YCbCr</niso:photometricinterpretation>  
+      <niso:bitpersample>8</niso:bitpersample> 
+    </image_metrics>  
+    <ppi>200</ppi>  
+    <format> 
+      <niso:name>JPEG</niso:name>  
+      <niso:mime>image/jpeg</niso:mime>  
+      <niso:compression>JPG</niso:compression> 
+    </format>  
+    <datetimecreated>2019-03-05T22:33:43+01:00</datetimecreated> 
+  </img> 
+</metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.internetculturale.sbn.it/Teca:20:NT0000:N:ASILS_Fondo_Giulio_Andreotti_Scritti1136</identifier><datestamp>2025-09-19T07:13:56Z</datestamp><setSpec>archivio_storico_dell%27istituto_luigi_sturzo_-_roma</setSpec></header><metadata>
+<metadigit xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.0" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd">  
+  <gen creation="2010-01-09T15:11:35" last_update="2018-01-09T15:11:35"> 
+    <stprog>Conservazione e valorizzazione del Fondo Giulio Andreotti</stprog>  
+    <collection>Scritti e discorsi dell'archivio personale di Giulio Andreotti</collection>  
+    <agency>Archivio storico dell'Istituto Luigi Sturzo - Roma</agency>  
+    <access_rights>1</access_rights>  
+    <completeness>0</completeness> 
+  </gen>  
+  <bib level="d"> 
+    <dc:identifier>ASILS_Fondo_Giulio_Andreotti_Scritti1136</dc:identifier>  
+    <dc:title>Intervista. Per "Gioia"</dc:title>  
+    <dc:creator>Giulio Andreotti</dc:creator>  
+    <dc:subject>ANDREOTTI, GIULIO - SCRITTI</dc:subject>  
+    <dc:date>1984</dc:date>  
+    <holdings> 
+      <library>Archivio storico dell'Istituto Luigi Sturzo - Roma - IT-RM0110</library> 
+    </holdings> 
+  </bib>  
+  <img> 
+    <sequence_number>1</sequence_number>  
+    <nomenclature>pagina 1</nomenclature>  
+    <usage>3</usage>  
+    <file Location="URL" xlink:href="digitalObject/scritti1136001_fbd205377b90c32864cf7032a4c3c768_f2c99cf063417be8c5c954bfa43b6a8e"/>  
+    <md5>2ef9a60b2e83de59a42ba3c44266bc0d</md5>  
+    <filesize>842544</filesize>  
+    <image_dimensions> 
+      <niso:imagelength>1688</niso:imagelength>  
+      <niso:imagewidth>1389</niso:imagewidth> 
+    </image_dimensions>  
+    <image_metrics> 
+      <niso:samplingfrequencyunit>2</niso:samplingfrequencyunit>  
+      <niso:samplingfrequencyplane>1</niso:samplingfrequencyplane>  
+      <niso:xsamplingfrequency>300</niso:xsamplingfrequency>  
+      <niso:ysamplingfrequency>300</niso:ysamplingfrequency>  
+      <niso:photometricinterpretation>RGB</niso:photometricinterpretation>  
+      <niso:bitpersample>8,8,8</niso:bitpersample> 
+    </image_metrics>  
+    <format> 
+      <niso:name>JPEG</niso:name>  
+      <niso:mime>image/jpeg</niso:mime>  
+      <niso:compression>JPG</niso:compression> 
+    </format>  
+    <datetimecreated>2009-11-04T11:27:46</datetimecreated> 
+  </img> 
+</metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.internetculturale.sbn.it/Teca:20:NT0000:N:TO00197310_181</identifier><datestamp>2026-02-10T11:12:54Z</datestamp><setSpec>biblioteca_civica_carlo_negroni_-_novara</setSpec></header><metadata>
+<metadigit xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf http://www.bncf.firenze.sbn.it/SchemaXML/Mag/2.0.1/metadigit.xsd">  
+  <gen creation="2025-11-03T15:52:17+01:00" last_update="2025-11-03T15:52:17+01:00"> 
+    <stprog>https://biblioteca.comune.novara.it/index.php/progetti-e-programmi/progetti-digitali</stprog>  
+    <collection>Periodici storici del novarese</collection>  
+    <agency>Biblioteca civica Carlo Negroni - Novara</agency>  
+    <access_rights>1</access_rights>  
+    <completeness>0</completeness> 
+  </gen>  
+  <bib level="s"> 
+    <dc:identifier>TO00197310</dc:identifier>  
+    <dc:title>La vedetta : gazzetta della Divisione di Novara</dc:title>  
+    <dc:publisher>Novara : [s.n.] Tipografia Rusconi</dc:publisher>  
+    <dc:description>Settimanale ; Il complemento del titolo varia</dc:description>  
+    <dc:contributor>Novara &lt;Divisione&gt;</dc:contributor>  
+    <dc:date>1859</dc:date>  
+    <dc:date>1878</dc:date>  
+    <dc:type>testo a stampa</dc:type>  
+    <dc:format>20 volumi ; 42 cm</dc:format>  
+    <dc:language>it</dc:language>  
+    <holdings> 
+      <library>Biblioteca civica Carlo Negroni - Novara - IT-NO0054</library>  
+      <inventory_number>253136 (ex PER 5214)</inventory_number>  
+      <shelfmark>PER NOV ATLA 18</shelfmark> 
+    </holdings>  
+    <piece> 
+      <year>1862</year>  
+      <issue>A.04, ott., 9, fasc. 41, suppl</issue>  
+      <stpiece_per>(18621009)004:041+</stpiece_per> 
+    </piece> 
+  </bib>  
+  <img> 
+    <sequence_number>1</sequence_number>  
+    <nomenclature>Pagina 1</nomenclature>  
+    <usage>3</usage>  
+    <file Location="URL" xlink:href="digitalObject/it-no0054_to00197310_18621009_004_041_sup01_001_b0a2bfa4570fee37e577945e4e358791_01e03344fc3540cfe0ccdc8d8ca19072"/>  
+    <md5>01e03344fc3540cfe0ccdc8d8ca19072</md5>  
+    <filesize>1837011</filesize>  
+    <image_dimensions> 
+      <niso:imagelength>3291</niso:imagelength>  
+      <niso:imagewidth>2320</niso:imagewidth>  
+      <niso:source_xdimension>29.46</niso:source_xdimension>  
+      <niso:source_ydimension>41.80</niso:source_ydimension> 
+    </image_dimensions>  
+    <image_metrics> 
+      <niso:samplingfrequencyunit>2</niso:samplingfrequencyunit>  
+      <niso:samplingfrequencyplane>2</niso:samplingfrequencyplane>  
+      <niso:xsamplingfrequency>200</niso:xsamplingfrequency>  
+      <niso:ysamplingfrequency>200</niso:ysamplingfrequency>  
+      <niso:photometricinterpretation>YCbCr</niso:photometricinterpretation>  
+      <niso:bitpersample>8,8,8</niso:bitpersample> 
+    </image_metrics>  
+    <ppi>200</ppi>  
+    <format> 
+      <niso:name>JPEG</niso:name>  
+      <niso:mime>image/jpeg</niso:mime>  
+      <niso:compression>JPG</niso:compression> 
+    </format>  
+    <datetimecreated>2025-05-20T11:24:04+02:00</datetimecreated> 
+  </img>  
+  <ocr> 
+    <sequence_number>1</sequence_number>  
+    <nomenclature>Pagina 1</nomenclature>  
+    <usage>3</usage>  
+    <file Location="URL" xlink:href="digitalObject/it-no0054_to00197310_18621009_004_041_sup01_001_225bd7188fb632824f50c292f4029e02_0335f5952f92f8fa8db749a5210ad489"/>  
+    <md5>0335f5952f92f8fa8db749a5210ad489</md5>  
+    <source Location="URL" xlink:href="./IT-NO0054_TO00197310_1862/TIFF/IT-NO0054_TO00197310_18621009_004_041_sup01_001.tif"/>  
+    <filesize>170101</filesize>  
+    <format> 
+      <niso:name>PDF</niso:name>  
+      <niso:mime>application/pdf</niso:mime> 
+    </format>  
+    <datetimecreated>2025-08-25T17:20:12+02:00</datetimecreated> 
+  </ocr> 
+</metadigit>
+</metadata></record>
+<record><header><identifier>oai:www.internetculturale.it/metaoaicat:oai:www.internetculturale.sbn.it/Teca:20:NT0000:N:EVA_216_A322462</identifier><datestamp>2025-09-20T18:14:13Z</datestamp><setSpec>biblioteca_nazionale_braidense_-_milano</setSpec></header><metadata>
+<metadigit xmlns="http://www.iccu.sbn.it/metaAG1.pdf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:niso="http://www.niso.org/pdfs/DataDict.pdf" xmlns:xlink="http://www.w3.org/TR/xlink" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.0.1" xsi:schemaLocation="http://www.iccu.sbn.it/metaAG1.pdf metadigit.xsd">  
+  <gen creation="2008-05-21T13:20:24" last_update="2014-03-11T20:59:00Z"> 
+    <stprog>http://www.braidense.it/</stprog>  
+    <collection>Emeroteca digitale Braidense</collection>  
+    <agency>Biblioteca nazionale Braidense - Milano</agency>  
+    <access_rights>1</access_rights>  
+    <completeness>0</completeness>  
+    <img_group ID="tiff"> 
+      <image_metrics> 
+        <niso:samplingfrequencyunit>2</niso:samplingfrequencyunit>  
+        <niso:samplingfrequencyplane>2</niso:samplingfrequencyplane>  
+        <niso:photometricinterpretation>BlackIsZero</niso:photometricinterpretation>  
+        <niso:bitpersample>1</niso:bitpersample> 
+      </image_metrics>  
+      <format> 
+        <niso:name>TIF</niso:name>  
+        <niso:mime>image/tiff</niso:mime>  
+        <niso:compression>CCITT Group 4</niso:compression> 
+      </format>  
+      <scanning> 
+        <niso:devicesource>scanner</niso:devicesource> 
+      </scanning> 
+    </img_group>  
+    <img_group ID="jpeg200"> 
+      <image_metrics> 
+        <niso:samplingfrequencyunit>2</niso:samplingfrequencyunit>  
+        <niso:samplingfrequencyplane>2</niso:samplingfrequencyplane>  
+        <niso:xsamplingfrequency>200</niso:xsamplingfrequency>  
+        <niso:ysamplingfrequency>200</niso:ysamplingfrequency>  
+        <niso:photometricinterpretation>BlackIsZero</niso:photometricinterpretation>  
+        <niso:bitpersample>8</niso:bitpersample> 
+      </image_metrics>  
+      <format> 
+        <niso:name>JPG</niso:name>  
+        <niso:mime>image/jpeg</niso:mime>  
+        <niso:compression>JPG</niso:compression> 
+      </format> 
+    </img_group>  
+    <img_group ID="jpeg120"> 
+      <image_metrics> 
+        <niso:samplingfrequencyunit>2</niso:samplingfrequencyunit>  
+        <niso:samplingfrequencyplane>2</niso:samplingfrequencyplane>  
+        <niso:xsamplingfrequency>120</niso:xsamplingfrequency>  
+        <niso:ysamplingfrequency>120</niso:ysamplingfrequency>  
+        <niso:photometricinterpretation>BlackIsZero</niso:photometricinterpretation>  
+        <niso:bitpersample>8</niso:bitpersample> 
+      </image_metrics>  
+      <format> 
+        <niso:name>JPG</niso:name>  
+        <niso:mime>image/jpeg</niso:mime>  
+        <niso:compression>JPG</niso:compression> 
+      </format> 
+    </img_group> 
+  </gen>  
+  <bib level="a"> 
+    <dc:identifier>EVA_216_A322462</dc:identifier>  
+    <dc:identifier>CFI0413229</dc:identifier>  
+    <dc:title>Sommario</dc:title>  
+    <dc:type>testo a stampa</dc:type>  
+    <dc:relation>'fa parte di:' Il Politecnico (1930:A. 78, feb., 1, fasc. 2) {EVA_216_F17936}</dc:relation>  
+    <holdings> 
+      <library>Biblioteca nazionale Braidense - Milano - IT-MI0185</library> 
+    </holdings> 
+  </bib>  
+  <stru> 
+    <element> 
+      <start sequence_number="4"/>  
+      <stop sequence_number="1"/> 
+    </element> 
+  </stru> 
+</metadigit>
+</metadata></record></ListRecords></OAI-PMH>
