@@ -211,16 +211,23 @@ node.
 
 ## 8. The React interface: what is built (2026-12-26)
 
-`gui/`, one page at a time, beside the old pages under `/app/` (07 §7.4). Built:
-the frame (menu, colours, log out), the Ask page, the document reader. The menu
-opens the old pages for the rest. To come: Library, Archive, Network, System,
-Users, Connect, Help, Debug and login; then the switch, with the same questions
-timed on both before the old pages go.
+`gui/`, beside the old pages under `/app/` (07 §7.4). Every page is built: Ask,
+the document reader, Library, Archive, Network, System, Users, Connect, Debug,
+Help, login. To come: the switch, with the same questions timed on both before
+the old pages go.
 
 - **Where things are.** `src/api.ts` is the only file that asks the node.
   `ask/session.ts` holds the question, from its asking to its answer;
   `ask/relay.ts` its connection; `ask/translator.ts` the order of translation;
   the rest draws.
+- **The other pages** are each a folder (`library/`, `network/`, `system/`,
+  `users/`, `connect/`, `debug/`, `help/`), loaded when opened: Ask carries none
+  of them. `types.ts` beside a page says what it reads of the API's answers.
+  `shell/ui.tsx` has what they share: a value shown changed at once and put back
+  if refused, a table that becomes cards on a phone, a closed drawer;
+  `shell/modal.tsx` the question asked before work is discarded.
+- **Help** is prose in `help/sections.tsx`, taken word for word from the old
+  page by a script; it is edited there now, and in both until the old one goes.
 - **Not written again:** the voice, the voiceprint and the debug log's scripts,
   the colours and the logo are the old pages' own files (`app/static`), taken
   by the build. The voice's scripts find their elements by id: `AskPage.tsx`,

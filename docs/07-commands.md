@@ -1931,7 +1931,10 @@ target snapshot and counted, nothing written, answered at once (200).
 Without it the same check runs first (a refusal is the 409 above and
 queues nothing), then the create is queued for the worker (202) like
 `create` — it signs the first snapshot — but it embeds nothing, so it
-runs in every mode. The Library's *new collection* offers the type.
+runs in every mode. The Library's *new collection* offers the type. `hold
+annotations update <name>` is `POST /api/hold/annotations/<name>/update`, the
+same way: the whole claim set as the body, or an empty body to check again the
+claims held; `dry_run`, 409 and 202 as above.
 
 *Amended 2026-10-20 (operator).* The offer (04 §4.2) is `GET
 /api/share/offer/show` — `share offer` — and taking a collection from it
@@ -2067,10 +2070,12 @@ is built beside them; a cookie request without the header is refused.*
 stands beside the old one under `/app/` until it has replaced every page: the
 old address of a page then opens the new one, and `/app/` goes. `GET /app/…`,
 open, gives one file with no data in it, whatever the address, and 503 in plain
-words where the interface was not built. Its Ask page and its document reader
-are built (2026-12-26): `/app/ask`, `/app/read/<collection>/<id>`.
+words where the interface was not built. Every page is built (2026-12-26):
+`/app/ask`, `read/<collection>/<id>`, `library`, `archive`, `network`, `system`,
+`users`, `connect`, `debug`, `help` and `login`.
 *Enforced by test (tests/test_gui.py: it calls no route outside this section;
-tests/test_gui_browser.py: nor does the page while it runs).*
+tests/test_gui_browser.py, tests/test_gui_pages_browser.py: nor do the pages while
+they run, and what they read is what the node answers).*
 
 **The addresses.** The old address answers too until the old web interface goes;
 then neither it nor the template behind it stays. **†**: a command route
@@ -2086,7 +2091,7 @@ and is not in the tables stays where it is.
 | `GET /api/ask/options` | `GET /ask` | what the page offers: collections, annotations, languages, limits, voice, and whether a collection can be searched by its images (`image_search`) |
 | `GET /api/ask/document?collection=&id=` | `GET /read/<c>/<id>` | the text, its highlights, footnotes, plates and credits |
 | `GET /api/ask/document/screen` | `GET /read/<c>/<id>/screen` | its first screen, to translate ahead |
-| `GET /api/ask/library` | `GET /library` | the reader's Library |
+| `GET /api/ask/library` | `GET /library` | the reader's Library; each card has its `label`, the name pages show, and `fetches` says whether the node fetches in its mode |
 | `GET /api/ask/connect` | `GET /connect` | how to reach the node, with the caller's own token |
 | `GET /api/ask/skill.md`, `skill.zip` | `/connect/louise-skill.md`, `.zip` | the agent skill |
 | `POST /api/login`, `POST /api/logout` | `POST /login`, `POST /admin/login`, `POST /logout` | one login: it takes the admin token too |
@@ -2097,16 +2102,16 @@ and is not in the tables stays where it is.
 
 | new | today, under `/admin/library/<name>/` | what it does |
 |---|---|---|
-| `GET /api/hold/collection/cards[?collection=]` | `GET /admin/library`, `GET /admin/archive` | every card, or one |
+| `GET /api/hold/collection/cards[?collection=]` | `GET /admin/library`, `GET /admin/archive` | every card, or one; each has its `label`. `node_mode` is the mode of use; `run_modes` the run modes: their name, what each does (`says`, `runs`), and why one is refused now |
 | `POST /api/hold/config/apply` † `{collection, set: {key: value}}` | `embed-mode`, `embed-slices`, `embed-kinds`, `embed-select`, `share`, `hidden`, `title`, `method` | writes the file's keys, all or none; `null` takes one out (of `share`, `hidden`, `locked` and `embed`, which always have a value, it is refused). A list of `KEY=VALUE` is still taken |
-| `POST /api/hold/collection/lock` †, `unlock` † | `lock` | |
+| `POST /api/hold/collection/lock` †, `/api/hold/collection/unlock` † | `lock` | |
 | `POST /api/hold/collection/state` † `{collection, state, apply}` | `state/plan`, `state` | without `apply`, the plan, as the command does |
 | `POST /api/hold/collection/ask-again` † | `ask-again` | |
 | `GET /api/hold/collection/terms` | `terms` | the terms to read, and their hash |
 | `POST /api/hold/collection/ack` † `{collection, terms_sha256}` | `ack` | of the text read, by its hash. With the command's `yes`, `web_sources` or `origin_unchecked`: queued, as today |
 | `POST /api/node/resume` †, `/api/node/unfreeze` † | `resume`, `unfreeze` | |
-| `POST /api/hold/collection/grow/plan`, `grow/run`, `grow/read` | the same | |
-| `POST /api/hold/collection/discover`, `reset` | the same | look at the corpus again; clear a stage |
+| `POST /api/hold/collection/grow/plan`, `/api/hold/collection/grow/run`, `/api/hold/collection/grow/read` | the same | |
+| `POST /api/hold/collection/discover`, `/api/hold/collection/reset` | the same | look at the corpus again; clear a stage |
 | `POST /api/hold/collection/remove` `{collection, mode}` | `remove` | `retire` or `forget` |
 | `POST /api/hold/bundle/export`, `GET …/export/<job>`, `POST /api/hold/bundle/import` | `bundle/export`, `bundle/export/<job>`, `bundle/import` | |
 
@@ -2117,8 +2122,8 @@ and is not in the tables stays where it is.
 | `GET /api/node/bandwidth/stream`, `POST /api/node/bandwidth/override` | `/admin/network/bandwidth/…` | |
 | `GET /api/share/seeding/show?collection=` | `/admin/network/seeding/members` | one collection's torrents |
 | `GET /api/node/identity/show`, `POST /api/node/identity/set` † | `/admin/network/identity` | |
-| `GET /api/node/show` | `GET /admin/system` | gains `system`: the settings in force, the models and modes, health, refusals, the boot report and pins |
-| `GET /api/node/log`, `GET /api/node/cards` | `/admin/system/log`, `/admin/system/gpu` | the log; the cards, their models and memory |
+| `GET /api/node/show` | `GET /admin/system` | gains `system`: the settings in force, the models and modes, health, refusals, the boot report and pins, and `run_modes` as the cards' |
+| `GET /api/node/log`, `GET /api/node/cards` | `/admin/system/log`, `/admin/system/gpu` | the log; the cards, their models and memory, the name each model is shown by, the share of a card's memory in use and what of it is no model's |
 | `POST /api/node/models/set`, `/api/node/modes/set`, `/api/node/pins/clear` | `/admin/system/models`, `/modes`, `/pins/clear-failures` | JSON in and out, where a form was |
 | `GET /api/users` | `GET /admin/users`, `GET /admin/api/users` | gains the collections, annotations and voices to choose from |
 | `/api/users…`, `/api/guest`, same methods | `/admin/api/users…`, `/admin/api/guest` | |

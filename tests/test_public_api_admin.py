@@ -327,6 +327,28 @@ def test_models_and_modes_are_json_in_and_out(client):
     assert client.post("/api/node/modes/set", json={}).json()["changed"] == {}
 
 
+def test_the_cards_carry_what_their_rows_work_out(client, monkeypatch):
+    """A model's name as shown and whose it is, a rate with its counts: a client works out none."""
+    from app.engines import gpu_models
+    from app.rage import bench
+    row = gpu_models.ModelRow("vega-x", "llama-cpp", 100, ("gutenberg: embedding",), name="X 1B")
+    free = gpu_models.ModelRow("other", "llama-cpp", 50, ())
+    d = gpu.GpuDevice("card0", "0000:03:00.0", "xe", "8086", "e223", "Intel", "B70", 1000, 400, ())
+    monkeypatch.setattr(gpu, "panel", lambda url: {"state": "ok", "devices": [d]})
+    monkeypatch.setattr(gpu_models, "panel", lambda *a, **k: {"asked": True, "rows": [row, free]})
+    monkeypatch.setattr(gpu_models, "by_card", lambda m, ds: {d.pdev: {"rows": [row], "louise": 100, "other": 0}, "cpu": [free], "unplaced": []})
+    now = bench.Whole(since=0, until=60, seconds=60, card_seconds=60, busy=0.5, tokens=6000, texts=60, token_s=1.0, untold=0, query_s=0, waiting_s=0)
+    monkeypatch.setattr(bench, "shown", lambda: {"now": now, "embedding": 1, "levels": [bench.Level(1, minutes=2, seconds=120, tokens=1200, texts=3)], "left": [(1, "x")]})
+    got = client.get("/api/node/cards").json()
+    assert [(r["shown"], r["louise"]) for r in got["models"]["rows"]] == [("X 1B", True), ("other", False)]
+    card = got["devices"][0]
+    assert card["models"]["rows"][0]["shown"] == "X 1B" and got["cpu"][0]["shown"] == "other" and got["unplaced"] == []
+    assert (card["used_pct"], card["attributed"], card["unattributed"]) == (d.used_pct, d.attributed, d.unattributed)
+    t = got["throughput"]
+    assert (t["now"]["tokens_known"], t["now"]["tokens_per_s"], t["now"]["tokens_per_text"]) == (True, 100.0, 100.0)
+    assert (t["levels"][0]["tokens_per_s"], t["levels"][0]["tokens_per_text"], t["left"]) == (10.0, 400.0, [[1, "x"]])
+
+
 def test_the_cards_of_the_gpu_are_json(client, monkeypatch):
     from app.engines import gpu_models
     p = gpu.GpuProcess(pid=7, label="llama", vram=100, command="llama", container="localai", host=0)

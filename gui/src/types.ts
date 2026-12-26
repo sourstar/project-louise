@@ -99,3 +99,10 @@ export interface Chunk {
   chapter?: string; chapter_parts?: Part[]; plates?: Plate[];
 }
 export interface Turn { role: 'user' | 'assistant'; content: string }
+
+export interface Connect { base: string; token: string | null; models: string[]; users_exist: boolean; master: boolean }
+export interface DebugStatus { recording: boolean; bytes: number; cap_bytes: number }
+export interface DebugTimes { first_ms?: number | null; ms?: number | null; size?: number | null }
+export interface DebugEntry extends DebugTimes {
+  kind: string; at: number; path?: string; name?: string; method?: string; status?: number; cut?: boolean; browser?: DebugTimes;
+}

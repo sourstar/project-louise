@@ -2,7 +2,7 @@
    loaded only while the reader records. Resource Timing gives each request's
    send, first and last byte; `louiseDebug.painted` a drawing's (User Timing). */
 (() => {
-  const NOT = ['/static/', '/api/ask/debug', '/debug'], EVERY_MS = 3000, MAX = 400;
+  const NOT = ['/static/', '/api/ask/debug', '/debug', '/app/debug'], EVERY_MS = 3000, MAX = 400;
   let held = [], opened = false;
   const ms = x => Math.round(x * 10) / 10;
   function take(e) {

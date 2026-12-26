@@ -64,6 +64,20 @@ async function start({ dir, gui, width = 1200, height = 900 }) {
   node.write = async q => { await h.page.evaluate(() => { document.getElementById('q').value = ''; }); await h.page.focus('#q'); await h.page.keyboard.type(q); };
   node.posts = kind => node.calls.filter(c => c.method === 'POST' && c.path === '/api/ask/relay' && c.body.kind === kind).map(c => c.body);
   node.visit = async (address = '/app/ask', ready = '#q') => { await h.page.goto('http://harness' + address); return node.until(s => !!document.querySelector(s), ready); };
+  /** The node's pages: each address answers the file the app's own answer was written to. */
+  const FILES = { '/api/hold/collection/cards': 'cards', '/api/ask/library': 'reader', '/api/node/show': 'show', '/api/node/cards': 'gpu', '/api/node/log': 'log',
+                  '/api/users': 'users', '/api/ask/connect': 'connect', '/api/node/identity/show': 'identity' };
+  node.pages = () => { for (const [p, f] of Object.entries(FILES)) node.api[p] = ({ json }) => json(read(f + '.json')); };
+  /** Presses what says so; false where nothing does. */
+  node.press = (within, says) => h.page.evaluate(([w, t]) => {
+    const b = [...document.querySelectorAll(w + ' button, ' + w + ' summary, ' + w + ' label')].find(x => x.textContent.trim().startsWith(t));
+    if (b) b.click();
+    return !!b;
+  }, [within, says]);
+  /** Asked and answered: the bodies of the requests that were not a GET to an address. */
+  node.sent = p => node.calls.filter(c => c.path === p && c.method !== 'GET').map(c => c.body);
+  node.dialog = () => node.text('[role=dialog]');
+  node.choose = (sel, value) => h.select(sel, value);
   node.end = async () => {
     // STRICT API ONLY (operator, 2026-12-25), and the header a cookie's request carries
     const outside = node.calls.filter(c => !/^\/(api|v1)\//.test(c.path)).map(c => c.path);

@@ -17,7 +17,7 @@ const check = (ok, what, detail) => { console.log((ok ? 'PASS ' : 'FAIL ') + wha
   const until = async fn => { for (let i = 0; i < 400; i++) { try { if (await page.evaluate(fn)) return true; } catch (e) { /* on its way to another page */ } await new Promise(r => setTimeout(r, 25)); } return false; };
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto(address + '/app/ask');
-  check(await until(() => location.pathname === '/login' && location.search === '?next=%2Fapp%2Fask'), 'nobody is sent to log in, and back', page.url());
+  check(await until(() => location.pathname === '/app/login' && location.search === '?next=%2Fapp%2Fask'), 'nobody is sent to log in, and back', page.url());
   await page.evaluate(t => fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Louise-Client': 'web' }, body: JSON.stringify({ token: t }) }), token);
   await page.goto(address + '/app/ask');
   check(await until(() => !!document.getElementById('q')), 'the page opens for a user');

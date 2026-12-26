@@ -16,9 +16,8 @@ from tests.test_public_api import _hit, _paths, _searches, client  # noqa: F401 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = [*sorted((ROOT / "gui/src").rglob("*.ts*")),
            *(ROOT / "app/static" / f for f in ("voice.js", "voiceprint.js", "debug.js"))]
-#: the old pages the menu opens until theirs are built
-OLD_PAGES = {"/library", "/admin/library", "/admin/archive", "/admin/network", "/admin/system", "/admin/users",
-             "/connect", "/help", "/debug", "/login"}
+#: named by a script the old pages share: the page it does not measure
+OLD_PAGES = {"/debug"}
 
 
 def _addresses() -> list[tuple[str, str]]:
@@ -33,7 +32,7 @@ def test_every_address_the_interface_names_is_public_and_in_the_documents():
     assert len({a for _, a in found if a.startswith("/api/")}) >= 20, "the walk found too little"
     for name, address in found:
         if address in OLD_PAGES:
-            assert name in ("Shell.tsx", "api.ts", "debug.js"), f"{name}: {address} is an old page"
+            assert name == "debug.js", f"{name}: {address} is an old page"
             continue
         assert re.match(r"/(api|v1)/", address), f"{name}: {address} is no route of the API"
         route = address.rstrip("/")

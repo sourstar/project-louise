@@ -1,0 +1,30 @@
+/* What the node's pages need beside app/static/admin.css. */
+label.choice{display:flex;align-items:center;gap:8px;margin:2px 0;text-transform:none;letter-spacing:0;font-size:12px}
+label.choice input{width:auto;flex:none}
+label.choice .badge{margin:0}
+.choices{max-height:260px;overflow-y:auto;margin:4px 0 8px}
+.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:6px}
+.controls>.check{padding-bottom:6px}
+.controls label.over{margin:0 0 2px}
+.controls select{width:auto;max-width:100%}
+.terms{max-height:300px;overflow-y:auto;white-space:pre-wrap}
+.wrong{color:var(--err)}
+.offer-old{opacity:.65}
+.eta{color:var(--brass)}
+.login{max-width:420px;margin:40px auto}
+.linkish{background:none;border:0;padding:0 4px;color:var(--lapis)}
+input.narrow{width:15em;max-width:100%}
+label.over{margin-top:10px}
+label.choice input[type=radio]{align-self:flex-start;margin-top:3px}
+code.long,.note.long{overflow-wrap:anywhere}
+.gpu-governor{margin-top:8px}
+.help-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 10px}
+.help-tabs button{padding:6px 14px;border-radius:6px 6px 0 0}
+.help-tabs button.active{border-bottom:2px solid var(--brass);font-weight:bold}
+/* the one-line opener of each section of Help */
+.lead{border-left:3px solid var(--brass);padding-left:10px}
+.panel>p{margin:6px 0}
+/* a drawing in characters: as wide as the screen gives it, its lines whole */
+.arch{line-height:1.25;font-size:min(.85em,2.2vw);white-space:pre}
+main>h1{margin-bottom:12px}
+select{max-width:100%}

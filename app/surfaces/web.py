@@ -2952,6 +2952,7 @@ def library_cards(only: str | None = None) -> dict:
     """What the Library shows — every card, or `only` one collection's — for
     the page and `GET /api/hold/collection/cards` (07 §7.4)."""
     collections = [c for c in collections_mod.load_all() if only in (None, c.name)]
+    label = display_names.label
     # PASSED IN, not re-read per collection: it is one node-wide state (in
     # state/node.sqlite, app/store/node_state.py), and the shelf needs it to tell
     # "waiting for the index" (true only while the worker runs) from
@@ -2966,6 +2967,12 @@ def library_cards(only: str | None = None) -> dict:
     held_annotations, left_out = collections_mod.annotations_and_refusals()
     annotations = [collection_card.annotations_card(a, collections if only is None else collections_mod.load_all())
                    for a in held_annotations if only in (None, a.name)]
+    # the names a page shows, beside the local ones (app/store/display_names.py)
+    for c in [*shelves, *annotations]:
+        c["label"] = label(c["name"])
+    for t in (t for a in annotations for t in a.get("targets") or ()):
+        t["target_label"] = label(t["target"]) if t.get("target") else None
+        t["applies_to_labels"] = [label(n) for n in t.get("applies_to") or ()]
     # THE REFERENCE SOURCES, the third kind (operator, 2026-11-30: "List them
     # as well"; docs/notes/library-references.md): read only, from the registry
     # and ref_meta alone, the same rows as GET /api/refs
@@ -2994,7 +3001,7 @@ def library_cards(only: str | None = None) -> dict:
     held_kept = collections_mod.load_locked()
     archived = {c.name for c in held_kept
                 if collections_mod.is_offline_collection(c) or collections_mod.coming_back(c.name)}
-    locked = [{"name": c.name, "source": c.source, "reason": collections_mod.locked_says(c.name),
+    locked = [{"name": c.name, "label": label(c.name), "source": c.source, "reason": collections_mod.locked_says(c.name),
                "annotations": collections_mod.is_annotations(c),
                "lock": bool(getattr(c, "locked", False))}
               for c in held_kept if c.name not in archived]
@@ -3026,7 +3033,18 @@ def library_cards(only: str | None = None) -> dict:
         "corpus_mounts": _corpus_mounts(),
         "corpus_mounts_dir": str(config.CORPUS_MOUNTS_DIR),
         "worker_state": worker_state,
+        "node_mode": node_mode.current(),
+        "run_modes": _run_modes(),
     }
+
+
+def _run_modes() -> list[dict]:
+    """The node's run modes for a client's buttons, from the one table the
+    worker reads (app/store/node_state.py): what each runs, and why the mode
+    of use refuses it where it does."""
+    return [{"state": state, "label": said, "says": node_state.MODE_SAYS[state],
+             "runs": sorted(node_state.MODE_RUNS[state]), "refused": node_mode.refuses(state)}
+            for state, said in node_state.MODE_LABELS]
 
 
 @ask_router.get("/library", response_class=HTMLResponse)
@@ -3045,7 +3063,10 @@ def reader_library():
     """The reader's Library (07 §7.4): a card per collection Ask searches."""
     worker_state = node_state.worker_state()
     shelves, _broken = collection_card.cards(collections_mod.load_public(), worker_state=worker_state)
-    return {"shelves": shelves, "worker_state": worker_state}
+    for c in shelves:
+        c["label"] = display_names.label(c["name"])
+    return {"shelves": shelves, "worker_state": worker_state,
+            "fetches": node_state.mode_runs(worker_state, node_state.FETCH)}
 
 
 class GrowBody(BaseModel):
@@ -3821,6 +3842,7 @@ def archive_cards() -> list[dict]:
     cards = archive.cards()
     for a in cards:
         c = collections_mod.locked_by_name(a["name"])
+        a["label"] = display_names.label(a["name"])
         a["share_not_served"] = collection_card._share_not_served(c) if c is not None and a.get("share") else None
     return cards
 
@@ -4304,7 +4326,8 @@ def _effective_config() -> dict:
         "ADMIN_TOKEN": "(set)" if config.ADMIN_TOKEN else "(unset — admin routes locked)",
     }
     tier2 = [{
-        "collection": c.name, "plugin": collection_card._plugin_label(c.plugin), "profile": c.profile,
+        "collection": c.name, "label": display_names.label(c.name),
+        "plugin": collection_card._plugin_label(c.plugin), "profile": c.profile,
         "embed_mode": c.embed_mode_default, "acquire_enabled": c.acquire_enabled,
         "refresh": _refresh_of(c),
         "license_ack": "(recorded)" if c.license_ack else "(none)",
@@ -4732,8 +4755,10 @@ def system_shown() -> dict:
         "settings": _effective_config(),
         "health": _health_pings(),
         "refusals": collections_mod.faults(),
-        "boot_report": spaces.report_boot_status(collections),
+        "boot_report": [{**r, "label": display_names.label(r["collection"])}
+                        for r in spaces.report_boot_status(collections)],
         "model_pins": _model_pins(),
+        "run_modes": _run_modes(),
     }
 
 

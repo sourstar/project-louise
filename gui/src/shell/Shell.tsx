@@ -5,7 +5,10 @@ import * as api from '../api';
 import { PAGES } from '../paths';
 import { kept, useStore } from '../store';
 import type { Me } from '../types';
+import { confirm, OpenModal } from './modal';
+import './shell.css';
 import { toasts } from './toast';
+import { attempt } from './ui';
 
 const THEMES = [['', 'Slate'], ['kelsch', 'Kelsch'], ['gres', 'Grès des Vosges'], ['colmar', 'Colmar']];
 
@@ -30,51 +33,43 @@ function Theme() {
 }
 
 /** Asked first: a touch by accident logs out a reader who may not have the key at hand. */
-function LogOut({ name, close }: { name: string; close: () => void }) {
-  return (
-    <div id="modal-backdrop" style={{ display: 'flex' }} onClick={e => { if (e.target === e.currentTarget) close(); }}>
-      <div className="inner" role="dialog" aria-modal="true" aria-label="Log out?">
-        <h2>Log out?</h2>
-        <p>You are logged in as <b>{name}</b>.</p>
-        <p className="note">To log in again you need your key — the token you were given. Without it you cannot get back in.</p>
-        <div className="actions">
-          <button className="primary" autoFocus onClick={close}>Stay logged in</button>
-          <button className="danger" onClick={() => void api.logout().then(() => { location.href = '/login'; })}>Log out</button>
-        </div>
-      </div>
-    </div>
-  );
+async function logOut(name: string) {
+  const yes = await confirm('Log out?', <>
+    <p>You are logged in as <b>{name}</b>.</p>
+    <p className="note">To log in again you need your key — the token you were given. Without it you cannot get back in.</p>
+  </>, 'Log out');
+  if (yes) await attempt('not logged out', async () => { await api.logout(); location.href = PAGES + '/login'; });
 }
 
-/** Every page's frame. The pages not made anew yet are the old ones. */
-export function Shell({ me, children }: { me: Me; children: ReactNode }) {
-  const [leaving, setLeaving] = useState(false);
+/** Every page's frame. A person logged in as nobody (a guest) sees what the node leaves open. */
+export function Shell({ me, at, title, children }: { me: Me; at: string; title: string; children: ReactNode }) {
   const { said } = useStore(toasts);
   useEffect(() => {
-    document.title = 'Ask — ' + me.title;
+    document.title = `${title} — ${me.title}`;
     // the reader's own times, only while they record them (07 §7.4, the debug log)
     if (me.debug) api.recording().then(d => { if (d.recording) addScript(debugUrl); }, () => {});
-  }, [me]);
-  const links = me.role === 'user' ? [['/library', 'Library']]
-    : [['/admin/library', 'Library'], ['/admin/archive', 'Archive'], ['/admin/network', 'Network'],
-       ['/admin/system', 'System'], ['/admin/users', 'Users']];
+  }, [me, title]);
+  const admin = me.role !== 'user' && !me.login_required;
+  const links = [...(me.login_required ? [] : ['Ask', 'Library']), ...(admin ? ['Archive', 'Network', 'System', 'Users'] : []),
+    ...(me.login_required ? [] : ['Connect']), ...(me.debug ? ['Debug'] : []), 'Help'];
   return (
     <>
       <nav>
         <a href={PAGES + '/ask'} className="logo" title="Ask"><img src={logoUrl} alt="Louise" width="56" height="56" /></a>
         <div className="brand">{me.title}</div>
         <div className="menu">
-          <a href={PAGES + '/ask'} className="active">Ask</a>
-          {[...links, ['/connect', 'Connect'], ...(me.debug ? [['/debug', 'Debug']] : []), ['/help', 'Help']]
-            .map(([href, name]) => <a key={href} href={href}>{name}</a>)}
+          {links.map(name => {
+            const page = name.toLowerCase();
+            return <a key={page} href={`${PAGES}/${page}`} className={page === at ? 'active' : undefined} aria-current={page === at ? 'page' : undefined}>{name}</a>;
+          })}
           <Theme />
-          {me.role !== 'guest' && (
-            <a href="#" className="who" title={'logged in as ' + me.name} onClick={e => { e.preventDefault(); setLeaving(true); }}>Log out</a>
+          {me.role && me.role !== 'guest' && (
+            <a href="#" className="who" title={'logged in as ' + me.name} onClick={e => { e.preventDefault(); void logOut(me.name ?? ''); }}>Log out</a>
           )}
         </div>
       </nav>
       <main>{children}</main>
-      {leaving && <LogOut name={me.name ?? ''} close={() => setLeaving(false)} />}
+      <OpenModal />
       {said.map(t => <div key={t.id} className="toast" role="status">{t.text}</div>)}
     </>
   );

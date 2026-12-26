@@ -316,15 +316,34 @@ def node_cards():
     paging in system RAM, and what they gave (app/engines/gpu.py)."""
     ctx = web.gpu_context()
     cards_, bar, paging, name = (ctx.pop(k) for k in ("cards", "model_bar", "paging", "process_name"))
+    ctx["models"] = _models_said(ctx.get("models"))
+    ctx["throughput"] = _throughput_said(ctx.get("throughput"))
     devices = []
     for d in ctx.pop("devices", None) or ():
         here = cards_.get(d.pdev)
-        devices.append({**jsonable_encoder(d), "used": d.used, "free": d.free, "models": here,
+        devices.append({**jsonable_encoder(d), "used": d.used, "free": d.free, "used_pct": d.used_pct,
+                        "attributed": d.attributed, "unattributed": d.unattributed, "models": _models_said(here),
                         "bar": bar(here, d.vram_total, d.used) if here else None,
                         "paging": paging(d) if d.vram_total else None,
                         "processes": [{**jsonable_encoder(p), "name": name(p), "pushed_off": d.pushed_off(p)}
                                       for p in d.processes]})
-    return {**ctx, "devices": devices, "cpu": cards_.get("cpu"), "unplaced": cards_.get("unplaced")}
+    return {**ctx, "devices": devices, **{k: [_model_said(r) for r in cards_.get(k) or ()] for k in ("cpu", "unplaced")}}
+
+
+def _model_said(row) -> dict[str, Any]:
+    """A model on a card with what its row works out (app/engines/gpu_models.py `ModelRow`)."""
+    return {**jsonable_encoder(row), "louise": row.louise, "shown": row.shown}
+
+
+def _models_said(models: dict | None) -> dict | None:
+    return models and {**models, "rows": [_model_said(r) for r in models.get("rows") or ()]}
+
+
+def _throughput_said(shown: dict | None) -> dict | None:
+    """What the cards gave (app/rage/bench.py `shown`), the rates with the counts."""
+    if not shown:
+        return None
+    return {**shown, "now": shown["now"].to_dict(), "levels": [lv.to_dict() for lv in shown["levels"]]}
 
 
 def _text(form: dict[str, Any], keys, what: str) -> dict[str, str]:
