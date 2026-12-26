@@ -89,7 +89,7 @@ Nemotron-3-Embed-1B-BF16's tokenizer over the whole body, before any cleaning.
   of the 1800s read: all legible, a few slips each. No error rate against a
   corrected text yet.
 - BnF states an OCR rate per book in its IIIF manifest ("Taux OCR"); it is not
-  in the TEI. Median 99.96 % over about 30 books drawn, lowest 82 %.
+  in the TEI. Median 99.93 % over 29 books drawn, four under 95 %, lowest 61 %.
 
 ## 3. The scans
 
