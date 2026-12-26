@@ -123,3 +123,30 @@ def test_both_embed_paths_keep_it():
     from app.node import worker_embed
     assert "_endpoint_silent" in inspect.getsource(worker_embed._embed_parallel)
     assert "_endpoint_silent" in inspect.getsource(worker._run_step)
+
+
+def test_a_stream_that_rolls_over_ends_the_silence_at_its_first_answer(isolated_config, monkeypatch):
+    """München, 2026-12-26: a silence kept at 06:39Z (the figures load failed to load) stayed
+    on gutenberg-nemo's card for 102 min while the encoder answered every request. The stream
+    rolls over its deadline for hours and cleared the silence only when it ended."""
+    import threading as _threading
+    from app.node import worker_embed
+    from tests.test_embed_continuous_stream import _setup
+    c, con, recipe, _state, _said = _setup(monkeypatch, 150)
+    endpoint = (recipe.url, recipe.model)
+    encoder_silence.unanswered(endpoint, now=time.time() - 6000)
+    seen: list[bool] = []
+    lock = _threading.Lock()
+
+    def answering(native_id, lang, chunks, collection, lock_con=None, **kw):
+        kw["counts"].embedded += 1
+        time.sleep(0.01)
+        with lock:
+            seen.append(encoder_silence.any_silent())
+        return 1
+    monkeypatch.setattr(worker_embed.embeddings, "upsert_book", answering)
+    ended = []
+    assert worker_embed._embed_parallel(con, c, recipe, may_go_on=lambda: (ended.append(1), True)[1])
+    assert len(ended) >= 1, "the stream rolled over"
+    assert seen[0] is True and seen[-1] is False, "still silent before the first answer, not after it"
+    assert seen.index(False) <= recipe.concurrency, "cleared at the first answer, not at the stream's end"

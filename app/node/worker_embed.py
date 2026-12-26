@@ -9,7 +9,7 @@ import contextlib
 import threading
 from collections import Counter
 import time
-from app.engines import collections as collections_mod, parallel, embeddings, encoder_gate, encoder_timeouts, feed_record, model_pins
+from app.engines import collections as collections_mod, parallel, embeddings, encoder_gate, encoder_silence, encoder_timeouts, feed_record, model_pins
 from app.store import config, db, stats
 from app.format import layers as layers_mod
 from app.node import origin_missing, sizing, stage_progress
@@ -1176,6 +1176,11 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             if counts.embedded:
                 # the endpoint answered: evidence for a timed-out neighbour
                 encoder_timeouts.answered(endpoint, place, row["uid"])
+                # ...and the end of its silence, NOW: a stream that rolls over
+                # runs for hours, and cleared only at its end the card said
+                # "answered nothing for 102 min" over an encoder answering every
+                # request (München, 2026-12-26; one dict lookup when not silent)
+                encoder_silence.answered(endpoint)
                 answered_here.append(True)
             else:
                 encoder_timeouts.forget(place, row["uid"])
