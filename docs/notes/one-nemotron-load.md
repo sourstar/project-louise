@@ -143,6 +143,16 @@ full gate runs, as before, against the text weights' CPU reference (§5).
 | **Same bytes on the sixteen carry the text run's statement (built)** | 32 short requests per space instead of a gate per space; RULE 1: the bytes are proven the same | The record is node state beside the statements, unsigned; the figures load's reproducibility across its own loads rests on München's measurement 2, not re-measured per space |
 | A gate per space on the figures load (as designed before) | Every number measured on the load itself | Recomputes evidence the bytes already prove; the 15 gates |
 
+**V4, amended 2026-12-26 (München's reading on live c720e98).** The one load
+serves text-only spaces too (EUR-Lex5, NeuRIS, Normattiva, legi_F, the
+`*-nemo-1024` ones), and those declare no figures side, so V4 and §5 did not know
+its digest as their text weights': EUR-Lex5's check refused for want of a CPU
+reference, and nothing was accepted. The figure loads of a space's text weights
+are now the space's own and those of every collection held here whose space has
+the same text weights and a figures side (`reference.figure_loads_of`); the
+byte comparison and the CPU reference both use that set. A digest no held
+collection's figures side explains is taken as given, as before.
+
 Standardised alternative, written down: content-addressed identity (the run as
 the digest of what it computes, not of how it is loaded) would make the two
 loads one run with no record; it needs VeGa to state a text run without the

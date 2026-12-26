@@ -1401,12 +1401,13 @@ def _same_as_text(root: Path, name: str, codex: Codex, recipe, role: str, stated
     Recorded (`runs.record_same`), so every reader admits the run by that
     statement. None — and the gate measures — for any other run, a space with
     no passing text statement to compare, or other bytes."""
-    if role not in ("document", "query") or getattr(codex.space, "figures", None) is None:
+    if role not in ("document", "query"):
         return None
-    from ..hold.codex import figures_load_weights
-    if str(stated.weights) != figures_load_weights(codex.space):
-        return None
+    from ..rage import reference as rage_reference
     text_weights = str(codex.space.encoder.weights)
+    if str(stated.weights) == text_weights or str(stated.weights) not in \
+            rage_reference.figure_loads_of(codex.space):
+        return None                                  # a text-only space too (EUR-Lex5, c720e98)
     held = runs_mod.statements_for_space(root, name, codex, role, signer=signer(key))
     candidates = {b["fingerprint"]: b for r, b in held.items()
                   if r != stated.run_id and not b.get("same_as") and b.get("fingerprint")

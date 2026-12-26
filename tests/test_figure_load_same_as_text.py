@@ -36,6 +36,12 @@ def _vec(i: int, bump: float = 0.0) -> list[float]:
 SIXTEEN = [_vec(i) for i in range(16)]
 
 
+@pytest.fixture(autouse=True)
+def _no_held_collections(monkeypatch):
+    from app.rage import family
+    monkeypatch.setattr(family, "held_collections", lambda: [])
+
+
 @pytest.fixture
 def held(monkeypatch, tmp_path):
     """{collection: {run: body}} as each collection's signed statements read."""
@@ -182,3 +188,43 @@ def test_an_answer_from_another_run_is_a_deferral(held, monkeypatch):
         run_check._same_as_text(root, "gutenberg", codex, None, "document",
                                 _stated(codex_mod.figures_load_weights(codex.space)), _texts(),
                                 key=None, now=None, kw={})
+
+
+# ---- a text-only space run by the one load (München, live c720e98, 2026-12-26) --------
+
+def _text_only():
+    c = _codex()
+    c.space.figures = None
+    return c
+
+
+def _held_with_figures(monkeypatch, weights=TEXT_W):
+    from app.rage import family
+    sib = _codex()
+    sib.space.encoder = SimpleNamespace(weights=weights)
+    monkeypatch.setattr(family, "held_collections", lambda: [SimpleNamespace(codex=sib)])
+    return codex_mod.figures_load_weights(sib.space)
+
+
+def test_a_text_only_space_holds_the_one_load_to_its_text_statement(held, monkeypatch):
+    """EUR-Lex5 declares no figures side; the one load serves its text, and
+    states the digest of a held collection's figure load of the same weights."""
+    root, _ = held
+    load = _held_with_figures(monkeypatch)
+    one = _One(_answer_like_text)
+    _wire(monkeypatch, one)
+    codex = _text_only()
+    got = run_check._same_as_text(root, "gutenberg", codex, None, "document", _stated(load),
+                                  _texts(), key=None, now="2026-12-26T03:00:00Z", kw={})
+    assert got is not None and got["run"] == TEXT_RUN and one.asked == 32
+    runs_mod.check(root, "gutenberg", codex, {FIG_RUN}, signer="me", batched=False)
+
+
+def test_a_text_only_space_never_takes_the_figure_load_of_other_weights(held, monkeypatch):
+    root, _ = held
+    load = _held_with_figures(monkeypatch, weights="sha256:" + "77" * 32)
+    one = _One(_answer_like_text)
+    _wire(monkeypatch, one)
+    assert run_check._same_as_text(root, "gutenberg", _text_only(), None, "document", _stated(load),
+                                   _texts(), key=None, now=None, kw={}) is None
+    assert one.asked == 0
