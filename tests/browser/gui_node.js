@@ -56,7 +56,11 @@ async function start({ dir, gui, width = 1200, height = 900 }) {
     if (!ok) node.failures++;
   };
   node.until = async (fn, arg, ms = 6000) => {
-    for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(25)) if (await h.page.evaluate(fn, arg)) return true;
+    for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(25)) {
+      // a page that is just leaving for another takes the question with it: it is asked again there
+      const got = await h.page.evaluate(fn, arg).catch(e => { if (/context was destroyed|Cannot find context/.test(e.message)) return false; throw e; });
+      if (got) return true;
+    }
     return false;
   };
   node.text = sel => h.page.evaluate(s => (document.querySelector(s) || { textContent: null }).textContent, sel);

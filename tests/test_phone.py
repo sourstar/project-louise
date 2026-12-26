@@ -78,6 +78,8 @@ def test_the_logic_alone():
 
 
 def test_the_logic_on_the_app_itself(isolated_config, monkeypatch, tmp_path):
+    if not (PHONE / "node_modules/react").is_dir():
+        pytest.skip("the phone app's packages are not installed (npm ci in phone/)")
     from app.ask import condense
     from app.engines import llm
     from app.surfaces import api
