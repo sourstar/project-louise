@@ -24,6 +24,7 @@ import { Button, Note, Panel } from './ui.tsx';
 import { VoicePanel } from './VoicePanel.tsx';
 import { ended, goal, unknown, wayTo } from './goal.ts';
 import { Way } from './way.ts';
+import { Turns } from './turns.ts';
 import { Voices } from './voices.ts';
 import { VoicesPanel } from './VoicesPanel.tsx';
 
@@ -152,7 +153,14 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
     if (on) { reading.stop(); session.stop(); if (!guiding.shown.get().held) { guiding.hold(true); waits.current = guiding.shown.get().held; } }
     else if (waits.current) { waits.current = false; guiding.hold(false); }
   };
+  const turning = useMemo(() => new Turns({
+    sound: (text, lang, stop) => node.speak({ text, lang, context: '', reading: 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), n: 0, last: true }, stop),
+    say: sound => { void reading.over(sound); }, missed: () => car.tone('failed'),
+  }), [node, reading]);
   const going = useMemo(() => new Way({
+    // a question being recorded would have it in it: the map shows the turn
+    turns: (all, passed, speed) => { if (choices.shown.get().turns && !recording.current) turning.at(all, passed, speed, locale().split('-')[0]!); },
+    other: () => turning.clear(),
     route: (from, to, stop) => node.route(from, to, locale(), stop).catch((e: unknown) => { throw e instanceof Refused && e.status === 404 ? new Error('it is too old for this') : e; }),
     answered: a => {
       const lang = aloud.current;
@@ -160,14 +168,14 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
       if (!lang || atWork.current()) return;          // the panel says it
       reading.read('unknown' in a ? unknown(a.unknown, lang) : 'why' in a ? a.why : wayTo(a.to, a.length_m, a.seconds, lang));
     },
-  }), [node, reading]);
+  }), [node, reading, turning, choices]);
   way.current = going;
   useEffect(() => () => going.end(), [going]);
   const drawing = useMemo(() => new CarMap({
     around: (p, stop) => node.places({ ...p, lang: locale(), limit: GUIDE_PLACES }, stop),
     streets: (p, stop) => node.streets(p, stop),
     show: car.map, car: car.connected, guide: () => guiding.shown.get(), known: k => company.of(k) !== null,
-    way: () => { const line = going.rest(); return line && { line, name: going.shown.get().name }; },
+    way: () => { const line = going.rest(); const { name, turn } = going.shown.get(); return line && { line, name, turn }; }, lang: locale().split('-')[0]!,
   }), [node, guiding, company, going]);
   map.current = drawing;
   useEffect(() => () => { guiding.set(false); drawing.gone(); }, [guiding, drawing]);
@@ -197,7 +205,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
         {!giving && <VoicesPanel voices={voices} hear={name => { if (!atWork.current() || voice.speaking) reading.read(name); }} />}
         <VoicePanel node={node} lang={locale().split('-')[0]!} guided={guided} others={others.map(o => o.name)} busy={give} />
         {!guided && !giving && <PlacePanel on={here} setOn={setHere} place={place} />}
-        {!giving && <GuidePanel guide={guiding} way={going} company={company} start={startGuide} stop={() => { going.end(); guiding.set(false); drawing.gone(); setGuided(false); }} />}
+        {!giving && <GuidePanel guide={guiding} way={going} choices={choices} company={company} start={startGuide} stop={() => { going.end(); guiding.set(false); drawing.gone(); setGuided(false); }} />}
         {guided && !!place.why && <Note wrong>{place.why}</Note>}
         {!!s.question && <Text style={[S.text, S.bold]}>{s.question}</Text>}
         {!!s.near && <Note>{s.near}</Note>}

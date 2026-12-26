@@ -70,11 +70,12 @@ const unit = (n: number, what: 'kilometer' | 'meter' | 'hour' | 'minute', lang: 
   try { return new Intl.NumberFormat(lang, { style: 'unit', unit: what, unitDisplay: long ? 'long' : 'short', maximumFractionDigits: 1 }).format(n); }
   catch { return `${n} ${{ kilometer: 'km', meter: 'm', hour: 'h', minute: 'min' }[what]}`; }
 };
+export const metres = (m: number, lang: string, long = false): string =>
+  (m < 950 ? unit(Math.max(50, Math.round(m / 50) * 50), 'meter', lang, long) : unit(m < 9500 ? Math.round(m / 100) / 10 : Math.round(m / 1000), 'kilometer', lang, long));
 /** "425 km, 3 h 48 min": `long` to be read aloud. */
 export function far(length_m: number, seconds: number, lang: string, long = false): string {
   const m = Math.max(1, Math.round(seconds / 60)), about = m < 60 ? m : Math.round(m / 5) * 5, h = Math.floor(about / 60), min = about % 60;
-  const way = length_m < 950 ? unit(Math.max(50, Math.round(length_m / 50) * 50), 'meter', lang, long) : unit(length_m < 9500 ? Math.round(length_m / 100) / 10 : Math.round(length_m / 1000), 'kilometer', lang, long);
-  return `${way}, ${(SAID[lang] ?? SAID.en!).about} ${[h && unit(h, 'hour', lang, long), min && unit(min, 'minute', lang, long)].filter(Boolean).join(' ')}`;
+  return `${metres(length_m, lang, long)}, ${(SAID[lang] ?? SAID.en!).about} ${[h && unit(h, 'hour', lang, long), min && unit(min, 'minute', lang, long)].filter(Boolean).join(' ')}`;
 }
 const words = (lang: string) => SAID[lang] ?? SAID.en!;
 export const wayTo = (to: string, length_m: number, seconds: number, lang: string) => `${words(lang).way} ${to}: ${far(length_m, seconds, lang, true)}.`;

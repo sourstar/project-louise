@@ -125,6 +125,12 @@ case "$last" in
   *_62.*) echo "what is this";;
   *_11.000000_48.500000_*) echo "target island detected for section 0";;
   *) cat <<X
+<!-- \$transport-mode\$car\$ -->
+<!-- \$turn-instruction-start\$
+     \$turn\$     C;     1; 11.300000; 48.300000;   151; 6(-75)6\$
+     \$turn\$  RNDB2;     1; 11.300000; 48.300000;   151; 6(-75)6\$
+     \$turn\$    KL;     1; 11.300000; 48.300000;   151; 6(-75)6\$
+     \$turn\$    TL;     2; 13.000000; 47.800000;   151; 6(-75)6\$
 <!-- track-length = 149216 filtered ascend = 727 plain-ascend = -85 cost=167898 energy=24.9kwh time=1h 38m 16s -->
    <trkpt lon="$1" lat="$2"><ele>511.0</ele></trkpt>
    <trkpt lon="11.30" lat="48.30"><ele>511.0</ele></trkpt>
@@ -142,7 +148,7 @@ def way(origin, tmp_path, monkeypatch):
     roads.get(base, say=_quiet)
     program = tmp_path / "program"
     program.mkdir()
-    (program / route.PROFILE).write_text("# a car\n")
+    (program / route.PROFILE).write_text("# a car\nassign turnInstructionMode          = 1     # its own\n")
     java = program / "java"
     java.write_text(SAYS)
     java.chmod(0o755)
@@ -182,9 +188,30 @@ def test_two_at_once_and_a_third_is_told_so_and_a_node_without_the_program_too(w
 
 def test_a_straight_line_needs_two_points_and_a_bend_stays():
     line = [(48.0, 11.0 + i / 1000) for i in range(100)]
-    assert route.thinned(line) == [line[0], line[-1]]
+    assert route.thinned(line) == [0, 99] and route.thinned(line, always=(40,)) == [0, 40, 99], "a turn stays"
     bent = [*line, *((48.0 + i / 1000, 11.099) for i in range(1, 100))]
-    assert (48.0, 11.099) in route.thinned(bent) and len(route.thinned(bent)) < 8
+    assert 99 in route.thinned(bent) and len(route.thinned(bent)) < 8
+
+
+def test_the_turns_are_told_with_the_street_they_lead_into(way, monkeypatch):
+    asked = []
+    monkeypatch.setattr(route.streets, "on", lambda root, lat, lon, heading: asked.append((lat, lon, heading)) or "Sonnenstraße")
+    got = route.between(way, TOWN, (47.8095, 13.055))
+    # straight on is not told, nor what stands at the end
+    assert got["turns"] == [{"at": 1, "kind": "roundabout", "exit": 2}, {"at": 1, "kind": "keep_left", "name": "Sonnenstraße"}]
+    (lat, lon, heading), = asked
+    assert abs(places.distance_m(48.3, 11.3, lat, lon) - route.PAST_M) < 1 and 105 < heading < 120
+    monkeypatch.setattr(route, "NAMES_S", -1.0)
+    assert "name" not in route.between(way, TOWN, (47.8095, 13.055))["turns"][1], "a name is not waited for"
+
+
+def test_a_street_is_named_where_it_goes_that_way_and_no_other_is_as_near(monkeypatch, tmp_path):
+    from app.ask import streets
+    ground = {"main": [[-40, 0, 40, 0]], "streets": [[0, -40, 0, 40], [-40, 3, 40, 3]], "names": {"main": {"A": [0]}, "streets": {"B": [0]}}}
+    monkeypatch.setattr(streets, "around", lambda *a: ground)
+    assert [streets.on(tmp_path, 48, 11, h) for h in (90, 270, 0, 45)] == ["A", "A", "B", None]
+    ground["names"]["streets"]["C"] = [1]
+    assert streets.on(tmp_path, 48, 11, 90) is None, "two as near"
 
 
 def test_the_answer_is_for_a_named_reader_and_neither_end_is_in_a_log(client, isolated_config, monkeypatch, way, tmp_path, caplog):  # noqa: F811

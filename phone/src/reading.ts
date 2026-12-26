@@ -13,11 +13,19 @@ export class Reading implements Voice {
   private readonly play: Play;
   private readonly says: (state: { speaking: boolean; failed?: string }) => void;
   private now: { id: string; at: number; text: string; ended: boolean; pieces: string[]; stop: AbortController; more: () => void } | null = null;
+  private overs: Promise<void> = Promise.resolve();
+  private broken: AbortController | null = null;
   constructor(node: Node, play: Play, says: (state: { speaking: boolean; failed?: string }) => void) { this.node = node; this.play = play; this.says = says; }
 
   get speaking(): boolean { return this.now !== null; }
   grew(text: string): void { this.take(text, false); }
   ended(text: string): void { this.take(text, true); }
+  /** Said over whatever is being read, one after another; the sentence it broke into is read again from its start. */
+  over(sound: ArrayBuffer): Promise<void> {
+    const over = this.overs.then(async () => { this.broken?.abort(); await this.play(sound, new AbortController().signal); }).catch(() => {});
+    this.overs = over;
+    return over;
+  }
   /** A finished answer, read from its beginning. */
   read(text: string): void { this.stop(); this.take(text, true); }
   stop(): void {
@@ -25,6 +33,9 @@ export class Reading implements Voice {
     this.now = null;
     if (r) { r.stop.abort(); r.more(); this.says({ speaking: false }); }
   }
+
+  /** Until nothing is said over it any more. */
+  private async quiet(): Promise<void> { for (let o = null as Promise<void> | null; o !== this.overs;) { o = this.overs; await o; } }
 
   private take(text: string, ended: boolean): void {
     let r = this.now;
@@ -60,7 +71,16 @@ export class Reading implements Voice {
         while (sounds.length < n + IN_FLIGHT && next());
         const sound = await sounds[n]!;
         while (live() && sounds.length < n + 1 + IN_FLIGHT && next());
-        if (sound && live()) await this.play(sound, r.stop.signal);
+        while (sound && live()) {
+          await this.quiet();
+          const calm = this.overs;
+          if (!live()) break;
+          const mine = this.broken = new AbortController(), end = () => mine.abort();
+          r.stop.signal.addEventListener('abort', end);
+          if (calm === this.overs) await this.play(sound, mine.signal); else end();
+          r.stop.signal.removeEventListener('abort', end);
+          if (!mine.signal.aborted) break;
+        }
       }
     } catch (e) {
       if (!live()) return;

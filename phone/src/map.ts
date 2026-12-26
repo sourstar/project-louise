@@ -3,6 +3,8 @@
  *  the reader is.
  *  What is drawn is worked out here; modules/car draws it, as the picture a car shows of what is played. */
 import { reach, type Around, type Near } from './guide.ts';
+import { metres } from './goal.ts';
+import type { Kind, Turn } from './turns.ts';
 import { told, type Heading, type Position } from './place.ts';
 
 /** `now`: told of; `new`: new to somebody listening; `known`: told to all. */
@@ -11,7 +13,9 @@ export interface Mark { x: number; y: number; name: string; kind: 'now' | 'new' 
  *  `ahead`: whether above is the way the reader goes. */
 export interface Drawing { radius_m: number; ahead: boolean; north: number; marks: Mark[]; ground?: Ground & Named;
   /** The way to where the reader goes, what is left of it: lines as `Ground`'s. `goal`: its end, where it is on the map. */
-  way?: number[][]; goal?: { x: number; y: number; name: string } }
+  way?: number[][]; goal?: { x: number; y: number; name: string };
+  /** What to do next on it, `far`: how far that is, in words. */
+  turn?: { kind: Kind; exit?: number; name?: string; far: string } }
 
 /** What `/api/ask/streets` gives: metres east and north of where it was asked for, a line `[e, n, e, n, …]`. `names`: which
  *  lines of `main` and of `streets` each is of; an older node says none. */
@@ -25,9 +29,11 @@ export interface Named { here?: string; roads: { name: string; along: [number, n
 export interface Held { from: Where; streets: Streets }
 interface Where { latitude: number; longitude: number }
 /** `[latitude, longitude]` each, from where the reader is on. */
-export interface Ahead { line: [number, number][]; name: string }
+export interface Ahead { line: [number, number][]; name: string; turn?: (Turn & { in_m: number }) | null }
 
 const RADII = [250, 500, 1000, 2000, 4000, 8000];
+/** A turn this near is drawn as often as this. */
+const SOON_M = 600, SOON = 2_000;
 const MARKS = 12, EVERY = 5_000, ASK_AGAIN = 15_000, ASK_LONG = 15_000, STREETS_AGAIN = 60_000;
 /** Handed to the picture, which writes those it has room for. */
 const ROADS = 14;
@@ -150,7 +156,7 @@ export function named(held: Held, at: Where, heading: number | null, radius_m: n
 }
 
 /** The way on the drawing, cut to its square; its end where it lies in the circle. */
-export function way(to: Ahead, at: Where, heading: number, radius_m: number): Pick<Drawing, 'way' | 'goal'> {
+export function way(to: Ahead, at: Where, heading: number, radius_m: number, lang = 'en'): Pick<Drawing, 'way' | 'goal' | 'turn'> {
   const cos = Math.cos(heading * rad), sin = Math.sin(heading * rad), k = 1000 / radius_m, out: number[][] = [];
   const spots = to.line.map(([latitude, longitude]) => { const [e, n] = offset(at, { latitude, longitude }); return [(e * cos - n * sin) * k, -(e * sin + n * cos) * k] as const; });
   let run: number[] = [];
@@ -171,14 +177,14 @@ export function way(to: Ahead, at: Where, heading: number, radius_m: number): Pi
     if (e < 1) { out.push(run); run = []; }
   }
   if (run.length) out.push(run);
-  const end = spots.at(-1);
-  return { way: out, ...(end && Math.hypot(...end) <= 1000 && { goal: { x: Math.round(end[0] / 10) / 100 + 0, y: Math.round(end[1] / 10) / 100 + 0, name: to.name } }) };
+  const end = spots.at(-1), t = to.turn;
+  return { way: out, ...(t && { turn: { kind: t.kind, ...(t.exit && { exit: t.exit }), ...(t.name && { name: t.name }), far: metres(t.in_m, lang) } }), ...(end && Math.hypot(...end) <= 1000 && { goal: { x: Math.round(end[0] / 10) / 100 + 0, y: Math.round(end[1] / 10) / 100 + 0, name: to.name } }) };
 }
 
 /** Its name is written once, where it is among the places too. */
 const ending = (w: ReturnType<typeof way>, marks: Mark[]) => (w.goal && marks.some(m => m.name === w.goal!.name) ? { ...w, goal: { ...w.goal, name: '' } } : w);
 
-export function draw(at: NonNullable<ReturnType<typeof told>>, speed: number | null, places: Near[], now: string | null, known: (key: string) => boolean, was = 0, held: Held | null = null, to: Ahead | null = null): Drawing {
+export function draw(at: NonNullable<ReturnType<typeof told>>, speed: number | null, places: Near[], now: string | null, known: (key: string) => boolean, was = 0, held: Held | null = null, to: Ahead | null = null, lang = 'en'): Drawing {
   const seen = places.flatMap(p => {
     if (p.latitude === undefined || p.longitude === undefined) return [];
     const [east, north] = offset(at, { latitude: p.latitude, longitude: p.longitude });
@@ -191,7 +197,7 @@ export function draw(at: NonNullable<ReturnType<typeof told>>, speed: number | n
   const order = { now: 0, new: 1, known: 2 };
   // the node's order within a kind: near and well known first
   return { radius_m: r, ahead: at.heading !== null, north: Math.round((360 - (at.heading ?? 0)) % 360), marks: marks.sort((a, b) => order[a.kind] - order[b.kind]).slice(0, MARKS),
-    ...(held && { ground: { ...ground(held, at, at.heading ?? 0, r), ...named(held, at, at.heading, r) } }), ...(to && ending(way(to, at, at.heading ?? 0, r), marks)) };
+    ...(held && { ground: { ...ground(held, at, at.heading ?? 0, r), ...named(held, at, at.heading, r) } }), ...(to && ending(way(to, at, at.heading ?? 0, r, lang), marks)) };
 }
 
 interface Does {
@@ -206,6 +212,7 @@ interface Does {
   known(key: string): boolean;
   /** Where the reader goes, if anywhere. */
   way?(): Ahead | null;
+  lang?: string;
   now?: () => number;
 }
 
@@ -219,6 +226,7 @@ export class CarMap {
   private asked = -Infinity;
   private drawn = -Infinity;
   private place: string | null = null;
+  private turn: number | null = null;
   private radius = 0;
   private held: Held | null = null;
   private laying: AbortController | null = null;
@@ -242,10 +250,12 @@ export class CarMap {
     if (!where) return;
     if (!g.held) this.look(where, position.speed, now);
     const place = g.place?.key ?? null;
-    if (!this.from || (now - this.drawn < EVERY && place === this.place)) return;
+    const to = this.does.way?.() ?? null, turn = to?.turn ? to.turn.at_m : null;
+    if (!this.from || (now - this.drawn < (to?.turn && to.turn.in_m < SOON_M ? SOON : EVERY) && place === this.place && turn === this.turn)) return;
+    this.turn = turn;
     this.drawn = now; this.place = place;
     const all = g.place && !this.places.some(p => p.key === place) ? [g.place, ...this.places] : this.places;
-    const d = draw(where, position.speed, all, place, k => this.does.known(k), this.radius, this.held, this.does.way?.() ?? null);
+    const d = draw(where, position.speed, all, place, k => this.does.known(k), this.radius, this.held, to, this.does.lang);
     this.radius = d.radius_m;
     this.lay(where, now);
     this.does.show(d);

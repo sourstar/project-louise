@@ -36,6 +36,7 @@ object MapPicture {
   private const val IVORY = 0xFFDBE4EA.toInt()
   private const val MUTED = 0xFF7F909D.toInt()
   private const val ROAD = 0xFFA3B2BE.toInt()
+  private val BAND = RectF(8f, 8f, SIZE - 8f, 104f)
   private const val WAY = 0xFF2F8F88.toInt()
   private const val ACCENT = 0xFF43BFB4.toInt()
 
@@ -73,6 +74,40 @@ object MapPicture {
     c.clipPath(Path().apply { addCircle(MIDDLE, MIDDLE, EDGE, Path.Direction.CW) })
     c.drawPath(Path().apply { for (i in 0 until way.length()) add(way.getJSONArray(i)) }, paint)
     c.restore()
+  }
+
+  /** What to do next, over the top of the map: an arrow the way it goes, how far, and the street's name. */
+  private fun turn(c: Canvas, t: JSONObject) {
+    c.drawRoundRect(BAND, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = WAY })
+    val kind = t.getString("kind")
+    val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 9f; color = INK; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = INK; textSize = 48f; typeface = Typeface.DEFAULT_BOLD }
+    val x = 62f
+    if (kind == "roundabout") {
+      c.drawCircle(x, 56f, 27f, line)
+      if (t.has("exit")) c.drawText(t.getInt("exit").toString(), x - text.apply { textSize = 36f }.measureText(t.getInt("exit").toString()) / 2, 69f, text)
+    } else {
+      // up, and from its middle the way it turns
+      val side = if (kind.endsWith("left") || kind == "back") -1 else 1
+      val bend = when { kind == "back" -> 180f; kind.startsWith("sharply") -> 135f; kind.startsWith("slightly") -> 45f; kind.startsWith("keep") -> 25f; else -> 90f }
+      if (kind == "back") {
+        c.drawPath(Path().apply { moveTo(x + 14, 88f); lineTo(x + 14, 44f); arcTo(RectF(x - 14, 28f, x + 14, 60f), 0f, -180f); lineTo(x - 14, 76f) }, line)
+        c.drawPath(Path().apply { moveTo(x - 27, 64f); lineTo(x - 14, 78f); lineTo(x - 1, 64f) }, line)
+      } else {
+        val from = x - side * 14f
+        c.drawLine(from, 90f, from, 56f, line)
+        c.save()
+        c.rotate(side * bend, from, 56f)
+        c.drawPath(Path().apply { moveTo(from, 56f); lineTo(from, 22f); moveTo(from - 13, 36f); lineTo(from, 22f); lineTo(from + 13, 36f) }, line)
+        c.restore()
+      }
+    }
+    text.textSize = 48f
+    val far = t.getString("far")
+    c.drawText(far, 124f, 73f, text)
+    val at = 124f + text.measureText(far) + 24f
+    text.textSize = 36f; text.typeface = Typeface.DEFAULT
+    if (t.has("name")) c.drawText(TextUtils.ellipsize(t.getString("name"), text, BAND.right - 20f - at, TextUtils.TruncateAt.END).toString(), at, 70f, text)
   }
 
   /** The streets and waters, inside the circle: under everything, and quieter than any mark. */
@@ -144,6 +179,7 @@ object MapPicture {
     c.drawCircle(MIDDLE, MIDDLE, EDGE, line)
     c.drawCircle(MIDDLE, MIDDLE, EDGE / 2, line)
     val taken = mutableListOf<RectF>()
+    if (d.has("turn")) taken += BAND                // drawn last, over everything
     val small = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 28f; color = MUTED; textAlign = Paint.Align.CENTER }
     fun note(text: String, x: Float, y: Float) {
       val half = small.measureText(text) / 2 + 8
@@ -223,6 +259,7 @@ object MapPicture {
       written += name
     }
     names = written
+    d.optJSONObject("turn")?.let { turn(c, it) }
     // last: a place's name comes before a street's
     roads = if (ground != null) write(c, ground, taken) else emptyList()
     return picture

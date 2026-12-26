@@ -22,6 +22,8 @@ TILES = 25
 SMALL_M = 4_000
 #: finer than this part of the way asked for is not seen on a map
 FINE = 1 / 600
+#: on a street: this near its line
+ON_M = 15.0
 
 
 def _called(texts: dict[str, str]) -> str | None:
@@ -99,6 +101,24 @@ def around(louise_root: Path, lat: float, lon: float, radius_m: float) -> dict[s
                         out["names"][kind].setdefault(name, []).extend(range(len(out[kind]), len(out[kind]) + len(seen)))
                     out[kind] += seen
     return {**out, "as_of": held.about["as_of"]}
+
+
+def on(louise_root: Path, lat: float, lon: float, heading: float) -> str | None:
+    """The name of the street at a point that goes this way: None where none
+    is known, or another as near is called otherwise (a wrong name is worse)."""
+    got = around(louise_root, lat, lon, ON_M * 3)
+    best: dict[str, float] = {}
+    for kind, names in got["names"].items():
+        for name, which in names.items():
+            for line in (got[kind][i] for i in which):
+                for e, n, e2, n2 in zip(line[::2], line[1::2], line[2::2], line[3::2]):
+                    de, dn = e2 - e, n2 - n
+                    if not (de or dn) or abs((math.degrees(math.atan2(de, dn)) - heading + 90) % 180 - 90) > 30:
+                        continue
+                    t = max(0.0, min(1.0, -(e * de + n * dn) / (de * de + dn * dn)))
+                    best[name] = min(best.get(name, math.inf), math.hypot(e + t * de, n + t * dn))
+    near = sorted((d, name) for name, d in best.items() if d <= ON_M)
+    return near[0][1] if near and (len(near) == 1 or near[1][0] - near[0][0] > ON_M / 3) else None
 
 
 def _near(line: list[tuple[float, float]], radius: float, small: float) -> bool:

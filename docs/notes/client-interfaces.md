@@ -425,15 +425,29 @@ and the compass value".
       - The guide looks half a minute ahead ALONG the way, not around the reader,
         and tells of the best places within 1.5 km of it in the order they are
         passed (`way.ts` `sorted`).
-      - 80 m off it (and the phone's own error) for 8 s, the way is found again
-        from there, at most every 30 s. 120 m from its end it is over.
+      - **The turns** (operator, the same day: "add turn directions to the route").
+        BRouter gives each turn and a roundabout's exit; the street turned into is
+        read off the node's street map, 40 m past the turn (0.07 s for a town's
+        nine turns once the tiles are read), and is left out where two are as near.
+        Said by Louise's voice in the phone's language (`turns.ts`): 1 km, 500 m or
+        200 m before, by the speed, and eight seconds before; one that follows at
+        once is said with it. The sounds are made a minute ahead, for where the
+        phone is out of reach; one that did not come is a tone. Said over a story,
+        whose sentence is then read again. Not said into a question being recorded.
+        On the car's map a band has the arrow, the distance and the street.
+        "Turns: silent" on the phone leaves the map alone.
+      - 50 m off it (and the phone's own error), or against it, for 5 s, the way is
+        found again from there, at most every 10 s. More than 30 km from its end only
+        to a point 15 km on, which takes a second or two, and the old way from
+        there. 120 m from its end it is over.
       - Where the reader goes is kept nowhere on the phone, and never in a log of
         the node.
       - BRouter (MIT, one jar) with its ready road files, 10 GB for the world.
         Measured in the cloud container: 1.2 s in a town, 21 s for 425 km, 32 s for
         781 km, bounded at 100 s.
       Pros: nobody is told where the reader goes; the stories come in the order of
-      the way. Cons: no turn is announced; no traffic and no closures are known; a
+      the way. Cons: no traffic, no closures, no lanes and no speed limits are known; a turn
+      no longer allowed is told as the roads of the last `node roads get` have it; a
       long way takes half a minute, and as long again after leaving it; a name is
       found only as Wikidata writes it (no street addresses); a bent name in Polish,
       Russian and Turkish is unbent by rule, and may be missed. NOT TRIED on a road.

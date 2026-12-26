@@ -171,6 +171,12 @@ class CarTest {
     fun over(x: Int, y: Int) = shown.getPixel((360 + x * 0.3168f).toInt(), (360 + y * 0.3168f).toInt()) and 0xFFFFFF
     assertEquals("the way over a street, not outside the circle", listOf(0x2F8F88, 0x0E141B), listOf(over(0, -850), over(-1030, -130)))
     assertTrue(MapPicture.names.toString(), "Colmar" in MapPicture.names)
+    // each turn in the band over the map, at the same place
+    val kinds = listOf("left", "slightly_right", "sharply_left", "keep_right", "back", "roundabout")
+    val turns = kinds.map { MapPicture.png(said.replaceFirst("{", """{"turn":{"kind":"$it","exit":2,"name":"Straße des 17. Juni am Brandenburger Tor","far":"300 m"},""")) }
+    System.getenv("LOUISE_MAP_OUT")?.let { o -> turns.forEachIndexed { i, p -> java.io.File("$o.turn$i.png").writeBytes(p) } }
+    assertEquals("no two alike", kinds.size, turns.map { it.contentHashCode() }.toSet().size)
+    turns.forEach { assertEquals(0x2F8F88, BitmapFactory.decodeByteArray(it, 0, it.size).getPixel(360, 100) and 0xFFFFFF) }
     Car.draw(picture); settle()
     assertNull("no guide, no map", player.mediaMetadata.artworkData)
     Car.show(Car.Shown("telling", "Frauenkirche", "")); Car.draw(picture); settle()

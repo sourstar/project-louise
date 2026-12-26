@@ -1,7 +1,9 @@
 """THE WAY TO A PLACE (docs/notes/client-interfaces.md §9; operator,
 2026-12-26: "yes, build the route to a destination with BRouter"): the line a
 car drives from where the reader is to a place they named, its length and its
-time. No turn is announced: it is drawn, and the guide tells what lies along it.
+time, and the turns along it (operator, the same day: "add turn directions to
+the route"): where, which way, and into which street, by the node's own street
+map (app/ask/streets.py): BRouter's roads carry no names.
 
 BRouter (Arndt Brenschede, MIT, pinned in the Dockerfile) finds it, on the
 roads the node holds (app/refs/roads.py): one bounded process a question, its
@@ -21,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from app.ask import places
+from app.ask import places, streets
 from app.refs import roads
 
 #: put in the image by the Dockerfile
@@ -48,6 +50,18 @@ NO_PROGRAM = "This node has no program to find a route with."
 
 _POINT = re.compile(r'<trkpt lon="(-?[\d.]+)" lat="(-?[\d.]+)"')
 _SUMS = re.compile(r"track-length = (\d+) .*? time=((?:\d+h )?(?:\d+m )?(?:\d+s)?)")
+
+
+#: BRouter's own words for a turn (its VoiceHint; "comment-style", mode 4 of its
+#: profile) and ours. Not among them: `C`, straight on, which nobody needs told
+_TURN = re.compile(r"\$turn\$\s*([A-Z]+)(\d*);\s*(\d+);")
+_KINDS = {"TL": "left", "TSLL": "slightly_left", "TSHL": "sharply_left", "TR": "right", "TSLR": "slightly_right", "TSHR": "sharply_right",
+          "KL": "keep_left", "KR": "keep_right", "TU": "back", "TLU": "back", "TRU": "back", "RNDB": "roundabout", "RNLB": "roundabout"}
+_MODE = re.compile(r"^(assign turnInstructionMode\s*=\s*)\d+", re.M)
+#: the street turned into is read this far past the turn, clear of the crossing
+PAST_M = 40.0
+#: a turn's name is not worth waiting longer for, all of them together
+NAMES_S = 5.0
 
 
 class NoWay(RuntimeError):
@@ -92,7 +106,7 @@ def _found(folder: Path, a: tuple[float, float], b: tuple[float, float]) -> str:
     with tempfile.TemporaryDirectory(prefix="louise-route-") as tmp:
         profiles = Path(tmp)                          # the roads' own words beside the car's profile, as BRouter wants them
         (profiles / "lookups.dat").symlink_to((folder / "lookups.dat").resolve())
-        (profiles / PROFILE).symlink_to((PROGRAM / PROFILE).resolve())
+        (profiles / PROFILE).write_text(_MODE.sub(r"\g<1>4", (PROGRAM / PROFILE).read_text(encoding="utf-8")), encoding="utf-8")
         i = j = 0
         while i < len(starts) and j < len(ends):
             said = _asked(folder, profiles, starts[i], ends[j], until)
@@ -111,12 +125,14 @@ def _found(folder: Path, a: tuple[float, float], b: tuple[float, float]) -> str:
         raise NoWay(NO_WAY)
 
 
-def thinned(line: list[tuple[float, float]], fine: float = FINE_M) -> list[tuple[float, float]]:
-    """Without the points that lie on the line without them (Douglas and Peucker, 1973)."""
+def thinned(line: list[tuple[float, float]], fine: float = FINE_M, always: tuple[int, ...] = ()) -> list[int]:
+    """The points it needs, by their place in it: without those that lie on the
+    line without them (Douglas and Peucker, 1973). `always`: kept."""
     if len(line) < 3:
-        return line
-    keep = {0, len(line) - 1}
-    todo = [(0, len(line) - 1)]
+        return list(range(len(line)))
+    keep = {0, len(line) - 1, *always}
+    ends = sorted(keep)
+    todo = list(zip(ends, ends[1:]))
     m = math.radians(places.EARTH_M)
     while todo:
         i, j = todo.pop()
@@ -136,11 +152,41 @@ def thinned(line: list[tuple[float, float]], fine: float = FINE_M) -> list[tuple
         if far > fine:
             keep.add(at)
             todo += [(i, at), (at, j)]
-    return [line[k] for k in sorted(keep)]
+    return sorted(keep)
+
+
+def _past(line: list[tuple[float, float]], k: int) -> tuple[float, float, float]:
+    """`PAST_M` along the line from its point `k`: where, and which way it goes there."""
+    left, m = PAST_M, math.radians(places.EARTH_M)
+    lat, lon, way = *line[k], 0.0
+    for (a, b), (c, d) in zip(line[k:], line[k + 1:]):
+        e, n = (d - b) * math.cos(math.radians(a)) * m, (c - a) * m
+        long = math.hypot(e, n)
+        if not long:
+            continue
+        t = min(1.0, left / long)
+        lat, lon, way = a + t * (c - a), b + t * (d - b), math.degrees(math.atan2(e, n)) % 360
+        left -= long
+        if left <= 0:
+            break
+    return lat, lon, way
+
+
+def _turns_of(louise_root: Path, said: str, line: list[tuple[float, float]]) -> list[dict[str, Any]]:
+    """`at`: the point of the line; `kind`; `exit` of a roundabout; `name` of the street turned into, where it is known."""
+    out: list[dict[str, Any]] = []
+    until = time.monotonic() + NAMES_S
+    for word, number, at in _TURN.findall(said):
+        k = int(at)
+        if word not in _KINDS or not 0 < k < len(line) - 1:
+            continue
+        name = streets.on(louise_root, *_past(line, k)) if _KINDS[word] != "roundabout" and time.monotonic() < until else None
+        out.append({"at": k, "kind": _KINDS[word], **({"exit": int(number)} if number else {}), **({"name": name} if name else {})})
+    return out
 
 
 def between(louise_root: Path, a: tuple[float, float], b: tuple[float, float]) -> dict[str, Any]:
-    """`line` (`[lat, lon]` each), `length_m`, `seconds`; `why` in words where there is none."""
+    """`line` (`[lat, lon]` each), `turns` (`at`, the place in the line of each), `length_m`, `seconds`; `why` in words where there is none."""
     try:
         folder, about = roads.held(roads.base_of(louise_root))
         if not _turns.acquire(timeout=TURN_S):
@@ -157,7 +203,10 @@ def between(louise_root: Path, a: tuple[float, float], b: tuple[float, float]) -
         return {"line": [], "why": "This node holds no roads yet to find a route on."}
     except NoWay as e:
         return {"line": [], "why": str(e)}
-    return {"line": [[round(x, 5), round(y, 5)] for x, y in thinned(line)], "length_m": int(sums[1]), "seconds": _seconds(sums[2]),
+    turns = _turns_of(louise_root, said, line)
+    kept = thinned(line, always=tuple(t["at"] for t in turns))
+    place = {k: i for i, k in enumerate(kept)}
+    return {"line": [[round(line[k][0], 5), round(line[k][1], 5)] for k in kept], "turns": [{**t, "at": place[t["at"]]} for t in turns], "length_m": int(sums[1]), "seconds": _seconds(sums[2]),
             "credit": roads.CREDIT, "as_of": about["as_of"]}
 
 

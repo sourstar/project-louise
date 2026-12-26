@@ -5,6 +5,7 @@ import { Node, type Answer, type Asked } from '../src/node.ts';
 import { nodeOf } from '../src/pair.ts';
 import { Guide, next, reach, tale, type Around, type Did, type Memory, type Near, type Tale } from '../src/guide.ts';
 import { Company } from '../src/company.ts';
+import { said, Turns, type Turn } from '../src/turns.ts';
 import { Voices } from '../src/voices.ts';
 import { far, goal, wayTo } from '../src/goal.ts';
 import { Way, type Route } from '../src/way.ts';
@@ -447,4 +448,57 @@ test('the voice: kept with the account, or on the phone where there is none; ref
   account = null; await v.load(); const n = asked.length; assert.equal(v.shown.get().now, null); await v.choose('p:2'); assert.equal(asked.length, n); assert.equal(await speak(), 'p:2');
   const again = new Voices(node, new Choices(file, 'de')); await again.load(); assert.equal(again.shown.get().now, 'p:2', 'the next day');
   list.pop(); await again.load(); assert.deepEqual([again.shown.get().now, await speak()], [null, undefined], 'a voice the node lost');
+});
+
+test('a turn in words, in every language, with the street and the one that follows', () => {
+  const left: Turn = { at_m: 0, kind: 'left', name: 'Sonnenstraße' }, round: Turn = { at_m: 0, kind: 'roundabout', exit: 2 };
+  assert.equal(said(left, 500, 'en'), 'In 500 meters, turn left, Sonnenstraße.'); assert.equal(said(left, 0, 'en', round), 'Turn left, Sonnenstraße. Then at the roundabout take exit 2.');
+  assert.deepEqual([said(left, 200, 'de'), said(round, 1000, 'de'), said(left, 2000, 'de')], ['In 200 Metern links abbiegen, Sonnenstraße.', 'In 1 Kilometer im Kreisverkehr Ausfahrt 2 nehmen.', 'In 2 Kilometern links abbiegen, Sonnenstraße.']);
+  const kinds = ['left', 'right', 'slightly_left', 'slightly_right', 'sharply_left', 'sharply_right', 'keep_left', 'keep_right', 'back', 'roundabout'] as const;
+  for (const l of ['en', 'de', 'it', 'fr', 'es', 'pt', 'nl', 'pl', 'ru', 'tr', 'ja', 'zh', 'fa']) {
+    const all = kinds.map(kind => said({ at_m: 0, kind }, 0, l)); assert.equal(new Set(all).size, 10, l);
+    for (const kind of kinds) assert.doesNotMatch(said({ at_m: 0, kind, exit: 3 }, 300, l) + said(left, 0, l, round), /undefined|\bD\b|\bN\b|T[.。]/, l);
+  }
+});
+
+test('turns are made ready ahead, said once before and once at them, and not where the sound did not come', async () => {
+  let now = 0, reach = true; const made: string[] = [], told: string[] = []; let missed = 0;
+  const t = new Turns({ sound: async text => { made.push(text); if (!reach) throw new Error('away'); return new TextEncoder().encode(text).buffer as ArrayBuffer; }, say: s => { told.push(new TextDecoder().decode(s)); }, missed: () => { missed++; }, now: () => now });
+  const turns: Turn[] = [{ at_m: 5000, kind: 'right', name: 'A' }, { at_m: 5060, kind: 'left', name: 'B' }, { at_m: 9000, kind: 'keep_left' }];
+  const drive = async (from: number, to: number, v: number) => { for (let m = from; m <= to; m += v) { now += 1000; t.at(turns, m, v, 'en'); await settle(); } };
+  await drive(0, 3000, 15); assert.deepEqual([told, made], [[], []], 'nothing yet'); await drive(3000, 4990, 15);
+  assert.deepEqual(told, ['In 500 meters, turn right, A.', 'Turn right, A. Then turn left.']);
+  await drive(5005, 6000, 15); assert.deepEqual(told.splice(0), ['In 500 meters, turn right, A.', 'Turn right, A. Then turn left.', 'Turn left, B.'], 'the second is not told from afar');
+  reach = false; await drive(6000, 8990, 30); assert.deepEqual([told.length, missed], [0, 1]); assert.ok(made.length > 5 && made.length < 40, 'asked again, not at every position');
+  t.clear(); reach = true; t.at(turns, 8300, 30, 'en'); await settle(); t.at(turns, 8330, 30, 'en'); assert.deepEqual(told, [], 'its distance has passed: said at the turn alone'); t.at(turns, 8800, 30, 'en'); assert.deepEqual(told, ['Keep left.']);
+});
+
+test('a turn is said over a reading, whose sentence is then read again', async () => {
+  const played: string[] = [], node = { speak: async (p: { text: string }) => new TextEncoder().encode(p.text).buffer } as unknown as Node;
+  let ends = () => {};
+  const r = new Reading(node, (s, stop) => new Promise(done => { const text = new TextDecoder().decode(s); played.push(text); ends = done; stop.addEventListener('abort', () => { played.push('cut'); done(); }); }), () => {});
+  const one = 'The first sentence is long enough.', two = 'The second one is long enough too.'; const say = (t: string) => new TextEncoder().encode(t).buffer as ArrayBuffer;
+  r.read(`${one} ${two}`); await settle(); assert.deepEqual(played, [one]);
+  void r.over(say('Left.')); void r.over(say('Right.')); await settle(); assert.deepEqual(played, [one, 'cut', 'Left.']); ends(); await settle(); assert.equal(played.at(-1), 'Right.'); ends(); await settle();
+  assert.deepEqual(played.slice(3), ['Right.', one]); ends(); await settle(); assert.equal(played.at(-1), two); r.stop(); await settle(); assert.equal(r.speaking, false);
+  void r.over(say('Alone.')); await settle(); assert.equal(played.at(-1), 'Alone.'); r.read(one); await settle(); assert.equal(played.at(-1), 'Alone.', 'a reading waits for it'); ends(); await settle(); assert.equal(played.at(-1), one);
+});
+
+test('the way: its turns, going against it, and far from its end only joined again', async () => {
+  let now = 1_000_000; const asked: { latitude: number; longitude: number }[] = [], heard: number[] = []; let other = 0;
+  let gives = (): Route => ({ line: line([0, 0], [5000, 0], [60_000, 0]), turns: [{ at: 1, kind: 'left', name: 'A' }], length_m: 60_000, seconds: 3000 });
+  const w = new Way({ route: async (_f, to) => { asked.push(to as never); return gives(); }, answered: () => {}, turns: (_a, p) => { heard.push(Math.round(p)); }, other: () => { other++; }, now: () => now }), g = () => w.shown.get();
+  w.to({ ...colmar, ...east(60_000) }); w.at(fix(0)); await settle(); w.at(fix(1000)); assert.deepEqual([g().turn?.in_m, g().turn?.name, heard], [4000, 'A', [1000]]);
+  // off it: to a point 15 km on, and the old way from there
+  gives = () => ({ line: line([1500, 900], [16_500, 0]), turns: [{ at: 0, kind: 'right' }], length_m: 15_100, seconds: 700 });
+  w.at(fix(1500, 900)); assert.equal(g().turn, null, 'the old turns are not told off the way'); now += 11_000; w.at(fix(1500, 900)); await settle();
+  assert.ok(Math.abs(offset(east(0), asked[1]!)[0] - 60_000) < 5, 'no point of the line is 15 km on: the next one is the end');
+  assert.equal(w.rest()!.length, 2); assert.equal(other, 3);
+  gives = () => ({ line: line(...Array.from({ length: 61 }, (_, k) => [k * 1000, 0] as [number, number])), turns: [{ at: 40, kind: 'keep_left', name: 'far' }], length_m: 60_000, seconds: 3000 });
+  w.to({ ...colmar, ...east(60_000) }); now += 40_000; w.at(fix(0)); await settle(); w.at(fix(2100));
+  gives = () => ({ line: line([2500, 900], [18_000, 0]), turns: [], length_m: 15_526, seconds: 700 });
+  w.at(fix(2500, 900)); now += 11_000; w.at(fix(2500, 900)); await settle();
+  assert.ok(Math.abs(offset(east(0), asked.at(-1)!)[0] - 18_000) < 5); assert.equal(w.rest()!.length, 44); w.at(fix(17_500)); assert.ok(Math.abs(g().turn!.in_m - 22_500) < 60 && g().turn!.name === 'far'); assert.ok(Math.abs(g().left_s - 2069) < 40);
+  // against it: found again, though on its line
+  const n = asked.length; now += 11_000; w.at({ ...fix(17_400), course: 270 }); now += 6_000; w.at({ ...fix(17_300), course: 270 }); await settle(); assert.ok(asked.length > n);
 });
