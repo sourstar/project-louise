@@ -84,7 +84,8 @@ def held(shard_tree: Path) -> Path | None:
     return p if p.is_file() else None
 
 
-def _answers(shard_tree: Path, key: str) -> None:
+def answers(shard_tree: Path, key: str) -> None:
+    """From now on the index `key` answers for this collection."""
     now = _pointer(shard_tree)
     if held(shard_tree) != now.parent / key / FILE:
         tmp = now.with_name(f".{now.name}.{os.getpid()}")
@@ -167,7 +168,7 @@ def build(parts: list[tuple[str, str]], plugin: str, dest: Path, *, stop=None) -
         with open(tmp, "rb") as f:
             os.fsync(f.fileno())
         out = {"places": n, "parts": len(files), "read_now": len(todo), "seconds": round(time.monotonic() - t0),
-               "peak_mib": max(peak, pool_progress.peak_of_pid(os.getpid()) or 0) >> 20}
+               "bytes": tmp.stat().st_size, "peak_mib": max(peak, pool_progress.peak_of_pid(os.getpid()) or 0) >> 20}
         (dest / "built.json").write_text(json.dumps(out), encoding="utf-8")
         os.replace(tmp, dest / FILE)
         shutil.rmtree(read, ignore_errors=True)
@@ -215,19 +216,26 @@ def build_isolated(parts: list[tuple[str, str]], plugin: str, dest: Path, *, sto
 
 
 def maintain(root: Path, snapshot_of, *, stop=None, log=print, failed: dict[str, str] | None = None,
-             isolated: bool = False) -> list[dict[str, Any]]:
+             isolated: bool = False, building: bool = True) -> list[dict[str, Any]]:
     """The place index of every collection held under `root` that says where
     its records are, where its current snapshot (`snapshot_of(shard tree)`)
     has none; then the indexes no collection names are removed. Idempotent,
     one at a time, `stop()` asked between parts; a failed build is said once
     and left until the snapshot changes; under the collection's write lock,
     and left to the next pass where another writer has it (as
-    `claim_index.maintain`)."""
+    `claim_index.maintain`). `building=False` builds none: those that are
+    there are still taken into use, and the old ones removed."""
     from app.engines import collections as collections_mod
     from app.hold import claim_index, collection as col
     failed = {} if failed is None else failed
     out: list[dict[str, Any]] = []
     named: dict[Path, set[str]] = {}
+    # EVERY COLLECTION HELD keeps the index it answers from, a shelved one too,
+    # which `load_all` does not give: found again, it needs no new pass
+    for folder in Path(root).iterdir() if Path(root).is_dir() else ():
+        tree = folder / col.SHARD_DIR
+        if (used := held(tree)) is not None:
+            named.setdefault(base(tree), set()).update((used.parent.name, _pointer(tree).name))
     whole = True                                 # every collection's index is its current snapshot's
     for c in collections_mod.load_all():
         if stop is not None and stop():
@@ -245,10 +253,10 @@ def maintain(root: Path, snapshot_of, *, stop=None, log=print, failed: dict[str,
         dest = base(tree) / key_of(snap)
         named.setdefault(dest.parent, set()).update((dest.name, _pointer(tree).name))
         if (dest / FILE).is_file():              # built, or a sister's: the same records
-            _answers(tree, dest.name)
+            answers(tree, dest.name)
             continue
         whole = False
-        if str(dest) in failed:
+        if not building or str(dest) in failed:
             continue
         parts = [(str(s.root), str(tree / s.path)) for s in snap.shards if (tree / s.path).is_file()]
         if len(parts) < len(snap.shards):        # still coming: an index of half of it would be kept as whole
@@ -265,9 +273,9 @@ def maintain(root: Path, snapshot_of, *, stop=None, log=print, failed: dict[str,
             continue
         if "stopped" in got:
             return out
-        _answers(tree, dest.name)
+        answers(tree, dest.name)
         log(f"[places] {c.name}: place index of {snap.snapshot_id} built "
-            f"({got.get('places')} places in {got.get('seconds')} s, {got.get('peak_mib')} MiB at most in one process): "
+            f"({got.get('places')} places in {got.get('seconds')} s, {(got.get('bytes') or 0) >> 20} MiB, {got.get('peak_mib')} MiB at most in one process): "
             f"a position is answered with what is around it")
         out.append({"collection": c.name, **got})
     if whole:

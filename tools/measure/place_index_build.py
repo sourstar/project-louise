@@ -6,7 +6,8 @@ worker does).
     python -m tools.measure.place_index_build wikidata
 
 It IS the index the worker would build, where the worker looks for it, so
-the worker finds it there and builds nothing. Stopped, it goes on from the
+the worker finds it there and builds nothing, and it answers at once, even
+where platform.toml's `[node] build_place_index` is off. Stopped, it goes on from the
 parts already read. A worker that starts meanwhile waits for this build (one
 builder at a time, `derived.building`).
 """
@@ -34,6 +35,7 @@ def main(name: str) -> int:
     parts = [(str(s.root), str(tree / s.path)) for s in snap.shards]
     print(f"{name}: {len(parts)} parts -> {dest}", flush=True)
     print(json.dumps(place_index.build_isolated(parts, c.plugin, dest)))
+    place_index.answers(tree, dest.name)
     return 0
 
 

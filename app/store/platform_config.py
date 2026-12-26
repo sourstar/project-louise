@@ -629,6 +629,11 @@ class PlatformConfig:
     # before". Default False so nothing changes for a node that predates
     # the migration. Read by app/engines/collections.py:codex_only().
     codex_only: bool = False
+    # [node] build_place_index — whether the WORKER builds a place index
+    # (app/hold/place_index.py), a pass over all of a collection's records;
+    # off until its cost is measured on a node (architecture, 2026-12-26). One
+    # that is built, by the worker or by hand, is used either way
+    build_place_index: bool = False
     # [node] quarantine — "report" or "enforce" (03 §3.6; migration plan, step
     # 14). A copy's state is always computed and shown; only "enforce"
     # WITHHOLDS a copy in quarantine. Default "report", and that is the first
@@ -1049,6 +1054,9 @@ def _load_one(path: Path) -> PlatformConfig:
         raise schedule_mod.ScheduleError(
             f"[node] title is one line of 1-{TITLE_MAX} characters, the label every page shows "
             f"(`louise node title set`)")
+    place_index_raw = node_raw.get("build_place_index", False)
+    if not isinstance(place_index_raw, bool):
+        raise schedule_mod.ScheduleError(f"[node] build_place_index is true or false, not {place_index_raw!r}")
     codex_only_raw = node_raw.get("codex_only", False)
     if not isinstance(codex_only_raw, bool):
         # Refused rather than coerced: `codex_only = "false"` read as truthy
@@ -1127,6 +1135,7 @@ def _load_one(path: Path) -> PlatformConfig:
                           speaker=speaker,
                           title=title_raw.strip(),
                           fetch_identity=fetch_identity_raw,
+                          build_place_index=place_index_raw,
                           certifier=certifier,
                           embed_defaults=embed_raw,
                           codex_only=codex_only_raw,

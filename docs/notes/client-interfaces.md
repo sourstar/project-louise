@@ -270,7 +270,9 @@ and the compass value".
   pool, each held by the kernel to 1 GiB (596 MiB measured on 260 MB frames;
   wikidata's reach ~173 MB); stopped, it goes on from the parts already read; its
   time and peak are logged at its end. `python -m tools.measure.place_index_build
-  wikidata` builds the same index before the worker does. NOT MEASURED: the time to build the index from wikidata's records, its
+  wikidata` builds the index; the worker builds none by itself until
+  `[node] build_place_index = true` (platform.toml), which waits for the
+  measurement on the node. NOT MEASURED: the time to build the index from wikidata's records, its
   size, and how well the chat model rewrites "here", which its instructions do not
   name; to be read on the node.
 - **Not there yet:** the guide (§6), anything with

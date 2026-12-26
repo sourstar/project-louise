@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 import subprocess
 import sys
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -108,6 +109,21 @@ def test_sisters_have_one_index_and_a_new_snapshot_s_takes_the_old_one_s_place(m
     assert place_index.held(a) == place_index.held(b) != old and not old.exists()
 
 
+def test_switched_off_none_is_built_and_a_shelved_collection_keeps_its_own(monkeypatch, tmp_path):
+    from app.store import platform_config
+    assert platform_config.PlatformConfig().build_place_index is False
+    root, snaps, cs = held(monkeypatch, tmp_path, "wikidata", "wikidata-old")
+    a, b = snaps
+    assert place_index.maintain(root, snaps.get, building=False) == [] and place_index.held(a) is None
+    place_index.maintain(root, snaps.get, log=lambda m: None)
+    kept = place_index.held(b)
+    # one is shelved (load_all gives it no more), the other goes on to a new snapshot
+    _, new, _ = held(monkeypatch, tmp_path, "wikidata", root="r2")
+    for _ in range(2):
+        place_index.maintain(root, new.get, log=lambda m: None)
+    assert place_index.held(a) != kept and place_index.held(b) == kept and kept.is_file()
+
+
 def test_a_failed_build_is_said_once_and_a_part_still_coming_waited_for(monkeypatch, tmp_path):
     root, snaps, _ = held(monkeypatch, tmp_path, "wikidata")
     (tree, snap), said, failed = next(iter(snaps.items())), [], {}
@@ -146,8 +162,8 @@ def test_the_index_the_tool_builds_is_the_one_the_worker_finds(monkeypatch, tmp_
     monkeypatch.setattr(seeder, "cached_snapshot", snaps.get)
     assert place_index_build.main("wikidata") == 0 and '"places": 4' in capsys.readouterr().out
     monkeypatch.setattr(place_index, "build", lambda *a, **kw: pytest.fail("built again"))
+    assert place_index.held(next(iter(snaps))) is not None, "it answers with no worker"
     place_index.maintain(root, snaps.get, log=lambda m: None)
-    assert place_index.held(next(iter(snaps))) is not None
     assert place_index_build.main("nothing") == 1
 
 
@@ -203,3 +219,27 @@ def test_the_route(client, monkeypatch, tmp_path):  # noqa: F811
     munich(monkeypatch, tmp_path)
     assert client.post("/api/ask/places", json=at, headers=h).json()["inside"] == ["Altstadt", "München"]
     assert client.post("/api/ask/places", json={**at, "latitude": 91}, headers=h).status_code == 422
+
+
+def test_the_worker_builds_one_only_where_the_file_says_so(monkeypatch, tmp_path):
+    """The keeper thread itself, one round: the switch is read at each."""
+    from app.engines import collections
+    from app.hold import annotations_stream, cascade_keeper, claim_index
+    from app.node import worker_maintain, worker_shared
+    from app.store import platform_config
+    monkeypatch.setattr(platform_config, "platform_path", lambda: tmp_path / "platform.toml")
+    for mod, name in ((annotations_stream, "sweep"), (cascade_keeper, "keep_round"), (claim_index, "maintain")):
+        monkeypatch.setattr(mod, name, lambda *a, **kw: None)
+    monkeypatch.setattr(collections, "louise_root", lambda: tmp_path)
+    monkeypatch.setattr(worker_maintain, "_maintenance_allowed", lambda: True)
+    monkeypatch.setattr(worker_shared, "_lower_own_priority", lambda n: None)
+    asked = []
+    for text in ("", "[node]\nbuild_place_index = true\n"):
+        (tmp_path / "platform.toml").write_text(text, encoding="utf-8")
+        monkeypatch.setattr(worker_shared, "_stop", stop := threading.Event())
+        monkeypatch.setattr(place_index, "maintain", lambda *a, **kw: (asked.append(kw["building"]), stop.set()))
+        worker_maintain._claim_index_keeper()
+    assert asked == [False, True]
+    (tmp_path / "platform.toml").write_text('[node]\nbuild_place_index = "yes"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="true or false"):
+        platform_config.load()
