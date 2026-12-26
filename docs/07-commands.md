@@ -3080,6 +3080,9 @@ variable, a file, a log line or a message.
              # fetch_identity = "Project Louise": the name declared to an origin that asks who is fetching (User-Agent,
              # NCBI's tool); unset, the node's peer id; one line of printable ASCII, ≤ 100 characters; written by
              # `louise node identity set|reset` and the Network tab (added 2026-12-08; 06 §6.2)
+             # build_place_index = false: whether the worker builds the index of where a collection's records are
+             # (wikidata; what `/api/ask/places` answers from), one pass over all its records per snapshot. Off
+             # until that pass is measured on a node; one that is there is used either way (added 2026-12-26)
 [budget]     down_max = "400Mbit"   up_max = "40Mbit"   schedule = "01:00-07:00 full; else 30%"
              # up_max is the swarm's upload ceiling too: the session uploads no faster (invariant 5; until
              # 2026-10-19 seeding was only counted); `[bandwidth]`, the older spelling, still loads

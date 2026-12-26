@@ -197,8 +197,10 @@ def _claim_index_keeper() -> None:
     snapshot); paused with the node's index work (`_maintenance_allowed`);
     out at the worker's stop within a second, or between two parts of a
     build. Then, the same way, the PLACE INDEX of a collection whose records
-    say where they are (`place_index.maintain`, 2026-12-26)."""
+    say where they are (`place_index.maintain`, 2026-12-26;
+    built only where platform.toml's `[node] build_place_index` says so)."""
     from app.hold import annotations_stream, cascade_keeper, claim_index, place_index
+    from app.store import platform_config
     from app.share import seeder
     worker_shared._lower_own_priority(INDEX_MAINTAINER_NICE)
 
@@ -224,7 +226,7 @@ def _claim_index_keeper() -> None:
                 log(f"claim index pass failed: {type(e).__name__}: {e}")
             try:
                 place_index.maintain(root, seeder.cached_snapshot, stop=worker_shared._stop.is_set, log=log,
-                                     failed=failed, isolated=True)
+                                     failed=failed, isolated=True, building=platform_config.seen().build_place_index)
             except Exception as e:   # noqa: BLE001 — the thread outlives a bad pass
                 log(f"place index pass failed: {type(e).__name__}: {e}")
         deadline = time.monotonic() + CLAIM_INDEX_INTERVAL_S

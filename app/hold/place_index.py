@@ -14,6 +14,13 @@ collection's shard where no fast drive is named. KEYED ON THE CONTENT of the
 snapshot's parts, so sisters holding the same records have ONE index, built
 once (02 §2.7). A new snapshot's is built whole, then takes the old one's
 place: until then the old one answers.
+
+RESUMED, BOUNDED (München's review, 2026-12-26, before its first deploy):
+each part's places are a file of their own under `parts/`, moved into place
+when the part is read, so a stopped build loses the parts being read and no
+other; and no process of the build may hold more than `DATA_LIMIT`, by the
+kernel (RLIMIT_DATA, which the pool's children inherit): past it the build
+fails, said once — it never brings the container to its memory cap.
 """
 from __future__ import annotations
 
@@ -22,6 +29,7 @@ import json
 import os
 import shutil
 import sqlite3
+import time
 from pathlib import Path
 from typing import Any
 
@@ -31,8 +39,10 @@ KIND = "place-index"
 #: moves when what a place holds changes: every index is built again
 VERSION = 1
 FILE = "places.sqlite"
-#: frames decoded at once: wikidata's are up to ~173 MB each
-READERS = 4
+#: parts read at once: wikidata's frames are up to ~173 MB each, and one is held whole
+READERS = 3
+#: what each process of a build may allocate: READERS and the one that writes
+DATA_LIMIT = 1 << 30
 _SCHEMA = """
 CREATE TABLE places (id INTEGER PRIMARY KEY, key TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,
                      links INTEGER NOT NULL, names TEXT NOT NULL, inside TEXT NOT NULL);
@@ -74,7 +84,8 @@ def held(shard_tree: Path) -> Path | None:
     return p if p.is_file() else None
 
 
-def _answers(shard_tree: Path, key: str) -> None:
+def answers(shard_tree: Path, key: str) -> None:
+    """From now on the index `key` answers for this collection."""
     now = _pointer(shard_tree)
     if held(shard_tree) != now.parent / key / FILE:
         tmp = now.with_name(f".{now.name}.{os.getpid()}")
@@ -82,74 +93,107 @@ def _answers(shard_tree: Path, key: str) -> None:
         os.replace(tmp, now)
 
 
-def index_part(path: str, plugin: str) -> list[tuple]:
-    """A task of `build`: the places of one part."""
-    from app.engines import collections as collections_mod
+def index_part(path: str, plugin: str, out: str) -> int:
+    """A task of `build`: the places of one part, a JSON line each, in the
+    file `out`, which is there once it is whole. Gives this process's peak
+    memory in bytes (0 where the kernel does not say)."""
+    from app.engines import collections as collections_mod, pool_progress
     from app.pack import records as pack_records
     source = collections_mod.PLUGIN_REGISTRY[plugin]
     mark: bytes = source.PLACE_MARK
-    p, out = Path(path), []
+    p, dest = Path(path), Path(out)
+    tmp = dest.with_name(f"{dest.name}.{os.getpid()}.tmp")
     index = pack_records.read_index(p)
-    for f in range(len(index.frames)):
-        for raw in pack_records.read_frame(p, index, f):
-            if mark not in raw:                  # nine records in ten: never decoded
-                continue
-            r = json.loads(raw)
-            got = source.index_place(r.get("extra") or {})
-            if got is not None:
-                key, lat, lon, links, names, inside = got
-                out.append((key, lat, lon, links, json.dumps(names, ensure_ascii=False), json.dumps(inside)))
-    return out
+    with open(tmp, "w", encoding="utf-8") as f:
+        for k in range(len(index.frames)):
+            for raw in pack_records.read_frame(p, index, k):
+                if mark not in raw:              # nine records in ten: never decoded
+                    continue
+                got = source.index_place(json.loads(raw).get("extra") or {})
+                if got is not None:
+                    f.write(json.dumps(got, ensure_ascii=False) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, dest)
+    return pool_progress.peak_of_pid(os.getpid()) or 0
 
 
-def build(parts: list[str], plugin: str, dest: Path, *, stop=None) -> dict[str, Any]:
-    """The index of these parts at `dest`, if it is not there yet: a part a
-    task on the parse pool, written in one file that is moved into place
+def _places(path: Path):
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            key, lat, lon, links, names, inside = json.loads(line)
+            yield key, lat, lon, links, json.dumps(names, ensure_ascii=False), json.dumps(inside)
+
+
+def build(parts: list[tuple[str, str]], plugin: str, dest: Path, *, stop=None) -> dict[str, Any]:
+    """The index of these parts, `(content address, file)` each, at `dest`, if
+    it is not there yet: a part a task on the parse pool, those a stopped
+    build read not read again; then one file of them all, moved into place
     whole. `stop()`, asked between parts, ends it with nothing published."""
-    from app.engines import parallel
+    from app.engines import parallel, pool_progress
     dest = Path(dest)
     if (dest / FILE).is_file():
         return {"skipped": "built", "place": str(dest)}
-    tasks = [(p, plugin) for p in parts]
+    t0 = time.monotonic()
     with derived.building(dest):
         if (dest / FILE).is_file():
             return {"skipped": "built", "place": str(dest)}
-        dest.mkdir(parents=True, exist_ok=True)
+        read = dest / "parts"
+        read.mkdir(parents=True, exist_ok=True)
+        files = {read / hashlib.blake2b(root.encode(), digest_size=16).hexdigest(): p for root, p in sorted(parts)}
+        todo = [(p, plugin, str(f)) for f, p in files.items() if not f.is_file()]
+        peak = 0
+        results = parallel.each_part_unordered(index_part, todo, limit=READERS)
+        for i, (_k, got) in enumerate(results, 1):
+            peak = max(peak, got)
+            if i < len(todo) and stop is not None and stop():
+                results.close()
+                return {"stopped": f"with {i} of {len(todo)} part(s) left read", "place": str(dest)}
         tmp = dest / f"{FILE}.tmp"
         tmp.unlink(missing_ok=True)              # a stopped build's
         con = sqlite3.connect(tmp)
         try:
-            con.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;" + _SCHEMA)
+            con.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-262144;" + _SCHEMA)
             n = 0
-            results = parallel.each_part(index_part, tasks, limit=READERS)
-            for i, rows in enumerate(results):
+            for f in files:
                 if stop is not None and stop():
-                    results.close()
-                    return {"stopped": f"after {i} of {len(tasks)} part(s)", "place": str(dest)}
-                con.executemany("INSERT INTO places VALUES (?,?,?,?,?,?,?)", ((n + k, *r) for k, r in enumerate(rows, 1)))
-                con.executemany("INSERT INTO around VALUES (?,?,?,?,?)",
-                                ((n + k, r[1], r[1], r[2], r[2]) for k, r in enumerate(rows, 1)))
-                n += len(rows)
+                    return {"stopped": "every part read, the index not written", "place": str(dest)}
+                for n, r in enumerate(_places(f), n + 1):
+                    con.execute("INSERT INTO places VALUES (?,?,?,?,?,?,?)", (n, *r))
+                    con.execute("INSERT INTO around VALUES (?,?,?,?,?)", (n, r[1], r[1], r[2], r[2]))
             con.execute("CREATE INDEX places_key ON places(key)")
             con.commit()
         finally:
             con.close()
         with open(tmp, "rb") as f:
             os.fsync(f.fileno())
+        out = {"places": n, "parts": len(files), "read_now": len(todo), "seconds": round(time.monotonic() - t0),
+               "bytes": tmp.stat().st_size, "peak_mib": max(peak, pool_progress.peak_of_pid(os.getpid()) or 0) >> 20}
+        (dest / "built.json").write_text(json.dumps(out), encoding="utf-8")
         os.replace(tmp, dest / FILE)
-    return {"places": n, "parts": len(tasks), "place": str(dest)}
+        shutil.rmtree(read, ignore_errors=True)
+    return {**out, "place": str(dest)}
 
 
-def _build_child(parts: list[str], plugin: str, dest: str) -> None:
+def bounded() -> None:
+    """This process and those it starts: `DATA_LIMIT` each."""
+    import resource
+    hard = resource.getrlimit(resource.RLIMIT_DATA)[1]
+    want = DATA_LIMIT if hard == resource.RLIM_INFINITY else min(DATA_LIMIT, hard)
+    resource.setrlimit(resource.RLIMIT_DATA, (want, hard))
+
+
+def _build_child(parts: list[tuple[str, str]], plugin: str, dest: str) -> None:
     """`build_isolated`'s process: the parent watched (a worker gone ends it),
     into the place the PARENT resolved."""
     from app.engines import parallel
+    bounded()
     parallel.name_process(parallel.PLACES_COMM)
     parallel.watch_parent()
     build(parts, plugin, Path(dest))
 
 
-def build_isolated(parts: list[str], plugin: str, dest: Path, *, stop=None, poll_s: float = 1.0) -> dict[str, Any]:
+def build_isolated(parts: list[tuple[str, str]], plugin: str, dest: Path, *, stop=None, poll_s: float = 1.0) -> dict[str, Any]:
     """`build` in a PROCESS OF ITS OWN, as a claim index's
     (`claim_index.build_isolated`, whose reasons are these): its memory lives
     and dies with it, and `stop()` ends it within a second."""
@@ -165,23 +209,33 @@ def build_isolated(parts: list[str], plugin: str, dest: Path, *, stop=None, poll
             return {"stopped": "the worker stopped during the build", "place": str(dest)}
     if p.exitcode != 0 or not (dest / FILE).is_file():
         raise RuntimeError(f"the build's process exited {p.exitcode} and wrote no index")
-    return {"built": True, "place": str(dest)}
+    try:
+        return {**json.loads((dest / "built.json").read_text(encoding="utf-8")), "place": str(dest)}
+    except (OSError, ValueError):                # what it cost is lost, not the index
+        return {"place": str(dest)}
 
 
 def maintain(root: Path, snapshot_of, *, stop=None, log=print, failed: dict[str, str] | None = None,
-             isolated: bool = False) -> list[dict[str, Any]]:
+             isolated: bool = False, building: bool = True) -> list[dict[str, Any]]:
     """The place index of every collection held under `root` that says where
     its records are, where its current snapshot (`snapshot_of(shard tree)`)
     has none; then the indexes no collection names are removed. Idempotent,
     one at a time, `stop()` asked between parts; a failed build is said once
     and left until the snapshot changes; under the collection's write lock,
     and left to the next pass where another writer has it (as
-    `claim_index.maintain`)."""
+    `claim_index.maintain`). `building=False` builds none: those that are
+    there are still taken into use, and the old ones removed."""
     from app.engines import collections as collections_mod
     from app.hold import claim_index, collection as col
     failed = {} if failed is None else failed
     out: list[dict[str, Any]] = []
     named: dict[Path, set[str]] = {}
+    # EVERY COLLECTION HELD keeps the index it answers from, a shelved one too,
+    # which `load_all` does not give: found again, it needs no new pass
+    for folder in Path(root).iterdir() if Path(root).is_dir() else ():
+        tree = folder / col.SHARD_DIR
+        if (used := held(tree)) is not None:
+            named.setdefault(base(tree), set()).update((used.parent.name, _pointer(tree).name))
     whole = True                                 # every collection's index is its current snapshot's
     for c in collections_mod.load_all():
         if stop is not None and stop():
@@ -199,12 +253,12 @@ def maintain(root: Path, snapshot_of, *, stop=None, log=print, failed: dict[str,
         dest = base(tree) / key_of(snap)
         named.setdefault(dest.parent, set()).update((dest.name, _pointer(tree).name))
         if (dest / FILE).is_file():              # built, or a sister's: the same records
-            _answers(tree, dest.name)
+            answers(tree, dest.name)
             continue
         whole = False
-        if str(dest) in failed:
+        if not building or str(dest) in failed:
             continue
-        parts = [str(tree / s.path) for s in snap.shards if (tree / s.path).is_file()]
+        parts = [(str(s.root), str(tree / s.path)) for s in snap.shards if (tree / s.path).is_file()]
         if len(parts) < len(snap.shards):        # still coming: an index of half of it would be kept as whole
             continue
         try:
@@ -219,8 +273,10 @@ def maintain(root: Path, snapshot_of, *, stop=None, log=print, failed: dict[str,
             continue
         if "stopped" in got:
             return out
-        _answers(tree, dest.name)
-        log(f"[places] {c.name}: place index of {snap.snapshot_id} built: a position is answered with what is around it")
+        answers(tree, dest.name)
+        log(f"[places] {c.name}: place index of {snap.snapshot_id} built "
+            f"({got.get('places')} places in {got.get('seconds')} s, {(got.get('bytes') or 0) >> 20} MiB, {got.get('peak_mib')} MiB at most in one process): "
+            f"a position is answered with what is around it")
         out.append({"collection": c.name, **got})
     if whole:
         for parent, names in named.items():

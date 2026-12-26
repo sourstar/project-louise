@@ -90,7 +90,9 @@ const [dir, gui] = process.argv.slice(2);
   check(await until(() => !/12 pending/.test(document.getElementById('grow_result').textContent)), 'a plan of another choice is not shown for this one');
   await press('[data-grow-group=hold]', 'DE'); await press('[role=dialog]', 'Preview'); await until(() => /12 pending/.test(document.getElementById('grow_result').textContent));
   await press('[role=dialog]', 'Confirm and run');
-  check(await closed() && JSON.stringify(sent('/api/hold/collection/grow/run')) === '[{"collection":"gutenberg","profile":"en,it","extras":["epub"]}]', 'and run', sent('/api/hold/collection/grow/run'));
+  await closed();   // the box closes as the request leaves: its arrival is waited for
+  for (const t0 = Date.now(); !sent('/api/hold/collection/grow/run').length && Date.now() - t0 < 6000;) await new Promise(r => setTimeout(r, 25));
+  check(JSON.stringify(sent('/api/hold/collection/grow/run')) === '[{"collection":"gutenberg","profile":"en,it","extras":["epub"]}]', 'and run', sent('/api/hold/collection/grow/run'));
   // which held languages are embedded
   await press(G, 'grow profile'); await open(); let n = sent(FILE).length;
   await press('[data-grow-group=embed]', 'English'); await press('[role=dialog]', 'Save the embedded');

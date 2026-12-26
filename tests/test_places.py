@@ -3,6 +3,9 @@ docs/notes/client-interfaces.md §9)."""
 from __future__ import annotations
 
 import sqlite3
+import subprocess
+import sys
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -106,6 +109,21 @@ def test_sisters_have_one_index_and_a_new_snapshot_s_takes_the_old_one_s_place(m
     assert place_index.held(a) == place_index.held(b) != old and not old.exists()
 
 
+def test_switched_off_none_is_built_and_a_shelved_collection_keeps_its_own(monkeypatch, tmp_path):
+    from app.store import platform_config
+    assert platform_config.PlatformConfig().build_place_index is False
+    root, snaps, cs = held(monkeypatch, tmp_path, "wikidata", "wikidata-old")
+    a, b = snaps
+    assert place_index.maintain(root, snaps.get, building=False) == [] and place_index.held(a) is None
+    place_index.maintain(root, snaps.get, log=lambda m: None)
+    kept = place_index.held(b)
+    # one is shelved (load_all gives it no more), the other goes on to a new snapshot
+    _, new, _ = held(monkeypatch, tmp_path, "wikidata", root="r2")
+    for _ in range(2):
+        place_index.maintain(root, new.get, log=lambda m: None)
+    assert place_index.held(a) != kept and place_index.held(b) == kept and kept.is_file()
+
+
 def test_a_failed_build_is_said_once_and_a_part_still_coming_waited_for(monkeypatch, tmp_path):
     root, snaps, _ = held(monkeypatch, tmp_path, "wikidata")
     (tree, snap), said, failed = next(iter(snaps.items())), [], {}
@@ -122,6 +140,44 @@ def test_a_failed_build_is_said_once_and_a_part_still_coming_waited_for(monkeypa
     assert got and place_index.held(tree) is not None, "in a process of its own"
 
 
+def test_a_stopped_build_reads_no_part_twice(monkeypatch, tmp_path):
+    parts = [(f"r{i}", _part(tmp_path / f"{i}.jsonl.zst", [e])) for i, e in enumerate(MUNICH[1:5])]
+    read, real = [], place_index.index_part
+    monkeypatch.setattr(place_index, "index_part", lambda *a: read.append(a[0]) or real(*a))
+    dest = tmp_path / "index"
+    got = place_index.build(parts, "wikidata", dest, stop=iter([False, True]).__next__)
+    assert "stopped" in got and len(read) == 2 and not (dest / place_index.FILE).exists()
+    got = place_index.build(parts, "wikidata", dest)
+    assert len(read) == len(set(read)) == 4 and (got["places"], got["parts"], got["read_now"]) == (4, 4, 2)
+    assert got["peak_mib"] > 0 and not (dest / "parts").exists()
+    # the same bytes as one that was never stopped
+    place_index.build(parts, "wikidata", tmp_path / "whole")
+    assert (dest / place_index.FILE).read_bytes() == (tmp_path / "whole" / place_index.FILE).read_bytes()
+
+
+def test_the_index_the_tool_builds_is_the_one_the_worker_finds(monkeypatch, tmp_path, capsys):
+    from app.share import seeder
+    from tools.measure import place_index_build
+    root, snaps, _ = held(monkeypatch, tmp_path, "wikidata")
+    monkeypatch.setattr(seeder, "cached_snapshot", snaps.get)
+    assert place_index_build.main("wikidata") == 0 and '"places": 4' in capsys.readouterr().out
+    monkeypatch.setattr(place_index, "build", lambda *a, **kw: pytest.fail("built again"))
+    assert place_index.held(next(iter(snaps))) is not None, "it answers with no worker"
+    place_index.maintain(root, snaps.get, log=lambda m: None)
+    assert place_index_build.main("nothing") == 1
+
+
+def test_no_process_of_a_build_goes_past_its_bound():
+    """The kernel's own limit, inherited by the pool's children: a MemoryError
+    that fails the build, never the container's memory cap."""
+    code = ("import subprocess, sys; from app.hold import place_index as p; p.DATA_LIMIT = 300 << 20; p.bounded()\n"
+            "child = 'try:\\n bytearray(400 << 20)\\nexcept MemoryError: print(\"refused\")'\n"
+            "print(subprocess.run([sys.executable, '-c', child], capture_output=True, text=True).stdout)")
+    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert run.stdout.strip() == "refused", run.stderr
+    assert (place_index.READERS + 1) * place_index.DATA_LIMIT <= 4 << 30
+
+
 def test_the_look_is_the_r_tree_s_and_the_key_s(monkeypatch, tmp_path):
     munich(monkeypatch, tmp_path)
     p = place_index.held(tmp_path)
@@ -136,16 +192,16 @@ def test_the_look_is_the_r_tree_s_and_the_key_s(monkeypatch, tmp_path):
 
 def test_what_is_around_is_named_measured_and_sided(monkeypatch, tmp_path):
     munich(monkeypatch, tmp_path)
-    got = places.around(48.1373, 11.5755, heading=0, accuracy=5, lang="de-DE")
+    got = places.around(tmp_path, 48.1373, 11.5755, heading=0, accuracy=5, lang="de-DE")
     assert [(p["key"], p["name"], p["side"]) for p in got["places"]] == [
         ("wikidata:Q3", "Marienplatz", None), ("wikidata:Q4", "Frauenkirche", "to the left")]
     assert got["places"][1]["distance_m"] == 230 and got["inside"] == ["Altstadt", "München"]
     assert got["said"] == ("I am in Altstadt, München. Around me, the nearest and best known first: Marienplatz (0 m); "
                            "Frauenkirche (230 m, to the left).")
-    assert places.around(48.1373, 11.5755, heading=300)["places"][1]["side"] == "ahead"
-    assert places.around(48.1373, 11.5755, heading=300, accuracy=400)["places"][1]["side"] is None
-    assert places.around(48.1373, 11.5755)["places"][1]["name"] == "Munich Frauenkirche"
-    assert "30 km" in places.around(0, 0)["why"]
+    assert places.around(tmp_path, 48.1373, 11.5755, heading=300)["places"][1]["side"] == "ahead"
+    assert places.around(tmp_path, 48.1373, 11.5755, heading=300, accuracy=400)["places"][1]["side"] is None
+    assert places.around(tmp_path, 48.1373, 11.5755)["places"][1]["name"] == "Munich Frauenkirche"
+    assert "30 km" in places.around(tmp_path, 0, 0)["why"]
 
 
 @pytest.mark.parametrize("lat, lon, lat2, lon2, d, b", [
@@ -163,3 +219,27 @@ def test_the_route(client, monkeypatch, tmp_path):  # noqa: F811
     munich(monkeypatch, tmp_path)
     assert client.post("/api/ask/places", json=at, headers=h).json()["inside"] == ["Altstadt", "München"]
     assert client.post("/api/ask/places", json={**at, "latitude": 91}, headers=h).status_code == 422
+
+
+def test_the_worker_builds_one_only_where_the_file_says_so(monkeypatch, tmp_path):
+    """The keeper thread itself, one round: the switch is read at each."""
+    from app.engines import collections
+    from app.hold import annotations_stream, cascade_keeper, claim_index
+    from app.node import worker_maintain, worker_shared
+    from app.store import platform_config
+    monkeypatch.setattr(platform_config, "platform_path", lambda: tmp_path / "platform.toml")
+    for mod, name in ((annotations_stream, "sweep"), (cascade_keeper, "keep_round"), (claim_index, "maintain")):
+        monkeypatch.setattr(mod, name, lambda *a, **kw: None)
+    monkeypatch.setattr(collections, "louise_root", lambda: tmp_path)
+    monkeypatch.setattr(worker_maintain, "_maintenance_allowed", lambda: True)
+    monkeypatch.setattr(worker_shared, "_lower_own_priority", lambda n: None)
+    asked = []
+    for text in ("", "[node]\nbuild_place_index = true\n"):
+        (tmp_path / "platform.toml").write_text(text, encoding="utf-8")
+        monkeypatch.setattr(worker_shared, "_stop", stop := threading.Event())
+        monkeypatch.setattr(place_index, "maintain", lambda *a, **kw: (asked.append(kw["building"]), stop.set()))
+        worker_maintain._claim_index_keeper()
+    assert asked == [False, True]
+    (tmp_path / "platform.toml").write_text('[node]\nbuild_place_index = "yes"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="true or false"):
+        platform_config.load()
