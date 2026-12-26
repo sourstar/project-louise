@@ -299,8 +299,31 @@ and the compass value".
     the right" in a question too.
   - **NOT MEASURED, NOT TRIED on a phone:** the time from a place to its first
     word, how often the sources speak of one, the locked screen, the battery.
+- **Android Auto, first step** (operator, 2026-12-26: "start Android Auto while
+  we wait"; `phone/modules/car/`). The guide is shown in the car as a MEDIA app:
+  the place told of, play, pause, next, "More of this"; "play … on Louise" is a
+  question.
+  - **Why media.** Google admits a few kinds of app
+    ([list](https://developer.android.com/training/cars)). Media is drawn by the
+    car itself; navigation and point of interest need the Car App Library, whose
+    apps a car does not take from outside a trusted source
+    ([testing](https://developer.android.com/training/cars/testing)). Con: no map
+    and no list of places on the car's screen, and the buttons are the car's.
+  - **How.** Media3's `MediaLibraryService`, the version expo-audio brings, and
+    a player that makes no sound (`GuidePlayer.kt`): the app reads aloud as
+    before; the car says what it does and steers it. One guide, `src/guide.ts`.
+  - **Who may connect:** Android Auto, the system, the app itself. What it shows
+    says where the reader is.
+  - **The guide starts on the phone.** Android gives a position to a service
+    begun by an app in front. Play with no guide on says "Open Louise on the
+    phone and tap Guide me". Con: one touch before driving.
+  - **For the test APK** Android Auto must be told to take apps from unknown
+    sources (its developer settings).
+  - **NOT TRIED in a car.** Its rules are tested beside it (`CarTest.kt`,
+    `gradlew :car:testDebugUnitTest`), not Android Auto's own screen.
 - **Not there yet:** the guide's listeners (who is in the car, what each was
-  told, their consent), the microphone with the screen locked, Android Auto, models on the phone, the other pages.
+  told, their consent), the microphone with the screen locked, the car's
+  own microphone but through the assistant, a map in the car, models on the phone, the other pages.
 - **Packages:** Expo's own modules (audio, file system, location, secure store,
   task manager, build properties), safe-area-context, and the web interface's react-markdown
   with its two plugins. Exact versions, checksums in the lockfile.

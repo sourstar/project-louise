@@ -16,7 +16,7 @@ export interface Memory { of(key: string): { level: Level; at: number } | null; 
 /** `nothing`: no source speaks of it. `stopped`: before a word was told. */
 export type Did = 'told' | 'nothing' | 'stopped' | 'failed';
 export interface Tale { question: string; title: string; names: string[] }
-export interface Guided { on: boolean; says: string; place: Near | null }
+export interface Guided { on: boolean; held: boolean; says: string; place: Near | null }
 interface Does {
   around(p: NonNullable<ReturnType<typeof told>>, stop: AbortSignal): Promise<Around>;
   tell(tale: Tale): Promise<Did>;
@@ -56,7 +56,7 @@ export function tale(place: Near, inside: string[], level: Level): Tale {
 }
 
 export class Guide {
-  readonly shown = new Store<Guided>({ on: false, says: '', place: null });
+  readonly shown = new Store<Guided>({ on: false, held: false, says: '', place: null });
   private readonly does: Does;
   private readonly now: () => number;
   private asking: { stop: AbortController; since: number } | null = null;
@@ -73,17 +73,24 @@ export class Guide {
     this.asking?.stop.abort();
     this.asking = null; this.quiet = 0; this.wait = 0; this.more = false; this.last = null; this.silent.clear();
     if (!on && this.telling) this.does.stop();
-    this.shown.set({ on, place: null, says: on ? 'Waiting for your position…' : '' });
+    this.shown.set({ on, held: false, place: null, says: on ? 'Waiting for your position…' : '' });
+  }
+
+  /** On hold it is silent and asks for nothing; let go, it takes the next place at once. */
+  hold(held: boolean): void {
+    if (!this.shown.get().on || held === this.shown.get().held) return;
+    this.shown.set({ held });
+    if (held) this.does.stop(); else { this.quiet = -PAUSE; this.wait = 0; }
   }
 
   /** On to the next place now. */
-  skip(): void { const p = this.shown.get().place; if (p) this.silent.add(p.key); this.does.stop(); this.quiet = -PAUSE; this.wait = 0; }
+  skip(): void { const p = this.shown.get().place; if (p) this.silent.add(p.key); this.shown.set({ held: false }); this.does.stop(); this.quiet = -PAUSE; this.wait = 0; }
 
   /** More of the place told of last, now. */
-  further(): void { if (this.last) { this.does.stop(); this.quiet = -PAUSE; this.more = true; } }
+  further(): void { if (this.last) { this.shown.set({ held: false }); this.does.stop(); this.quiet = -PAUSE; this.more = true; } }
 
   at(position: Position, heading: Heading | null): void {
-    if (!this.shown.get().on) return;
+    if (!this.shown.get().on || this.shown.get().held) return;
     const now = this.now();
     if (this.asking) { if (now - this.asking.since > ASK_LONG) this.asking.stop.abort(); return; }
     if (this.telling) { if (now - this.telling > TELL_LONG) this.does.stop(); return; }
@@ -102,7 +109,7 @@ export class Guide {
       const got = await this.does.around(where, asking.stop.signal);
       if (this.asking !== asking) return;
       this.asking = null;
-      if (this.does.busy()) return;               // the reader spoke meanwhile
+      if (this.does.busy() || this.shown.get().held) return;     // the reader spoke, or held it, meanwhile
       const n = next(got.places, speed, this.does.memory, this.now(), this.silent);
       if (n) await this.tell(n.place, got.inside, n.level);
       else this.shown.set({ says: got.why ?? 'Nothing new to tell of right here.', place: null });

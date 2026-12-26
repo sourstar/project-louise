@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Android Auto shows an app that says it is one of its kinds: a media app is what a guide heard in the car is -->
+    <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
+    <meta-data android:name="androidx.car.app.TintableAttributionIcon" android:resource="@drawable/louise_car" />
+    <!-- exported: the car's app is another one. Who may connect is asked in CarService.Library -->
+    <service android:name=".CarService" android:exported="true">
+      <intent-filter>
+        <action android:name="androidx.media3.session.MediaLibraryService" />
+        <action android:name="android.media.browse.MediaBrowserService" />
+      </intent-filter>
+    </service>
+  </application>
+</manifest>

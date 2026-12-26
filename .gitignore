@@ -45,5 +45,6 @@ node_modules/
 /phone/node_modules/
 /phone/dist/
 /phone/android/
+/phone/modules/*/android/build/
 /phone/.expo/
 /phone/expo-env.d.ts

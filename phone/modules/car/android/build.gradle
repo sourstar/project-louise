@@ -1,0 +1,24 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'org.louise.car'
+version = '1.0.0'
+
+android {
+  namespace "org.louise.car"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+  testOptions { unitTests { includeAndroidResources = true } }
+}
+
+dependencies {
+  // the version expo-audio brings: one Media3 in the app
+  implementation "androidx.media3:media3-session:1.9.1"
+  implementation "androidx.media3:media3-common:1.9.1"
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation "org.robolectric:robolectric:4.16"
+}

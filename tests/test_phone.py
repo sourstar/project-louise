@@ -69,6 +69,27 @@ def test_the_place_goes_to_the_node_alone_and_only_while_asked():
     assert not any("BACKGROUND" in p for p in android["permissions"]) and android["allowBackup"] is False
 
 
+def test_what_the_car_shows_goes_to_the_car_alone():
+    """The service is open to other apps, as Android Auto needs, and shows where
+    the reader is: who connects is asked, nothing is logged or sent, and one
+    Media3 is in the app. Its behaviour is tested beside it (gradle, CarTest)."""
+    car = PHONE / "modules/car/android"
+    kotlin = {f.name: f.read_text(encoding="utf-8") for f in (car / "src/main").rglob("*.kt")}
+    assert set(kotlin) == {"Car.kt", "CarModule.kt", "CarService.kt", "GuidePlayer.kt"}
+    assert "if (!allowed(controller.packageName, controller.isTrusted)) MediaSession.ConnectionResult.reject()" in kotlin["CarService.kt"]
+    for name, text in kotlin.items():
+        assert not re.search(r"\bLog\.|println|java\.net|okhttp|https?://", text), name
+    # what may be pressed there is what the app hears
+    said = set(re.findall(r'(?:Car\.press|pressed)\((?:if \(playWhenReady\) )?"(\w+)"', kotlin["CarService.kt"] + kotlin["GuidePlayer.kt"])) | {"hold"}
+    typed = re.search(r"command: ([^;]+);", (PHONE / "src/car.ts").read_text(encoding="utf-8")).group(1)
+    assert said == set(re.findall(r"'(\w+)'", typed)) == {"go", "hold", "next", "more", "ask"}
+    ours = set(re.findall(r"androidx\.media3:[\w-]+:([\d.]+)", (car / "build.gradle").read_text(encoding="utf-8")))
+    assert len(ours) == 1
+    theirs = PHONE / "node_modules/expo-audio/android/build.gradle"
+    if theirs.is_file():
+        assert f'androidxMedia3Version = "{ours.pop()}"' in theirs.read_text(encoding="utf-8")
+
+
 def test_the_packages_are_exact_and_from_the_registry():
     package = json.loads((PHONE / "package.json").read_text(encoding="utf-8"))
     for name, version in {**package["dependencies"], **package["devDependencies"]}.items():

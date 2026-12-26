@@ -149,6 +149,10 @@ test('the guide goes on by the positions alone, waits for the reader, and stops'
   around = async () => ({ places: [near('d'), near('e')], inside: [] }); hold = () => {}; await at(40_000); assert.equal(names(), 'abbcd');
   g.skip(); for (let i = 0; i < 9; i++) await null;
   await at(100); assert.equal(names(), 'abbcde'); assert.equal(m.of('d'), null);
-  const s = stops; g.set(false); assert.equal(stops, s + 1); assert.deepEqual(g.shown.get(), { on: false, says: '', place: null });
-  await at(60_000); assert.equal(names(), 'abbcde');
+  // on hold nothing is asked nor told; let go, it goes on at once
+  const h = stops; did = 'told'; around = async () => ({ places: [near('f'), near('g')], inside: [] });
+  g.hold(true); assert.equal(stops, h + 1); hold = null; await at(60_000); await at(60_000); assert.equal(names(), 'abbcde');
+  g.hold(false); await at(100); assert.equal(names(), 'abbcdef'); g.hold(false); assert.equal(stops, h + 1);
+  const s = stops; g.set(false); assert.equal(stops, s); assert.deepEqual(g.shown.get(), { on: false, held: false, says: '', place: null });
+  await at(60_000); g.hold(true); assert.equal(g.shown.get().held, false); assert.equal(names(), 'abbcdef');
 });

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { Hit, Options } from '../../gui/src/types';
+import { car } from './car.ts';
 import { Guide } from './guide.ts';
 import { GuidePanel } from './GuidePanel.tsx';
 import { S } from './look.ts';
@@ -88,6 +89,21 @@ export function AskScreen({ node, title, leave }: { node: Node; title: string; l
   }), [node, session, reading, memory]);
   guide.current = guiding;
   useEffect(() => () => guiding.set(false), [guiding]);
+  useEffect(() => {
+    const show = () => {
+      const g = guiding.shown.get(), q = session.shown.get();
+      if (g.on) car.show(g.held ? 'held' : 'telling', g.place?.name ?? 'Your guide', g.held ? 'On hold' : g.says || (g.place ? q.question.split(' · ').slice(1).join(' · ') : ''));
+      else car.show('off', '', '');
+    };
+    show();
+    const gone = [guiding.shown.watch(show), session.shown.watch(show), car.pressed(p => {
+      if (p.command === 'ask') void session.ask(p.question, { spoken: true });
+      else if (p.command === 'next') guiding.skip();
+      else if (p.command === 'more') guiding.further();
+      else guiding.hold(p.command === 'hold');
+    })];
+    return () => { gone.forEach(f => f()); car.show('off', '', ''); };
+  }, [guiding, session]);
   const says = mic === 'connecting' ? 'The microphone is connecting (a car takes a few seconds)…' : mic === 'recording' ? 'Listening: speak now.' : writing ? 'Writing down what you said…' : PHASE[s.phase];
 
   return (

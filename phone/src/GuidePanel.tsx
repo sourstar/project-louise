@@ -18,12 +18,14 @@ export function GuidePanel({ guide, told, start, stop }: { guide: Guide; told: T
     <Panel title="Your guide">
       {!!g.place && <Text style={S.text}>{g.place.name}</Text>}
       {!!g.says && <View accessibilityLiveRegion="polite"><Note>{g.says}</Note></View>}
+      {g.held && <Note>On hold.</Note>}
       <View style={S.row}>
+        <Button says={g.held ? 'Go on' : 'Pause'} press={() => guide.hold(!g.held)} />
         <Button says="More" label="Tell me more of this place" disabled={!g.place} press={() => guide.further()} />
         <Button says="Next" label="On to the next place" press={() => guide.skip()} />
         <Button says="End the guide" press={stop} />
       </View>
-      <Note>It tells of the places around you as you move, with the screen locked too: Android shows a notification while it follows you. Ask at any time; it goes on afterwards. Where you are goes to your node, and nobody else.</Note>
+      <Note>It tells of the places around you as you move, with the screen locked too: Android shows a notification while it follows you. Ask at any time; it goes on afterwards. In the car, Android Auto shows it among the media apps. Where you are goes to your node, and nobody else.</Note>
     </Panel>
   );
 }
