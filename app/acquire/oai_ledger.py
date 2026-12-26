@@ -105,7 +105,7 @@ class Ledger:
         with self._open() as con:
             known = {r[0] for r in con.execute("SELECT path FROM files")}
         out = []
-        for p in sorted((self.corpus / ROOT).glob("*/*/**/*.xml.gz")):
+        for p in sorted((self.corpus / ROOT).glob("*/*/**/*.xml.zst")):
             rel = p.relative_to(self.corpus).as_posix()
             if rel not in known:
                 parts = rel.split("/")

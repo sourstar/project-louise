@@ -1,7 +1,6 @@
 """The OAI-PMH harvest (app/acquire/oai_pmh.py) and Internet Culturale's spec,
 through the engine, against a repository served locally that answers as ICCU's
 does (its real answers read 2026-12-26): the same token, page, count, errors."""
-import gzip
 import hashlib
 import json
 import threading
@@ -169,8 +168,8 @@ def _done(coll, n: int = -1) -> dict | None:
 def _held(coll, prefix: str) -> set[str]:
     """The identifiers in the files themselves, not in the ledger."""
     out = set()
-    for p in (coll.corpus_dir / "oai").glob(f"*/{prefix}/**/*.xml.gz"):
-        raw = gzip.decompress(p.read_bytes())
+    for p in (coll.corpus_dir / "oai").glob(f"*/{prefix}/**/*.xml.zst"):
+        raw = oai_pmh.unpacked(p)
         verb = "GetRecord" if "/record/" in p.as_posix() else "ListRecords"
         out |= {h.identifier for h in oai_pmh.read_answer(raw, verb).heads}
     return out
@@ -196,7 +195,7 @@ def test_a_page_is_the_origins_bytes(serve, tmp_path):
     repo, url = serve(7)
     coll = _collection(tmp_path)
     _pass(coll, _spec(repo, url))
-    page = gzip.decompress((_runs(coll)[0] / "mag" / "00000005.xml.gz").read_bytes())
+    page = oai_pmh.unpacked((_runs(coll)[0] / "mag" / "00000005.xml.zst"))
     assert page == repo.answer({"verb": "ListRecords",
                                 "resumptionToken": f"{WHOLE_FROM}!9999-12-31T23:59:59Z!.!5!mag"})
 
@@ -211,7 +210,7 @@ def test_a_stopped_pass_resumes_after_its_last_page(serve, tmp_path):
             stop.set()
     repo.before = before
     _pass(coll, spec, stop=stop)
-    held = sorted(p.name for p in _runs(coll)[0].glob("*/*.xml.gz"))
+    held = sorted(p.name for p in _runs(coll)[0].glob("*/*.xml.zst"))
     assert 0 < len(held) < 16 and _done(coll) is None
     assert not list(coll.corpus_dir.rglob("*.tmp"))
     repo.asked.clear()
@@ -244,7 +243,7 @@ def test_a_page_that_is_not_the_page_asked_is_not_landed(serve, tmp_path, spoil,
                         ).fetchone()["error"]
     con.close()
     assert (error is None) if why is None else (why in error), error
-    assert not (_runs(coll)[0] / "mag" / "00000005.xml.gz").exists() and _done(coll) is None
+    assert not (_runs(coll)[0] / "mag" / "00000005.xml.zst").exists() and _done(coll) is None
     assert got["fetched"] == 9, "the other pages landed"
 
 
@@ -315,8 +314,8 @@ def test_a_record_that_falls_between_two_pages_is_found_and_asked_by_name(serve,
     # each is asked by name, and no record a page brought is
     for p in FORMATS:
         named = {q["identifier"] for q in repo.asked if q["verb"] == "GetRecord" and q["metadataPrefix"] == p}
-        paged = {h.identifier for f in _runs(coll)[0].glob(f"{p}/*.xml.gz")
-                 for h in oai_pmh.read_answer(gzip.decompress(f.read_bytes()), "ListRecords").heads}
+        paged = {h.identifier for f in _runs(coll)[0].glob(f"{p}/*.xml.zst")
+                 for h in oai_pmh.read_answer(oai_pmh.unpacked(f), "ListRecords").heads}
         assert named == set(repo.records) - paged - {"oai:x:0001"}, p
         assert named or p != "mag"
     edited = [oai_pmh.Head("oai:x:0001", stamp(NOW))]
@@ -426,8 +425,8 @@ def test_a_lost_ledger_and_a_lost_manifest_cost_no_request(serve, tmp_path):
 
 def test_the_ledger_keeps_the_newest_version_whatever_the_order(tmp_path):
     led = Ledger(tmp_path)
-    led.record("mag", "oai/b/mag/1.xml.gz", [oai_pmh.Head("i", "2026-02-01T00:00:00Z")])
-    led.record("mag", "oai/a/mag/1.xml.gz", [oai_pmh.Head("i", "2025-02-01T00:00:00Z")])
+    led.record("mag", "oai/b/mag/1.xml.zst", [oai_pmh.Head("i", "2026-02-01T00:00:00Z")])
+    led.record("mag", "oai/a/mag/1.xml.zst", [oai_pmh.Head("i", "2025-02-01T00:00:00Z")])
     assert led.holds("mag", [oai_pmh.Head("i", "2026-02-01T00:00:00Z")])
     assert not led.holds("mag", [oai_pmh.Head("i", "2026-03-01T00:00:00Z")])
 
@@ -457,7 +456,7 @@ def test_a_record_is_fetched_again_by_its_name(serve, tmp_path):
     repo, url = serve(5)
     spec = _spec(repo, url)
     path, moved = spec.unit_fetcher.refetch(spec, "mag/oai:x:0002", tmp_path)
-    got = oai_pmh.read_answer(gzip.decompress(path.read_bytes()), "GetRecord")
+    got = oai_pmh.read_answer(oai_pmh.unpacked(path), "GetRecord")
     assert [h.identifier for h in got.heads] == ["oai:x:0002"] and moved > 0
 
 
@@ -475,7 +474,7 @@ def test_the_spec_is_registered_yellow_and_asks_both_formats():
 def test_the_demo_is_the_first_pages_of_each_format_and_no_completion():
     spec = INTERNETCULTURALE_SPEC
     run = "oai/20261226T080000Z"
-    files = [RemoteFile(rel_path=f"{run}/{p}/{o:08d}.xml.gz") for p in FORMATS for o in range(0, 1500, 100)]
+    files = [RemoteFile(rel_path=f"{run}/{p}/{o:08d}.xml.zst") for p in FORMATS for o in range(0, 1500, 100)]
     files.append(RemoteFile(rel_path=f"{run}/complete.json"))
     got = engine._apply_filters(files, spec.filters, spec.profiles["demo"])
     assert len(got) == 20 and all(f.rel_path.split("/")[3] < "00001000" for f in got)

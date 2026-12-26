@@ -14,9 +14,9 @@ OAI-PMH is what is asked over HTTPS.
 ON DISK, under the corpus:
 
     oai/<run>/run.json                     what the run asks: written first
-    oai/<run>/<prefix>/<offset>.xml.gz     one page, the origin's bytes, gzip
-    oai/<run>/<prefix>/tail/<at>/<offset>.xml.gz   what changed while it ran
-    oai/<run>/<prefix>/record/<digest>.xml.gz      a record no page brought
+    oai/<run>/<prefix>/<offset>.xml.zst     one page, the origin's bytes, zstd
+    oai/<run>/<prefix>/tail/<at>/<offset>.xml.zst   what changed while it ran
+    oai/<run>/<prefix>/record/<digest>.xml.zst      a record no page brought
     oai/<run>/complete.json                the run's completion, written last
     oai/ledger.sqlite                      which record is in which file
 
@@ -48,7 +48,6 @@ THE LEDGER is derived from the files: a page that is not in it is read again.
 from __future__ import annotations
 
 import contextvars
-import gzip
 import hashlib
 import json
 import os
@@ -63,6 +62,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 import httpx
+import pyarrow as pa
 
 from ..rage import origin_client
 from . import backoff, budget
@@ -74,6 +74,9 @@ _NS = "{http://www.openarchives.org/OAI/2.0/}"
 #: one answer's most bytes: the largest of 12 `mag` pages measured is 7 MB
 MAX_ANSWER_BYTES = 512 << 20
 TIMEOUT_S = 120.0
+#: the record shards' level. Measured 2026-12-26 on 24 pages: 5.1 % of a `mag`
+#: page at 161 MB/s, where gzip 6 gives 6.8 % at 152 and zstd 19 4.3 % at 3
+ZSTD_LEVEL = 9
 #: how long the last unit waits for the pages still in flight beside it, from
 #: the last one that landed
 IN_FLIGHT_S = 60.0
@@ -81,7 +84,7 @@ IN_FLIGHT_S = 60.0
 #: older than the moment its record could be seen
 OVERLAP = timedelta(days=1)
 _TIME = "%Y-%m-%dT%H:%M:%SZ"
-_PAGE = re.compile(rf"{ROOT}/(\d{{8}}T\d{{6}}Z)/([^/]+)/(\d{{8,}})\.xml\.gz")
+_PAGE = re.compile(rf"{ROOT}/(\d{{8}}T\d{{6}}Z)/([^/]+)/(\d{{8,}})\.xml\.zst")
 _MARK = re.compile(rf"{ROOT}/(\d{{8}}T\d{{6}}Z)/complete\.json")
 
 
@@ -161,8 +164,15 @@ def _land_json(path: Path, obj: dict[str, Any]) -> None:
 
 
 def _packed(raw: bytes) -> bytes:
-    # no time in the header: the same page gives the same file
-    return gzip.compress(raw, 6, mtime=0)
+    """One zstd frame, by pyarrow's codec as the figures' (app/hold/figures.py);
+    the same page gives the same file."""
+    return pa.Codec("zstd", compression_level=ZSTD_LEVEL).compress(raw, asbytes=True)
+
+
+def unpacked(path: Path) -> bytes:
+    """The origin's bytes in a harvested file."""
+    with pa.CompressedInputStream(pa.OSFile(str(path)), "zstd") as f:
+        return f.read()
 
 
 # ---- the harvest -----------------------------------------------------------------
@@ -338,7 +348,7 @@ class OaiHarvest:
     def _pages_of(self, run: dict[str, Any]) -> Iterator[str]:
         for p in self.prefixes:
             for off in range(0, run["totals"][p], self.page_size):
-                yield f"{ROOT}/{run['run']}/{p}/{off:08d}.xml.gz"
+                yield f"{ROOT}/{run['run']}/{p}/{off:08d}.xml.zst"
 
     def reports(self) -> list[str]:
         out, self._notes = self._notes, []
@@ -416,7 +426,7 @@ class OaiHarvest:
         ledger = Ledger(self.corpus)
         for rel, prefix, verb in ledger.unread():
             budget_stop()
-            raw = gzip.decompress((self.corpus / rel).read_bytes())
+            raw = unpacked(self.corpus / rel)
             ledger.record(prefix, rel, read_answer(raw, verb).heads)
         moved, walked = 0, False
         verified = self._last_verified()
@@ -468,7 +478,7 @@ class OaiHarvest:
             total, said = self._total(endpoint, p, since)
             begun = begun or said
             stamp = begun.replace("-", "").replace(":", "")
-            jobs += [(p, off, f"{ROOT}/{at.name}/{p}/tail/{stamp}/{off:08d}.xml.gz")
+            jobs += [(p, off, f"{ROOT}/{at.name}/{p}/tail/{stamp}/{off:08d}.xml.zst")
                      for off in range(0, total, self.page_size)]
         moved = self._each(lambda j: self._land_page(endpoint, j[0], j[1], since, j[2], news_only=True), jobs)
         run["caught_up_to"] = begun
@@ -511,7 +521,7 @@ class OaiHarvest:
                     if e.code not in ("idDoesNotExist", "cannotDisseminateFormat"):
                         raise
                     return 0                             # gone since, or not in this format: the count decides
-                rel = f"{ROOT}/{at.name}/{p}/record/{hashlib.sha256(ident.encode()).hexdigest()[:32]}.xml.gz"
+                rel = f"{ROOT}/{at.name}/{p}/record/{hashlib.sha256(ident.encode()).hexdigest()[:32]}.xml.zst"
                 _land(self.corpus / rel, _packed(raw))
                 ledger.record(p, rel, a.heads)
                 return len(raw)
@@ -575,7 +585,7 @@ class OaiHarvest:
         """records-vs-origin: `<prefix>/<identifier>`, asked again."""
         prefix, _, ident = locator.partition("/")
         raw, _a = self._record(spec.endpoints[0], prefix, ident)
-        path = Path(base) / prefix / f"{hashlib.sha256(ident.encode()).hexdigest()[:32]}.xml.gz"
+        path = Path(base) / prefix / f"{hashlib.sha256(ident.encode()).hexdigest()[:32]}.xml.zst"
         _land(path, _packed(raw))
         return path, len(raw)
 

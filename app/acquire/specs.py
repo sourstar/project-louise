@@ -923,18 +923,17 @@ INTERNETCULTURALE_SPEC = AcquisitionSpec(
     profiles={
         # the first ten pages of each format; a harvest of these alone is
         # never complete, and its pages are the full harvest's own
-        "demo": Filter(include=("oai/*/*/00000???.xml.gz",), exclude=("oai/*/*/*/*",)),
+        "demo": Filter(include=("oai/*/*/00000???.xml.zst",), exclude=("oai/*/*/*/*",)),
         "full": Filter(),
     },
     profile_labels={
-        "demo": "the first 1,000 records of the portal, in both of its formats (~20 MB, measured)",
-        "full": "every record of the portal, 1.28 million, in both of its formats (~2 GB on disk, "
+        "demo": "the first 1,000 records of the portal, in both of its formats (~15 MB)",
+        "full": "every record of the portal, 1.28 million, in both of its formats (~1.7 GB on disk, "
                 "estimated from 24 pages; ~26 GB as the origin writes them)",
     },
-    # ESTIMATED from 12 pages of each format (2026-12-26): 117,266 B a `mag`
-    # page and 14,114 B a `pico` one once compressed, x 12,787 = 1.68 GB, and
-    # ~0.4 GB of ledger. To be replaced by the first full pass's count
-    estimated_bytes={"demo": 20_000_000, "full": 2_100_000_000},
+    # ESTIMATED from 12 pages of each format (2026-12-26): zstd 9, 1.12 GB of
+    # `mag` pages and 0.14 GB of `pico` over 12,787 each, and ~0.4 GB of ledger. To be replaced by the first full pass's count
+    estimated_bytes={"demo": 20_000_000, "full": 1_700_000_000},
     # YELLOW: BY-NC-SA 3.0 IT, non-commercial (operator, 2026-12-26), stricter
     # than the CC0 the origin gives its metadata; TERMS.txt carries both texts
     license_class=LicenseClass.YELLOW,

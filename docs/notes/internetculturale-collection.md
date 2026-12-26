@@ -90,10 +90,9 @@ wire format. It is an `Inventory` and a `UnitFetcher` over HTTPS, as NeuRIS, the
 Met and the Louvre are, and no format changes. arXiv can use the same class once
 its token is known to state an offset; following tokens one at a time is not built.
 
-- **The unit is a page** (invariant 2), the origin's bytes, gzip-compressed, by
-  temporary file and rename: `oai/<run>/<prefix>/<offset>.xml.gz`. What is on
-  disk is the resume state. (gzip, not zstd as first designed: zstd would be a new
-  dependency.)
+- **The unit is a page** (invariant 2), the origin's bytes, zstd-compressed, by
+  temporary file and rename: `oai/<run>/<prefix>/<offset>.xml.zst`. What is on
+  disk is the resume state. zstd level 9, by pyarrow.
 - **A page is landed only if** it is whole and well-formed, carries no `<error>`,
   starts at the offset asked, goes on with the token expected, and has 100 records
   or is the last. A drop, a 5xx or an answer cut short is retried by `backoff.py`,
@@ -122,7 +121,7 @@ they are decided on the whole harvest):
 
 `DIR/corpus` is then the collection's corpus: its first pass adopts the pages.
 
-**Cost, estimated:** 25,574 page requests; ~26 GB of XML, ~1.7 GB on disk with
+**Cost, estimated:** 25,574 page requests; ~26 GB of XML, ~1.3 GB on disk with
 ~0.4 GB of ledger (from 12 pages of each format).
 
 **Measured 2026-12-26** from a cloud container, 3 connections: 60 pages drawn over
