@@ -2061,8 +2061,16 @@ obeys what is hidden from them, the deposit and the licence, by its row of
 `/api/me` are open. The routes kept above have the rule they have. Every other
 `/api` route takes the admin token or an admin's. *Enforced by test (tests/test_public_api.py,
 tests/test_public_api_admin.py): every address of the tables is built, and none
-is built beside them; a cookie request without the header is refused. Once the
-new web interface is built: it calls no route outside this section.*
+is built beside them; a cookie request without the header is refused.*
+
+**The new web interface** (`gui/`: React and TypeScript, built into the image)
+stands beside the old one under `/app/` until it has replaced every page: the
+old address of a page then opens the new one, and `/app/` goes. `GET /app/…`,
+open, gives one file with no data in it, whatever the address, and 503 in plain
+words where the interface was not built. Its Ask page and its document reader
+are built (2026-12-26): `/app/ask`, `/app/read/<collection>/<id>`.
+*Enforced by test (tests/test_gui.py: it calls no route outside this section;
+tests/test_gui_browser.py: nor does the page while it runs).*
 
 **The addresses.** The old address answers too until the old web interface goes;
 then neither it nor the template behind it stays. **†**: a command route
@@ -2082,7 +2090,7 @@ and is not in the tables stays where it is.
 | `GET /api/ask/connect` | `GET /connect` | how to reach the node, with the caller's own token |
 | `GET /api/ask/skill.md`, `skill.zip` | `/connect/louise-skill.md`, `.zip` | the agent skill |
 | `POST /api/login`, `POST /api/logout` | `POST /login`, `POST /admin/login`, `POST /logout` | one login: it takes the admin token too |
-| `GET /api/me` | the same | who the caller is, and whether they have the debug log |
+| `GET /api/me` | the same | who the caller is, whether they have the debug log, and the node's `title`, which is given to nobody too: a client heads its login page with it |
 | `GET`, `POST {recording}`, `DELETE /api/ask/debug`; `GET /api/ask/debug/log?limit=`, `GET /api/ask/debug/download`, `POST /api/ask/debug/timings` | none | the caller's own debug log (below): its state, its switch, its deletion; the newest entries; the whole, one JSON object a line; the browser's own times |
 
 **Library and Archive** (admin)

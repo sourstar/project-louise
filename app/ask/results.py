@@ -167,7 +167,8 @@ def result_of(collection, ctx: dict[str, Any], hit: dict[str, Any], rank: int, *
         "credits": ctx.get("credits") or [],
         # invariant 4 (2), 05 §5.2: a result a weight moved says what moved it
         # and by how much. Only the page said it until 2026-12-26
-        **{k: hit[k] for k in ("moved_by", "relevance", "chapter", "genre", "verification_cosine")
+        # `sources`: the searches that found it, a text one with its language ("fts:it")
+        **{k: hit[k] for k in ("moved_by", "relevance", "chapter", "genre", "verification_cosine", "sources")
            if hit.get(k) not in (None, "")},
         "collection": collection.name,
     }

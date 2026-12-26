@@ -121,7 +121,7 @@
       : 'not set up: questions you speak are not recognised as yours';
   }
   async function load() {
-    try { const r = await fetch('/ask/voiceprint'); info = r.ok ? await r.json() : null; } catch (e) { info = null; }
+    try { const r = await fetch('/api/ask/voiceprint'); info = r.ok ? await r.json() : null; } catch (e) { info = null; }
     render();
   }
 
@@ -217,7 +217,7 @@
     fd.append('consent', shown.sha256);                  // the text shown, by its own sha256
     step('saving');
     let r, d;
-    try { r = await fetch('/ask/voiceprint', { method: 'POST', body: fd }); d = await r.json().catch(() => ({})); }
+    try { r = await fetch('/api/ask/voiceprint', { method: 'POST', headers: { 'X-Louise-Client': 'web' }, body: fd }); d = await r.json().catch(() => ({})); }
     catch (e) { screen(at, 'The node did not answer (' + (e.message || e) + '): press Finish to try again.'); return; }
     if (r.ok) { step('done'); return; }
     const why = (d && d.detail) || r.statusText;
@@ -227,7 +227,7 @@
   }
   async function forget() {
     try {
-      const r = await fetch('/ask/voiceprint', { method: 'DELETE' });
+      const r = await fetch('/api/ask/voiceprint', { method: 'DELETE', headers: { 'X-Louise-Client': 'web' } });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
     } catch (e) { state.textContent = 'not deleted: ' + (e.message || e); return; }
     await load();

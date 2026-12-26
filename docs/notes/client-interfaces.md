@@ -209,6 +209,27 @@ node.
 4. ~~The car client: React Native, Flutter, or native?~~ DECIDED: React
    Native (§6).
 
+## 8. The React interface: what is built (2026-12-26)
+
+`gui/`, one page at a time, beside the old pages under `/app/` (07 §7.4). Built:
+the frame (menu, colours, log out), the Ask page, the document reader. The menu
+opens the old pages for the rest. To come: Library, Archive, Network, System,
+Users, Connect, Help, Debug and login; then the switch, with the same questions
+timed on both before the old pages go.
+
+- **Where things are.** `src/api.ts` is the only file that asks the node.
+  `ask/session.ts` holds the question, from its asking to its answer;
+  `ask/relay.ts` its connection; `ask/translator.ts` the order of translation;
+  the rest draws.
+- **Not written again:** the voice, the voiceprint and the debug log's scripts,
+  the colours and the logo are the old pages' own files (`app/static`), taken
+  by the build. The voice's scripts find their elements by id: `AskPage.tsx`,
+  `Settings.tsx` and `AnswerPane.tsx` draw those once and never take them away.
+- **Packages:** React, react-markdown (with GFM and line breaks) in the page;
+  Vite and TypeScript to build it. Exact versions, checksums in the lockfile.
+- **To work on it:** `npm ci && npm run build` in `gui/`, or `npm run dev` with
+  `LOUISE_NODE=<address>` for a page that changes as it is edited.
+
 ## Sources
 
 - LocalAI: the source at 238b1cbd (`core/http/react-ui/package.json`, `src/utils/api.js`, `core/http/app.go`, `core/http/auth/csrf_test.go`); releases [v3.7.0](https://newreleases.io/project/github/mudler/LocalAI/release/v3.7.0), [v4.0.0](https://newreleases.io/project/github/mudler/LocalAI/release/v4.0.0), [v4.8.0](https://newreleases.io/project/github/mudler/LocalAI/release/v4.8.0), [v4.12.0](https://newreleases.io/project/github/mudler/LocalAI/release/v4.12.0), [what landed in 4.0](https://localai.io/blog/what-landed-in-localai-4-0/)

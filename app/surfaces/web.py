@@ -383,7 +383,8 @@ def ask_options(request: Request):
     from ..ask import auth, voice
     return {
         "collections": [{"name": c.name, "label": display_names.label(c.name)} for c in collections_mod.load_public()],
-        "annotations": [{**a, "applies_to_labels": [display_names.label(n) for n in a["applies_to"]]}
+        "annotations": [{**a, "label": display_names.label(a["name"]),
+                         "applies_to_labels": [display_names.label(n) for n in a["applies_to"]]}
                         for a in _ask_annotations()],
         "voice": voice.offered(admin=auth.admin(getattr(request.state, "viewer", None))),
         "wake_name": voice.settings_or_none().wake_name or _wake_default(),
@@ -1496,6 +1497,22 @@ def read_screen(collection: str, book_id: int, hl: str = "", chars: int = 3000):
                          "texts": reader.first_screen(doc, [h for h in hl.split(",") if h], chars)})
 
 
+@ask_router.get("/app/{page:path}", response_class=HTMLResponse)
+def gui(page: str):
+    """THE NEW WEB INTERFACE'S SHELL (07 §7.4 "Every route is public"; gui/):
+    one file for every address of its pages, with no data in it — the page asks
+    the public API, which refuses whom it must. Beside the old pages, under
+    `/app/`, until it has replaced them all. Built by the image (Dockerfile,
+    stage `gui`); its files are named by their content, this one is asked again
+    at each visit, so a deploy is seen at once."""
+    try:
+        shell = (APP_DIR / "static" / "gui" / "index.html").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return HTMLResponse("<p>The new web interface is not built in this copy of Louise: "
+                            "<code>npm ci && npm run build</code> in <code>gui/</code> builds it.</p>", status_code=503)
+    return HTMLResponse(shell, headers={"Cache-Control": "no-cache"})
+
+
 @ask_router.get("/help", response_class=HTMLResponse)
 def help_page(request: Request):
     """Platform + UI documentation. Open like Ask: help must be readable
@@ -2543,14 +2560,15 @@ def me(request: Request):
     when it is nobody and the node has users."""
     from app.ask import users
     v = viewer_of(request)
+    title = site_title_mod.title()          # what every page of a client is headed with
     if v is None:
-        return {"name": None, "role": None, "login_required": True}
+        return {"name": None, "role": None, "login_required": True, "title": title}
     expires = None
     if v.role != "guest" and not v.master:
         u = next((u for u in users.load() if u.name == v.name), None)
         expires = u.expires if u else None
     return {"name": v.name, "role": v.role, "master": v.master, "expires": expires, "login_required": False,
-            "debug": debug_log.shown_to(v)}
+            "debug": debug_log.shown_to(v), "title": title}
 
 
 # ---- the debug log (docs/notes/client-interfaces.md §5; app/ask/debug_log.py) ----

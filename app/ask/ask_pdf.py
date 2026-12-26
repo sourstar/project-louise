@@ -718,9 +718,25 @@ def _year_said(hit: dict) -> str | None:
 
 
 def _hit_plates(hit: dict, collection: str | None) -> list[PdfPlate]:
-    """A hit's `figures` (05 §5.3, as the API gives them) as the PDF's
-    plates: a plate this node holds is drawn, any other listed with why."""
+    """A hit's pictures as the PDF's plates. Its `plates` where it has them (05
+    §5.3: each picture the text mentions), a page's own beside them; else its
+    `figures`: a plate this node holds is drawn, any other listed with why."""
     out = []
+    if isinstance(hit.get("plates"), list):
+        for p in hit["plates"][:MAX_PLATES]:
+            if not isinstance(p, dict):
+                continue
+            caption, kind = _cut(p.get("caption"), MAX_SHORT), p.get("kind")
+            # a picture of another record says whose it is (the one she describes, 02 §2.7)
+            name, uid = p.get("collection") or collection, p.get("uid") or hit.get("uid")
+            if kind == "img" and p.get("hash") and name and uid:
+                out.append(PdfPlate(kind="img", collection=_cut(name, 256), uid=_cut(uid, 512),
+                                    hash=_cut(p["hash"], 200), caption=caption))
+            elif kind == "link" and p.get("href"):
+                out.append(PdfPlate(kind="link", href=_cut(p["href"], 4096), caption=caption))
+            else:
+                out.append(PdfPlate(kind="none", caption=caption, note=_cut(p.get("why"), MAX_SHORT) or "not available"))
+        return out
     for f in (hit.get("figures") or [])[:MAX_PLATES]:
         if not isinstance(f, dict) or not f.get("hash"):
             continue

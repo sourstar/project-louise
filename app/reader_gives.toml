@@ -487,7 +487,7 @@ at = ["app/surfaces/web.py:debug_page", "app/surfaces/web.py:debug_status", "app
 [[way]]
 name = "the-door"
 kind = "none"
-what = "who the caller is and how to connect: the login pages, `/api/me`, Help, the Connect page's skill files, `/` and `/healthz`"
+what = "who the caller is and how to connect: the login pages, `/api/me`, Help, the new web interface's shell (no data in it), the Connect page's skill files, `/` and `/healthz`"
 at = ["app/surfaces/web.py:login_page", "app/surfaces/web.py:login", "app/surfaces/web.py:user_login_page", "app/surfaces/web.py:user_login",
-      "app/surfaces/web.py:user_logout", "app/surfaces/web.py:me", "app/surfaces/web.py:help_page", "app/surfaces/web.py:connect_skill",
+      "app/surfaces/web.py:user_logout", "app/surfaces/web.py:me", "app/surfaces/web.py:help_page", "app/surfaces/web.py:gui", "app/surfaces/web.py:connect_skill",
       "app/surfaces/web.py:connect_skill_zip", "app/surfaces/api.py:index", "app/surfaces/api.py:healthz", "app/surfaces/api.py:version"]

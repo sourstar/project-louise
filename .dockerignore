@@ -3,3 +3,6 @@
 # tools/build_native.py). A stale extension copied in by `COPY app ./app`
 # would be imported before the `.py` beside it.
 **/*.so
+# the web interface is built in its own stage, from its sources and lockfile
+**/node_modules
+app/static/gui

@@ -458,6 +458,7 @@ Beside each result, ABSENT where there is nothing to say:
 | `origin_url` | on every result, not a red-class one's alone: the page at the source |
 | `plates` | each picture the text mentions: the plate, or the link to the page that shows it |
 | `moved_by`, `relevance` | what moved it, and by how much (§5.2, §5.6) |
+| `sources` | the searches that found it: `dense`, `fts:<language>`, `catalog` |
 | `verification_cosine` | the cosine its vector was verified at, where it was measured on use (03 §3.5) |
 
 Beside the lists:

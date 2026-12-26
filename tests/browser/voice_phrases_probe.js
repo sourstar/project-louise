@@ -22,10 +22,10 @@ async function harness(b, { fillersDelay, ready, speechMs, clipMs, used, speechD
     const u = new URL(r.request().url());
     if (u.pathname === '/') return r.fulfill({ contentType: 'text/html', body: PAGE });
     if (u.pathname === '/v.js') return r.fulfill({ contentType: 'application/javascript', body: fs.readFileSync(process.argv[2], 'utf8') });
-    if (u.pathname === '/ask/voices') return r.fulfill({ contentType: 'application/json', body: '{"voices":[],"default":null,"account":null}' });
-    if (u.pathname === '/ask/voice/fillers/used') { used.push(JSON.parse(r.request().postData()).ids);
+    if (u.pathname === '/api/ask/voices') return r.fulfill({ contentType: 'application/json', body: '{"voices":[],"default":null,"account":null}' });
+    if (u.pathname === '/api/ask/voice/fillers/used') { used.push(JSON.parse(r.request().postData()).ids);
       return r.fulfill({ contentType: 'application/json', body: '{"removed":1}' }); }
-    if (u.pathname === '/ask/voice/fillers') { await new Promise(ok => setTimeout(ok, fillersDelay));
+    if (u.pathname === '/api/ask/voice/fillers') { await new Promise(ok => setTimeout(ok, fillersDelay));
       return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ lang: 'en', voice: 'v', ready }) }); }
     if (u.pathname.startsWith('/clip/')) return r.fulfill({ contentType: 'audio/wav', body: wav(clipMs) });
     if (u.pathname === '/v1/audio/speech') { if (speechDelay) await new Promise(ok => setTimeout(ok, speechDelay));

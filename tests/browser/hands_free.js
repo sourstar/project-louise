@@ -1,6 +1,6 @@
 // Hands-free on the page (docs/notes/hands-free-voice.md step 1): the switch
 // keeps the microphone open, the energy gate cuts each utterance and posts it
-// to /ask/voice/heard, ONE in flight (a newer one replaces a waiting one), an
+// to /api/ask/voice/heard, ONE in flight (a newer one replaces a waiting one), an
 // addressed question is asked, a dropped one is not, the name alone opens the
 // continuation window, and a tap on the microphone turns it off; a long press
 // on it turns hands-free on and off, and a tap stays one spoken question.
@@ -32,7 +32,7 @@ const check = (ok, what, d) => { console.log((ok ? 'PASS ' : 'FAIL ') + what + (
     const u = new URL(r.request().url());
     if (u.pathname === '/') return r.fulfill({ contentType: 'text/html', body: PAGE });
     if (u.pathname === '/v.js') return r.fulfill({ contentType: 'application/javascript', body: fs.readFileSync(process.argv[2], 'utf8') });
-    if (u.pathname === '/ask/voice/heard') {
+    if (u.pathname === '/api/ask/voice/heard') {
       live++; most = Math.max(most, live);
       const body = r.request().postDataBuffer() || Buffer.alloc(0);
       posts.push({ at: Date.now(), bytes: body.length, follow: body.includes('name="follow"'), riff: body.includes('RIFF') });
@@ -42,8 +42,8 @@ const check = (ok, what, d) => { console.log((ok ? 'PASS ' : 'FAIL ') + what + (
       try { return await r.fulfill({ contentType: 'application/json', body: JSON.stringify(next.answer) }); }
       catch (e) { return; }                     // the page gave up on it (its bound)
     }
-    if (u.pathname === '/ask/voices') return r.fulfill({ contentType: 'application/json', body: '{"voices":[],"default":null,"account":null}' });
-    if (u.pathname === '/ask/voice/name') return r.fulfill({ contentType: 'application/json',
+    if (u.pathname === '/api/ask/voices') return r.fulfill({ contentType: 'application/json', body: '{"voices":[],"default":null,"account":null}' });
+    if (u.pathname === '/api/ask/voice/name') return r.fulfill({ contentType: 'application/json',
       body: JSON.stringify({ wake_name: 'Philippe', forms: ['philippe', 'philip', 'filippo'], mine: false }) });
     if (u.pathname === '/v1/audio/speech') return r.fulfill({ contentType: 'audio/wav', body: wav(3000) });
     return r.fulfill({ status: 204, body: '' });
@@ -90,7 +90,7 @@ const check = (ok, what, d) => { console.log((ok ? 'PASS ' : 'FAIL ') + what + (
     await p.evaluate(t => {
       window.__mute = []; window.__heard = [];
       const f = window.fetch;
-      window.fetch = (url, o) => { if (String(url).includes('/ask/voice/heard')) __heard.push(performance.now()); return f(url, o); };
+      window.fetch = (url, o) => { if (String(url).includes('/api/ask/voice/heard')) __heard.push(performance.now()); return f(url, o); };
       window.__poll = setInterval(() => { if (louiseVoice.handsFree.wake().muted) __mute.push(performance.now()); }, 50);
       louiseVoice.asking();
       document.getElementById('answer').textContent = t;
