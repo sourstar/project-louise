@@ -248,8 +248,8 @@ class PlacesBody(BaseModel):
 @router.post("/places", dependencies=[Depends(auth.require_named_client)])
 def places(body: PlacesBody) -> JSONResponse:
     """What is around the reader (app/ask/places.py). Not traced: a position is nobody's log line."""
-    from app.ask import places as places_mod
-    return _answer(places_mod.around, body.latitude, body.longitude, heading=body.heading,
+    from app.ask import places as places_mod, results
+    return _answer(places_mod.around, results._root(), body.latitude, body.longitude, heading=body.heading,
                    accuracy=body.accuracy, lang=body.lang)
 
 

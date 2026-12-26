@@ -192,16 +192,16 @@ def test_the_look_is_the_r_tree_s_and_the_key_s(monkeypatch, tmp_path):
 
 def test_what_is_around_is_named_measured_and_sided(monkeypatch, tmp_path):
     munich(monkeypatch, tmp_path)
-    got = places.around(48.1373, 11.5755, heading=0, accuracy=5, lang="de-DE")
+    got = places.around(tmp_path, 48.1373, 11.5755, heading=0, accuracy=5, lang="de-DE")
     assert [(p["key"], p["name"], p["side"]) for p in got["places"]] == [
         ("wikidata:Q3", "Marienplatz", None), ("wikidata:Q4", "Frauenkirche", "to the left")]
     assert got["places"][1]["distance_m"] == 230 and got["inside"] == ["Altstadt", "München"]
     assert got["said"] == ("I am in Altstadt, München. Around me, the nearest and best known first: Marienplatz (0 m); "
                            "Frauenkirche (230 m, to the left).")
-    assert places.around(48.1373, 11.5755, heading=300)["places"][1]["side"] == "ahead"
-    assert places.around(48.1373, 11.5755, heading=300, accuracy=400)["places"][1]["side"] is None
-    assert places.around(48.1373, 11.5755)["places"][1]["name"] == "Munich Frauenkirche"
-    assert "30 km" in places.around(0, 0)["why"]
+    assert places.around(tmp_path, 48.1373, 11.5755, heading=300)["places"][1]["side"] == "ahead"
+    assert places.around(tmp_path, 48.1373, 11.5755, heading=300, accuracy=400)["places"][1]["side"] is None
+    assert places.around(tmp_path, 48.1373, 11.5755)["places"][1]["name"] == "Munich Frauenkirche"
+    assert "30 km" in places.around(tmp_path, 0, 0)["why"]
 
 
 @pytest.mark.parametrize("lat, lon, lat2, lon2, d, b", [

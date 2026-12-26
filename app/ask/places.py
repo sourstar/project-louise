@@ -113,15 +113,14 @@ def _collections() -> list:
     return query_service.resolve_collections(None)
 
 
-def around(lat: float, lon: float, *, heading: float | None = None, accuracy: float | None = None,
+def around(root: Path, lat: float, lon: float, *, heading: float | None = None, accuracy: float | None = None,
            lang: str | None = None, limit: int = LIMIT) -> dict[str, Any]:
-    """`{places, inside, said}`; `why` in words where there is nothing to give."""
-    from app.engines import collections as collections_mod
+    """From the collections held under `root`: `{places, inside, said}`; `why` in words where there is nothing to give."""
     from app.hold import collection as col, place_index
     indexes: dict[Path, str] = {}                # sisters hold the same records: one is asked
     for c in _collections():
         if place_index.of(c.plugin):
-            p = place_index.held(col.shard_dir_of(collections_mod.louise_root() / "collections", c.name))
+            p = place_index.held(col.shard_dir_of(root, c.name))
             if p is not None:
                 indexes.setdefault(p, c.name)
     if not indexes:
