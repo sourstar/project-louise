@@ -167,6 +167,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
         {!!s.question && <Text style={[S.text, S.bold]}>{s.question}</Text>}
         {!!s.near && <Note>{s.near}</Note>}
         {!!s.searchedAs && <Note>Searched as: {s.searchedAs}</Note>}
+        {!!s.asAsked && <Note>Searched {s.asAsked}.</Note>}
         {!!lost && !!s.question && <Note wrong>Asked without your position: {lost}</Note>}
         {!!says && <View accessibilityLiveRegion="polite"><Note>{says}</Note></View>}
         {!!(wrong || s.notice || voice.failed) && <View accessibilityLiveRegion="polite"><Note wrong>{wrong || s.notice || `It could not be read aloud: ${voice.failed}`}</Note></View>}

@@ -39,7 +39,7 @@ export function Report() {
   return (
     <div id="report">
       {r.searched_as
-        ? <div className="note" id="searched-as">searched as: «<span dir="auto">{r.searched_as}</span>» — your question, rewritten to stand alone from the conversation</div>
+        ? <div className="note" id="searched-as">searched as: «<span dir="auto">{r.searched_as}</span>» — {!r.condense || r.condense.by === 'the conversation' ? 'your question, rewritten to stand alone from the conversation' : r.condense.by === 'the place' ? 'your question, with where you are' : r.condense.by}</div>
         : r.condense?.by.startsWith('as asked') && <div className="note" id="searched-as">searched {r.condense.by}</div>}
       <LeftOut id="withheld" title="Some collections were left out of this search." list={r.withheld} kind="err">
         {!found.hits.length && <div className="note">Nothing was searched, so nothing matched — this is not an empty result.</div>}

@@ -59,7 +59,7 @@ const session = new Session(node, reading, async stop => {
 await session.ask(said, { spoken: true });
 const s = session.shown.get();
 assert.equal(s.phase, 'done', s.notice);
-assert.equal(near, 'I am in Altstadt, München. Around me, the nearest and best known first: Marienplatz (0 m); Frauenkirche (230 m, to the left).');
+assert.equal(near, 'I am at Marienplatz, Altstadt, München. Around me, the nearest and best known first: Marienplatz (0 m); Frauenkirche (230 m, to the left).');
 assert.equal(s.near, near);
 assert.deepEqual(s.hits.map(h => h.place), [1, 2]);
 assert.equal(s.answer, 'Captain Ahab hunts the white whale [1]. He dies in the attempt at the end [2].');

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -150,15 +151,32 @@ def around(root: Path, lat: float, lon: float, *, heading: float | None = None, 
         places.append({"key": key, "collection": indexes[p], "name": name_in(called, lang), "names": _names(called),
                        "latitude": plat, "longitude": plon, "distance_m": _rounded(d), "bearing": round(toward),
                        "side": SIDES[int(((toward - heading) % 360 + 45) // 90) % 4] if sided and d > HERE_M else None})
-    _d, nearest, p = min(found, key=lambda f: (f[0], f[1][0]))
+    d, nearest, p = min(found, key=lambda f: (f[0], f[1][0]))
     with closing(sqlite3.connect(f"file:{p}?mode=ro&immutable=1", uri=True)) as con:
         inside = _inside(con, json.loads(nearest[5]), lang)
-    return {"places": places, "inside": inside, "said": said(places[:LIMIT], inside)}
+    return {"places": places, "inside": inside, "said": said(places[:LIMIT], inside, name_in(json.loads(nearest[4]), lang), d)}
 
 
-def said(places: list[dict[str, Any]], inside: list[str]) -> str:
+_SAID = re.compile(r"I am (?:at|near|in) (.+?)\. Around me, the nearest and best known first: ", re.S)
+
+
+def place_of(turn: str) -> str | None:
+    """Where `said` puts the reader, in short ("Hallstatt, Gmunden"); None where `turn` is not its words."""
+    m = _SAID.match(turn)
+    return ", ".join(m[1].split(", ")[:2]) if m else None
+
+
+#: this near, the reader is at a place rather than near it
+AT_M = 50.0
+
+
+def said(places: list[dict[str, Any]], inside: list[str], nearest: str, distance: float) -> str:
+    """`nearest` is named first, as where the reader is: "here" is it, and not
+    the province it lies in (operator's phone, 2026-12-26: "I am in" a province,
+    540 m from a village)."""
     def far(p: dict[str, Any]) -> str:
         m = p["distance_m"]
         return ", ".join(x for x in (f"{m} m" if m < 1000 else f"{m / 1000:.1f} km", p["side"]) if x)
     near = "; ".join(f"{p['name']} ({far(p)})" for p in places)
-    return (f"I am in {', '.join(inside)}. " if inside else "") + f"Around me, the nearest and best known first: {near}."
+    here = f"I am {'at' if distance <= AT_M else 'near'} {nearest}" + "".join(f", {i}" for i in inside if i != nearest)
+    return f"{here}. Around me, the nearest and best known first: {near}."

@@ -3,6 +3,8 @@
 "Who was Napoleon's brother?": rewritten by the chat model where the
 conversation holds an earlier question, the reader's words otherwise, and
 the result says which."""
+import json
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -64,16 +66,42 @@ def test_a_question_standing_alone_comes_back_unchanged(chat):
 @pytest.mark.parametrize("reply, why", [
     (httpx.ReadTimeout("slow"), "as asked: the rewrite did not come in time"),
     (RuntimeError("boom"), "as asked: the chat model did not answer (RuntimeError)"),
-    ("no json here", "as asked: the rewrite could not be read"),
-    ('{"question": ""}', "as asked: the rewrite could not be read"),
-    ('{"question": "line one\\nline two"}', "as asked: the rewrite could not be read"),
-    ('{"question": "%s"}' % ("x" * 400), "as asked: the rewrite could not be read"),
-    ('{"answer": "Giuseppe"}', "as asked: the rewrite could not be read"),
+    ("no json here", "as asked: the rewrite could not be read: it is not the JSON asked for"),
+    ('{"question": ""}', "as asked: the rewrite could not be read: it does not read as one question"),
+    ('{"question": "line one\\nline two"}', "as asked: the rewrite could not be read: it does not read as one question"),
+    ('{"question": "%s"}' % ("x" * 400), "as asked: the rewrite could not be read: it does not read as one question"),
+    ('{"answer": "Giuseppe"}', "as asked: the rewrite could not be read: it does not read as one question"),
 ])
 def test_a_failed_rewrite_searches_the_words_asked_and_says_why(chat, reply, why):
     chat["reply"] = reply
     s = condense.standalone(CONVO, "E suo fratello?")
     assert (s.text, s.by) == ("E suo fratello?", why)
+
+
+HERE = [{"role": "user", "content": "I am near Hallstatt, Gmunden, Upper Austria, Austria. Around me, the nearest and best "
+         "known first: Hallstatt (540 m, to the right); Obertraun (1.7 km, ahead)."},
+        {"role": "assistant", "content": "Understood."}]
+
+
+@pytest.mark.parametrize("reply, by", [
+    ("no json here", "as asked, with the place: the rewrite could not be read: it is not the JSON asked for"),
+    (httpx.ReadTimeout("slow"), "as asked, with the place: the rewrite did not come in time"), (None, "the place")])
+@pytest.mark.parametrize("q", ["What happened here?", "Was ist hier passiert?", "Cosa è successo qui?",
+                               "Que s'est-il passé ici ?", "ここで何がありましたか", "这里发生了什么"])
+def test_here_is_never_searched_without_its_place(chat, reply, by, q):
+    chat["reply"] = json.dumps({"question": q}) if reply is None else reply
+    s = condense.standalone(CONVO + HERE, q)
+    assert (s.text, s.by) == (f"{q} (Hallstatt, Gmunden)", by) and s.changed
+
+
+def test_a_place_is_put_only_beside_a_question_of_here(chat):
+    chat["reply"] = "no json"
+    for turns, q in ((HERE, "When was the Treaty of Lisbon signed?"), (CONVO, "What happened here?"),
+                     (HERE + CONVO, "What happened here?"), (HERE, "What happened here in Hallstatt?")):
+        assert condense.standalone(turns, q).text == q
+    chat["reply"] = '{"question": "What happened in Hallstatt?"}'
+    assert condense.standalone(HERE, "What happened here?").text == "What happened in Hallstatt?"
+    assert "put that place's name in it" in chat["calls"][-1][0][0]["content"]
 
 
 def test_a_thought_before_the_json_is_read_past(chat):
@@ -226,3 +254,11 @@ def test_an_earlier_answers_citations_are_not_sent_to_the_answer(isolated_config
     turns = p.messages[1:-1]
     assert turns == [CONVO[0], {"role": "assistant", "content": "Napoleone Bonaparte fu imperatore dei Francesi."}]
     assert CONVO[1]["content"].endswith("[1]."), "the body itself is not changed"
+
+
+def test_the_measurement_of_the_rewrite_reads_right_and_wrong(chat, capsys):
+    from tools.measure import condense_eval
+    chat["reply"] = '{"question": "What happened in Hallstatt?"}'
+    assert condense_eval.main() == 1
+    out = capsys.readouterr().out
+    assert out.startswith("ok ") and "WRONG" in out and f"of {len(condense_eval.CASES)} right" in out

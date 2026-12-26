@@ -21,7 +21,10 @@ question's steps, as the first of them — bounded at `TIMEOUT_S`, thinking
 off. No conversation (no earlier question): no call. No answer in time, a
 busy gate, a refusal, a rewrite that does not read as one question: the
 reader's own words are searched, and the result says why
-(`Standalone.by`). What was searched is shown wherever it differs from the
+(`Standalone.by`). A question of HERE, asked from a place, is never searched
+bare: where the rewrite failed or changed nothing, the place's name goes
+beside the words (`placed`; operator, 2026-12-26: "what happened here?" was
+searched literally and answered with a film of that title). What was searched is shown wherever it differs from the
 words asked (`mark`, `_ask_results.html`): a rewrite can drift, and the
 reader sees it.
 
@@ -50,12 +53,14 @@ SYSTEM = (
     "You rewrite the LAST question of a conversation so that it can be "
     "understood without the conversation. Replace what it refers back to "
     "(he, she, it, they, that, this law, his brother, the second one) with "
-    "what the conversation says it is. Keep the question's language, its "
+    "what the conversation says it is. A question of a place (here, there, "
+    "this place, around me, on the right, ahead) is asked where the user says "
+    "they are: put that place's name in it. Keep the question's language, its "
     "meaning and otherwise its words. If it can already be understood alone, "
     "return it unchanged. Never answer it, never add to it. "
     'Reply with ONLY JSON: {"question": "<the question>"}. /no_think')
-#: one follow-up and one question that stands alone, so the model sees both
-#: answers it may give, in two languages
+#: one follow-up, one question that stands alone, one of a place: the model sees
+#: the answers it may give, in two languages
 SHOTS = (
     ([("user", "Chi era Napoleone?"),
       ("assistant", "Napoleone Bonaparte fu imperatore dei Francesi dal 1804 al 1814.")],
@@ -63,7 +68,37 @@ SHOTS = (
     ([("user", "What does the GDPR say about consent?"),
       ("assistant", "Under the GDPR, consent must be freely given, specific, informed and unambiguous.")],
      "When was the Treaty of Lisbon signed?", "When was the Treaty of Lisbon signed?"),
+    # where the reader is, as a phone says it (app/ask/places.py `said`): "here" is a name, not the words of a title
+    ([("user", "I am near Civita, Bagnoregio, Lazio, Italy. Around me, the nearest and best known first: "
+               "Civita (120 m, ahead); San Donato (180 m, to the right)."),
+      ("assistant", "Understood.")],
+     "What happened here?", "What happened in Civita, Bagnoregio, Italy?"),
 )
+
+#: a question of where the reader is, in the languages the phone listens in.
+#: Read only where the reader has just said where they are, and only after
+#: the model: the model reads what no list holds ("what castle is that?").
+#: French "hier" (yesterday) reads as German's: the place then stands beside
+#: a question that did not need it, and the page shows it
+_HERE = re.compile(
+    r"\b(?:here|nearby|around (?:me|us)|this (?:place|town|village|city|church|castle)|on the (?:left|right)|ahead"
+    r"|hier|in der nähe|dieser ort|(?:links|rechts) von (?:mir|uns)|qui|qua|vicino|questo (?:posto|luogo|paese)|a (?:destra|sinistra)"
+    r"|ici|près d'ici|cet endroit|à (?:droite|gauche)|aquí|acá|este (?:lugar|sitio)|a la (?:derecha|izquierda)"
+    r"|aqui|perto|este (?:lugar|sítio)|à (?:direita|esquerda)|dichtbij|deze plek|tutaj|(?:co|kto|się) tu|w pobliżu|to miejsce"
+    r"|здесь|тут|рядом|это место|burada|burası|yakında|اینجا|این‌جا)\b|ここ|この場所|这里|這裡|这儿|此处", re.I)
+
+
+def placed(turns: list[dict], question: str) -> str | None:
+    """`question` with the name of where the reader is, where it asks of
+    "here" and the turn before it says where that is (app/ask/places.py
+    `said`); None otherwise."""
+    from app.ask import places
+    said = next((_text(t.get("content")) for t in reversed(turns) if t.get("role") == "user"), "")
+    where = places.place_of(said)
+    if not where or not _HERE.search(question) or where.split(", ")[0].casefold() in question.casefold():
+        return None
+    return f"{question} ({where})"
+
 
 _CITE = re.compile(r"\s?\[\d+\]")
 
@@ -151,6 +186,10 @@ def standalone(turns: list[dict] | None, question: str) -> Standalone:
     turns = [t for t in turns or [] if t.get("role") in ("user", "assistant")]
     if not question or not any(t.get("role") == "user" and _text(t.get("content")) for t in turns):
         return Standalone(question, question, "no conversation")
+
+    def as_asked(why: str, ms: float) -> Standalone:
+        near = placed(turns, question)
+        return Standalone(question, near or question, f"as asked{', with the place' if near else ''}: {why}", ms)
     t0 = time.perf_counter()
     try:
         raw = _ask(turns, question)
@@ -159,13 +198,18 @@ def standalone(turns: list[dict] | None, question: str) -> Standalone:
         ms = round((time.perf_counter() - t0) * 1000.0, 1)
         why = ("the rewrite did not come in time" if isinstance(e, httpx.TimeoutException)
                else f"the chat model did not answer ({type(e).__name__})")
-        return Standalone(question, question, f"as asked: {why}", ms)
+        return as_asked(why, ms)
     ms = round((time.perf_counter() - t0) * 1000.0, 1)
     from app.engines import llm
     obj = llm._last_json_object(raw)
     got = readable(obj.get("question") if isinstance(obj, dict) else None, question)
     if got is None:
-        return Standalone(question, question, "as asked: the rewrite could not be read", ms)
+        return as_asked("the rewrite could not be read: " + (
+            "nothing came" if not raw.strip() else "it is not the JSON asked for" if obj is None
+            else "it does not read as one question"), ms)
+    near = placed(turns, question) if got == question else None
+    if near:
+        return Standalone(question, near, "the place", ms)
     return Standalone(question, got, "the conversation", ms)
 
 

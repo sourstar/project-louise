@@ -18,6 +18,7 @@ quoted. The order matters; §1 saves the most time.
 | embed endpoint concurrency, safe settings | `louise dev embedder-profile` (tools/profile_embed.py: production-shaped texts, rejects a setting that wins on speed but drifts on cosine) |
 | where one embedding request's time goes: VeGa's tag, the POST, the receipts read, the check, against a raw model server on the same texts | `louise dev embedder-profile --stages --model vega-X --model X-raw --pool <bakeoff dir>` (one request in flight, each model leased, worst cosine between the arms) |
 | whether stored vectors still match the endpoint | `tools/vector_compliance.py` |
+| how the mode's chat model rewrites a follow-up, a question of "here" and one that stands alone | `python -m tools.measure.condense_eval` (on the node, before and after a change of app/ask/condense.py's prompt) |
 | tolerance for cross-backend comparison | `tools/calibrate_space.py` |
 | scheduler cost and round timings | `louise dev schedule-report` (scheduling.md §7) |
 | the card's busy time, idle gaps with work waiting, who held each encoder | `louise dev schedule-report --gpu` (the worker's per-second record, app/rage/card_record.py; the probe's GET /busy, app/engines/gpu_busy.py — not `/root/measure/gpu_busy.py` any more) |

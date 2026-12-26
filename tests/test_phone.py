@@ -150,7 +150,7 @@ def test_the_logic_on_the_app_itself(isolated_config, monkeypatch, tmp_path):
     assert len(clips) == 2 and all(transcribe.pcm16_mono_16k(c) is not None for c in clips)
     assert read[:2] == [("Captain Ahab hunts the white whale [1].", 0, False), ("He dies in the attempt at the end [2].", 1, True)]
     # where the reader is came before the question, and the question was searched with it
-    assert turns[0][-2]["content"].startswith("I am in Altstadt, München.")
+    assert turns[0][-2]["content"].startswith("I am at Marienplatz, Altstadt, München.")
     assert calls[0][0] == "who hunts the whale in München"
     # the guide: each place a question of its own, no conversation before it, answered in the reader's language
     assert [c[0] for c in calls[2:]] == ["What is Marienplatz, Altstadt, München, and what is its history?",

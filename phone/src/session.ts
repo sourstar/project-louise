@@ -14,10 +14,11 @@ export interface Shown {
   read: number | null;          // how many sources the answer was given
   notice: string;
   near: string;                 // the sentence that said where the reader is, where one was sent
+  asAsked: string;              // why the node could not make the question stand alone, in its words
   searchedAs: string;           // the question as searched, where it differs from the words asked
 }
-const NOTHING: Shown = { question: '', phase: 'none', hits: [], answer: '', read: null, notice: '', near: '', searchedAs: '' };
-const found = (r: SearchAnswer) => ({ searchedAs: r.searched_as ?? '', hits: r.lists.flatMap(l => l.hits).sort((a, b) => a.place - b.place) });
+const NOTHING: Shown = { question: '', phase: 'none', hits: [], answer: '', read: null, notice: '', near: '', searchedAs: '', asAsked: '' };
+const found = (r: SearchAnswer) => ({ searchedAs: r.searched_as ?? '', asAsked: r.condense?.by.startsWith('as asked') ? r.condense.by : '', hits: r.lists.flatMap(l => l.hits).sort((a, b) => a.place - b.place) });
 const TURNS = 6, ANSWER_CHARS = 20000;
 /** A fact is cited by no number: a "[reference]" the model writes all the same is taken out. */
 const uncited = (t: string) => t.replace(/\[reference\](?=\s*\[\d)/gi, '').replace(/[ \t]?\[reference\]/gi, '');
