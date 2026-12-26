@@ -97,6 +97,37 @@ def test_the_guards_run_for_any_python_change_and_a_changed_test_for_itself(tree
     assert sel.tests["tests/test_note.py"] == ["changed itself"]
 
 
+def test_a_test_that_walks_app_or_imports_a_tool_that_does_is_a_guard(tree):
+    """2026-12-26: tests/test_stage_rules.py reads every module of app/ through
+    tools/stages.py and was left out of two deploys' lists."""
+    _write(tree, {
+        "tools/__init__.py": "",
+        "tools/stages.py": "from pathlib import Path\nAPP = Path(__file__).parent.parent / 'app'\n\n"
+                           "def modules():\n    return sorted(APP.rglob('*.py'))\n",
+        "tools/layout.py": "from . import stages\n",
+        "tools/other.py": "def f(p):\n    return list(p.rglob('*'))\n",
+        "tests/test_stage_rules.py": "from tools import stages\n",
+        "tests/test_via_layout.py": "import tools.layout\n",
+        "tests/test_walks.py": "from pathlib import Path\n\ndef test_x():\n"
+                               "    root = Path(__file__).parent.parent\n    for p in (root / 'app').rglob('*.py'):\n"
+                               "        pass\n",
+        "tests/test_tmp_walk.py": "def test_x(tmp_path):\n    list(tmp_path.rglob('*'))\n",
+        "tests/test_other_tool.py": "from tools import other\n",
+    })
+    sel = rt.select(["app/b.py"], tree)
+    assert sel.tests["tests/test_stage_rules.py"] == ["imports tools.stages, which walks app/'s source (app/b.py changed)"]
+    assert sel.tests["tests/test_via_layout.py"] == ["imports tools.layout, which walks app/'s source (app/b.py changed)"]
+    assert sel.tests["tests/test_walks.py"] == ["walks app/'s source (app/b.py changed)"]
+    assert "tests/test_tmp_walk.py" not in sel.tests, "a walk of its own temporary tree is not of app/"
+    assert "tests/test_other_tool.py" not in sel.tests, "a tool that walks no app/"
+    assert "tests/test_stage_rules.py" not in rt.select(["docs/notes/my-note.md"], tree).tests
+
+
+def test_the_real_tree_s_stage_rules_guard_every_module():
+    sel = rt.select(["app/surfaces/web.py"])
+    assert "tests/test_stage_rules.py" in sel.tests, sel.tests.get("tests/test_stage_rules.py")
+
+
 @pytest.mark.parametrize("ground", ["requirements.txt", "tests/conftest.py", "Dockerfile", "constraints.txt"])
 def test_a_change_to_every_test_s_ground_is_the_full_suite(tree, ground):
     sel = rt.select([ground, "app/a.py"], tree)

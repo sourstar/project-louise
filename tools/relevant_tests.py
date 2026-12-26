@@ -36,7 +36,10 @@ when:
      model's YAML — by its path or its file name;
   5. the guards (tests/test_invariant_*.py, tests/test_no_hard_links.py), which
      scan the whole tree, for any changed Python file under app/, tools/ or
-     deploy/;
+     deploy/; and with them every test that WALKS app/'s source itself or
+     imports a module of tools/ that does (tools/stages.py, tools/layout*.py,
+     tools/sql_cost.py, …: `walks_app`; 2026-12-26, test_stage_rules.py was
+     left out of two GUI deploys' lists and failed on both);
   6. it reaches a PLUGIN through the registry, for any changed Python file
      under app/plugins/: it names `PLUGIN_REGISTRY` or `plugin_at(`, an
      indirection the import rule cannot follow (2026-12-07: test_quarantine's
@@ -116,6 +119,15 @@ FULL = re.compile(r"^(tests/conftest\.py|conftest\.py|requirements[^/]*\.txt|con
 GUARDS: tuple[str, ...] | str = ("tests/test_invariant_*.py", "tests/test_no_hard_links.py")
 #: where a changed Python file wakes the guards
 GUARDED = ("app/", "tools/", "deploy/")
+#: A FILE THAT WALKS app/'S SOURCE (2026-12-26: tests/test_stage_rules.py reads
+#: every module of app/ through tools/stages.py, names no module it reads and is
+#: no test_invariant_*; 6a1671b3's and 49cf121b's lists left it out, and it fails
+#: on both): a walk of a tree (`.rglob(`, `.glob(`, `.iterdir(`, `os.walk(`,
+#: `walk_packages(`) in a file that names app/ (`"app"`, `"app/…"`, `APP…`). Read
+#: per file, not per line: a walk and its root are often lines apart. Too wide by
+#: design: a test picked for nothing costs seconds, a guard left out costs a deploy
+_WALKS = re.compile(r"\.rglob\(|\.glob\(|\.iterdir\(|\bos\.walk\(|\bwalk_packages\(")
+_NAMES_APP = re.compile(r"""["']app/?["']|["']app/[^"'\n]*["']|\bAPP\w*\b""")
 #: modules nearly everything imports: counted by the names a change touches
 HUBS = ("app/store/config.py",)
 #: rule 6: a test that reaches a plugin through the registry
@@ -518,6 +530,29 @@ def _siblings_importing(path: str, module: str, root: Path) -> list[str]:
     return out
 
 
+def walks_app(text: str) -> bool:
+    """The file walks a tree and names app/ (`_WALKS`, `_NAMES_APP`)."""
+    return bool(_WALKS.search(text) and _NAMES_APP.search(text))
+
+
+def _scanning_tools(root: Path) -> frozenset[str]:
+    """The modules of tools/ that walk app/'s source, themselves or through
+    another such module of tools/ (a closure: tools.layout imports
+    tools.layout_modules)."""
+    files = {module_of(str(p.relative_to(root))): p for p in sorted((root / "tools").rglob("*.py"))
+             if "__pycache__" not in p.parts}
+    found = {m for m, p in files.items() if m and walks_app(p.read_text(encoding="utf-8", errors="replace"))}
+    imports = {m: imports_of(p, m) for m, p in files.items() if m}
+    grew = True
+    while grew:
+        grew = False
+        for m, got in imports.items():
+            if m not in found and got & found:
+                found.add(m)
+                grew = True
+    return frozenset(found)
+
+
 def _test_files(root: Path) -> list[Path]:
     return sorted(p for p in (root / "tests").rglob("test_*.py") if "__pycache__" not in p.parts)
 
@@ -552,6 +587,7 @@ def select(changed: list[str], root: Path = ROOT, names: dict[str, set[str] | No
     staged_checked = (set(_STAGED_PATH.findall(script.read_text(encoding="utf-8", errors="replace")))
                       if script.exists() else set())
     covered: set[str] = set()
+    scanners: frozenset[str] | None = None
     for f in sel.changed:
         path = root / f
         # 1. a test file itself; a conftest its directory's tests
@@ -658,11 +694,19 @@ def select(changed: list[str], root: Path = ROOT, names: dict[str, set[str] | No
                     sel.pick(rel[t], f"names {hit}, which the Dockerfile's changed stage builds")
                     covered.add(f)
             covered.add(f)                    # narrow: what it reaches is named, or nothing tests it
-        # 5. the guards
+        # 5. the guards, and every test that walks app/'s source or imports a
+        # module of tools/ that does
         if f.endswith(".py") and f.startswith(GUARDED):
             for pattern in ((GUARDS,) if isinstance(GUARDS, str) else GUARDS):
                 for t in sorted(root.glob(pattern)):
                     sel.pick(str(t.relative_to(root)), f"a guard over every module ({f} changed)")
+            if scanners is None:
+                scanners = _scanning_tools(root)
+            for t in tests:
+                if walks_app(text(t)):
+                    sel.pick(rel[t], f"walks app/'s source ({f} changed)")
+                elif hit := next(iter(sorted(imports[t] & scanners)), None):
+                    sel.pick(rel[t], f"imports {hit}, which walks app/'s source ({f} changed)")
     sel.uncovered = [f for f in sel.changed
                      if f not in covered and not FULL.match(f) and (root / f).exists()
                      and not (f == DOCKERFILE and dockerfile is not None)
