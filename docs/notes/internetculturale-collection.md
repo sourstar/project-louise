@@ -130,6 +130,12 @@ the whole archive in 31 s, 0.52 s a page, which would be ~4 h for all of them (t
 oldest, are slower: 19 of their 20 pages took ~100 s. That pass was stopped and the
 next one resumed it. The node's own speed is still to be measured.
 
+**The pace** (the first full harvest, the same day and container): asked as fast as
+three connections go, the origin answered 75 to 120 pages and then reset new
+connections for one to three minutes, three times over. The spec now asks one
+request every 1.5 s; that landed ~32 pages a minute, still with a reset about once
+a minute, so ~13 h for the whole archive.
+
 ## 5. The record
 
 | field | from |

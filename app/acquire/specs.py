@@ -917,8 +917,11 @@ INTERNETCULTURALE_SPEC = AcquisitionSpec(
     checksums=ChecksumSource(kind="none"),        # none published
     delta=DeltaSpec(mode="full-resync"),
     # ICCU STATES NO RATE (robots.txt: no Crawl-delay; `/metaoaicat` not
-    # barred). Three at once is what was measured to answer (24 pages in 42 s)
-    etiquette=RateLimit(max_conns=3, refusal_statuses=(403, 429), refusal_cool_s=1800.0,
+    # barred). Asked as fast as three connections go, it answered 75 to 120
+    # pages and then reset every new connection for one to three minutes, three
+    # times over (2026-12-26, the first full harvest): a steady pace instead
+    etiquette=RateLimit(max_conns=3, min_interval_s=1.5,
+                        refusal_statuses=(403, 429), refusal_cool_s=1800.0,
                         refusal_backoff_base_s=10.0, refusal_backoff_cap_s=300.0),
     profiles={
         # the first ten pages of each format; a harvest of these alone is
