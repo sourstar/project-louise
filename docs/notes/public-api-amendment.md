@@ -99,7 +99,8 @@ them; Help still describes four.
 > **Errors.** Every answer that is not a success is JSON with `detail`: the
 > reason, in words a reader can be shown. 400 and 422, the request does not read
 > (at 422 `detail` lists the keys); 401, no token, or one that does not admit
-> the caller; 403, the licence is not acknowledged; 404, not held, or hidden
+> the caller; 403, the licence is not acknowledged, or the header
+> below is missing; 500, it failed; 404, not held, or hidden
 > from this reader; 409, refused by a rule; 429 and 503, not now: ask again. A
 > command's answer keeps `exit` and `message`, and an `ask` route's `exit` and
 > `error`, beside it. `/v1/…` keeps OpenAI's shape.
@@ -168,7 +169,8 @@ and is written out so that nobody adds a second one by analogy".
 ## 3. The addresses
 
 The old address answers too until the old GUI goes, then neither it nor the
-template behind it stays. **†**: a command route of that name exists, queued
+template behind it stays. The old pages send no `X-Louise-Client`: the new
+addresses ask for it from the start, the old ones never. **†**: a command route of that name exists, queued
 today, and answers at once from then on (decision B).
 
 ### Reader
