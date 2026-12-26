@@ -319,6 +319,28 @@ and the compass value".
   - **NOT TRIED on the node's model.** The 4B still leans to summing up, and errs
     in German and Italian in the answer's style as in the tale's; how the
     node's own model tells is judged by ear after the deploy.
+- **Who is in the car, first step** (operator, 2026-12-26: "start recognising
+  who is in the car while we wait"; `src/company.ts`). The phone's reader always
+  listens; the others are said ("Heike", Add) or heard.
+  - **Heard.** While guiding, a question by voice goes to `/api/ask/voice/heard`
+    (07 §7.4), which writes it down and says whose voice it was, where the node
+    has a speaker model and that account gave its voice. Nothing new on the node.
+    A question it does not take is written down as before. A voice it knows
+    nobody by is said, and nothing of it is kept.
+  - **For the trip.** A voice heard is here two hours, a person said to be,
+    twelve, or until "left". Who joins was in the car for what was told since
+    the guide began.
+  - **To each their own.** What each was told is kept by name on the phone. A
+    place is new while it is new to one listener; what is new to all comes
+    first. Where some know it, the storyteller is told who, and says so in
+    passing.
+  - **Giving one's voice** ("Let Louise know my voice"): the node's consent text
+    and sentences, on the phone, by the reader's own token. The voiceprint stays
+    on the node, where §6 has it on the phone: the recognition runs there and
+    exists already.
+  - **NOT TRIED** with voices in a car: the node's threshold and margin are
+    provisional (speechbrain-stt-and-speaker-id.md §3.3 item 8), the car's noise
+    lowers a score, and a question under 1.5 s of speech is nobody's.
 - **Android Auto, first step** (operator, 2026-12-26: "start Android Auto while
   we wait"; `phone/modules/car/`). The guide is shown in the car as a MEDIA app:
   the place told of, play, pause, next, "More of this"; "play … on Louise" is a
@@ -341,8 +363,8 @@ and the compass value".
     sources (its developer settings).
   - **NOT TRIED in a car.** Its rules are tested beside it (`CarTest.kt`,
     `gradlew :car:testDebugUnitTest`), not Android Auto's own screen.
-- **Not there yet:** the guide's listeners (who is in the car, what each was
-  told, their consent), the microphone with the screen locked, the car's
+- **Not there yet:** a passenger with no account known by voice, saying aloud
+  who is with you, the microphone with the screen locked, the car's
   own microphone but through the assistant, a map in the car, models on the phone, the other pages.
 - **Packages:** Expo's own modules (audio, file system, location, secure store,
   task manager, build properties), safe-area-context, and the web interface's react-markdown

@@ -30,7 +30,7 @@ function Key({ address, enter }: { address: string; enter: (token: string) => vo
 const change = (from: string, to: string) => new Promise<boolean>(said => Alert.alert('Connect to another node?', `This phone is connected to ${from}. The link leads to ${to}.`,
   [{ text: 'Stay', style: 'cancel', onPress: () => said(false) }, { text: 'Change', onPress: () => said(true) }], { onDismiss: () => said(false) }));
 
-type State = { at: 'starting' | 'asking' } | { at: 'pair' } | { at: 'key'; address: string; wrong?: string } | { at: 'in'; k: Kept; title: string } | { at: 'away'; k: Kept; why: string };
+type State = { at: 'starting' | 'asking' } | { at: 'pair' } | { at: 'key'; address: string; wrong?: string } | { at: 'in'; k: Kept; title: string; me: string | null } | { at: 'away'; k: Kept; why: string };
 
 export function App() {
   const [state, setState] = useState<State>({ at: 'starting' });
@@ -40,7 +40,7 @@ export function App() {
       const me = await new Node(k.address, k.token, ask).me();
       if (me.login_required) { setState({ at: 'key', address: k.address, ...(k.token ? { wrong: 'This token is unknown, revoked or expired.' } : {}) }); return; }
       await keep(k);
-      setState({ at: 'in', k, title: me.title });
+      setState({ at: 'in', k, title: me.title, me: me.name });
     } catch (e) {
       if (e instanceof Refused && e.status === 401) setState({ at: 'key', address: k.address, wrong: 'This token is unknown, revoked or expired.' });
       else setState({ at: 'away', k, why: e instanceof Error ? e.message : String(e) });
@@ -65,7 +65,7 @@ export function App() {
     <SafeAreaProvider>
       <StatusBar barStyle="light-content" />
       <SafeAreaView style={S.page}>
-        {state.at === 'in' && node ? <AskScreen key={state.k.address} node={node} title={state.title} leave={leave} /> : (
+        {state.at === 'in' && node ? <AskScreen key={state.k.address} node={node} title={state.title} me={state.me} leave={leave} /> : (
           <ScrollView contentContainerStyle={S.scroll} keyboardShouldPersistTaps="handled">
             <Text style={S.h1} accessibilityRole="header">Louise</Text>
             {(state.at === 'starting' || state.at === 'asking') && <ActivityIndicator accessibilityLabel="Connecting to the node" />}

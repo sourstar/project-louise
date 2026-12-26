@@ -47,7 +47,7 @@ export const play: Play = async (sound, stop) => {
 // ---- the microphone ------------------------------------------------------------------
 export type Mic = 'off' | 'connecting' | 'recording';
 /** Tapped, it records one question and gives it to `done`; tapped again, it ends there. */
-export function useMicrophone(done: (r: Recording) => void, failed: (why: string) => void): { mic: Mic; toggle: () => Promise<void> } {
+export function useMicrophone(done: (r: Recording) => void, failed: (why: string) => void, make = () => new Recording()): { mic: Mic; toggle: () => Promise<void> } {
   const [mic, setMic] = useState<Mic>('off');
   const now = useRef<Recording | null>(null), busy = useRef(false);
   const end = () => {
@@ -72,7 +72,7 @@ export function useMicrophone(done: (r: Recording) => void, failed: (why: string
       const given = await requestRecordingPermissionsAsync();
       if (!given.granted) { failed('The microphone is not allowed: allow it for Louise in the phone\'s settings.'); return; }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-      now.current = new Recording(); setMic('connecting');
+      now.current = make(); setMic('connecting');
       await stream.start();
     } catch (e) {
       now.current = null; setMic('off');

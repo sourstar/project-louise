@@ -1,19 +1,11 @@
-/** WHAT THE READER WAS TOLD, and when: a file of the app's own, which Android
- *  gives no other app and no backup takes (app.json, allowBackup). It says where
- *  they have been, so it is not sent anywhere and can be forgotten. */
+/** WHO IS LISTENING AND WHAT EACH WAS TOLD: a file of the app's own, which
+ *  Android gives no other app and no backup takes (app.json, allowBackup). It
+ *  says where people have been, so it is not sent anywhere and can be forgotten. */
 import { File, Paths } from 'expo-file-system';
-import type { Level, Memory } from './guide.ts';
+import type { Kept } from './company.ts';
 
-type All = Record<string, { level: Level; at: number }>;
-export class ToldFile implements Memory {
-  private readonly file = new File(Paths.document, 'told.json');
-  private all: All;
-  constructor() { try { this.all = this.file.exists ? JSON.parse(this.file.textSync()) as All : {}; } catch { this.all = {}; } }
-  get count(): number { return Object.keys(this.all).length; }
-  of(key: string) { return this.all[key] ?? null; }
-  set(key: string, level: Level, at: number): void { this.all[key] = { level, at }; this.write(); }
-  forget(): void { this.all = {}; this.write(); }
-  private write(): void {
-    try { this.file.create({ overwrite: true }); this.file.write(JSON.stringify(this.all)); } catch { /* a full phone: it is known until the app ends */ }
-  }
-}
+const file = () => new File(Paths.document, 'told.json');
+export const toldFile: Kept = {
+  read() { try { const f = file(); return f.exists ? JSON.parse(f.textSync()) as unknown : null; } catch { return null; } },
+  write(all) { try { const f = file(); f.create({ overwrite: true }); f.write(JSON.stringify(all)); } catch { /* a full phone: it is known until the app ends */ } },
+};

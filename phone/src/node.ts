@@ -7,7 +7,9 @@ import type { Around } from './guide.ts';
 
 export class Refused extends Error {
   readonly status: number;
-  constructor(message: string, status: number) { super(message); this.status = status; }
+  /** Which recording of several was refused, from 1. */
+  readonly clip: number | null;
+  constructor(message: string, status: number, clip: number | null = null) { super(message); this.status = status; this.clip = clip; }
 }
 /** What of a fetch is used: Expo's (a body read as it comes) and Node's alike. */
 export interface Answer {
@@ -17,6 +19,12 @@ export interface Answer {
 }
 export interface Asked { method: string; headers: Record<string, string>; body?: string | Uint8Array<ArrayBuffer>; signal?: AbortSignal }
 export type Fetch = (url: string, init: Asked) => Promise<Answer>;
+/** What a spoken question was, and whose voice where the node knows voices: null, nobody it knows. */
+export interface Heard { addressed: boolean; command: string | null; text: string; speaker?: string | null }
+export interface Voiceprint {
+  available: boolean; account: boolean; enrolled: boolean; again?: boolean; clip_seconds?: [number, number];
+  consents?: Record<string, { text: string; sha256: string }>; sentences?: Record<string, string[]>;
+}
 export type JobKind = 'search' | 'answer';
 
 const job = (id: string) => '/api/ask/relay/' + encodeURIComponent(id);
@@ -34,9 +42,9 @@ export class Node {
       headers: { 'X-Louise-Client': 'phone', ...(this.token ? { Authorization: 'Bearer ' + this.token } : {}), ...(body ? { 'Content-Type': body.type } : {}), ...more },
     });
     if (r.ok) return r;
-    const said = (await r.json().catch(() => ({}))) as { detail?: unknown; error?: { message?: string } | string };
+    const said = (await r.json().catch(() => ({}))) as { detail?: unknown; clip?: number | null; error?: { message?: string } | string };
     const why = said.detail ?? (typeof said.error === 'object' ? said.error?.message : said.error);
-    throw new Refused(typeof why === 'string' ? why : why ? JSON.stringify(why) : `HTTP ${r.status}`, r.status);
+    throw new Refused(typeof why === 'string' ? why : why ? JSON.stringify(why) : `HTTP ${r.status}`, r.status, said.clip ?? null);
   }
   private async json<T>(method: string, path: string, body?: unknown): Promise<T> {
     const r = await this.request(method, path, body === undefined ? undefined : { type: 'application/json', data: JSON.stringify(body) });
@@ -62,9 +70,19 @@ export class Node {
   /** The microphone is open: the node keeps the question's models ready. */
   listening() { return this.request('POST', '/api/ask/active?starting=mic').then(() => {}, () => {}); }
   async transcribe(wav: Uint8Array, signal?: AbortSignal): Promise<string> {
-    const r = await this.request('POST', '/v1/audio/transcriptions', multipart(wav), signal);
+    const r = await this.request('POST', '/v1/audio/transcriptions', multipart([['response_format', 'json'], ['file', wav]]), signal);
     return ((await r.json()) as { text?: string }).text?.trim() ?? '';
   }
+  /** A question the reader tapped to ask, and who asked it. `follow`: said to Louise, name or no name. */
+  async heard(wav: Uint8Array): Promise<Heard> {
+    return (await (await this.request('POST', '/api/ask/voice/heard', multipart([['follow', '1'], ['file', wav]]))).json()) as Heard;
+  }
+  /** The reader's own voice, kept with their account: whether it is, and what giving it takes. */
+  voiceprint() { return this.json<Voiceprint>('GET', '/api/ask/voiceprint'); }
+  async enrol(clips: Uint8Array[], consent: string): Promise<void> {
+    await this.request('POST', '/api/ask/voiceprint', multipart([['consent', consent], ...clips.map(c => ['clip', c] as [string, Uint8Array])]));
+  }
+  async forgetVoice(): Promise<void> { await this.request('DELETE', '/api/ask/voiceprint'); }
   /** One piece of a reading; null where nothing of it is said (a citation alone). */
   async speak(piece: { text: string; lang: string | null; context: string; reading: string; n: number; last: boolean }, signal: AbortSignal): Promise<ArrayBuffer | null> {
     const body = { input: piece.text, ...(piece.lang ? { language: piece.lang } : { context: piece.context.slice(0, 2000) }) };
@@ -79,13 +97,18 @@ export class Node {
   }
 }
 
-/** The form of one recording (RFC 7578), as bytes: React Native's own FormData
- *  takes a file only, and the recording is never written to one. */
-function multipart(wav: Uint8Array): { type: string; data: Uint8Array<ArrayBuffer> } {
+/** A form with recordings (RFC 7578), as bytes: React Native's own FormData
+ *  takes a file only, and a recording is never written to one. */
+function multipart(fields: [string, string | Uint8Array][]): { type: string; data: Uint8Array<ArrayBuffer> } {
   const edge = 'louise' + Math.random().toString(36).slice(2) + Date.now().toString(36), text = new TextEncoder();
-  const head = text.encode(`--${edge}\r\nContent-Disposition: form-data; name="response_format"\r\n\r\njson\r\n`
-    + `--${edge}\r\nContent-Disposition: form-data; name="file"; filename="question.wav"\r\nContent-Type: audio/wav\r\n\r\n`);
-  const tail = text.encode(`\r\n--${edge}--\r\n`), data = new Uint8Array(head.length + wav.length + tail.length);
-  data.set(head); data.set(wav, head.length); data.set(tail, head.length + wav.length);
+  const parts = fields.flatMap(([name, v]) => {
+    const head = `--${edge}\r\nContent-Disposition: form-data; name="${name}"`;
+    return typeof v === 'string' ? [text.encode(`${head}\r\n\r\n${v}\r\n`)]
+      : [text.encode(`${head}; filename="question.wav"\r\nContent-Type: audio/wav\r\n\r\n`), v, text.encode('\r\n')];
+  });
+  parts.push(text.encode(`--${edge}--\r\n`));
+  const data = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { data.set(p, at); at += p.length; }
   return { type: 'multipart/form-data; boundary=' + edge, data };
 }

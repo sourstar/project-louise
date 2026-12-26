@@ -4,6 +4,7 @@ import { events, follow } from '../src/job.ts';
 import { Node, type Answer, type Asked } from '../src/node.ts';
 import { nodeOf } from '../src/pair.ts';
 import { Guide, next, reach, tale, type Around, type Did, type Memory, type Near, type Tale } from '../src/guide.ts';
+import { Company } from '../src/company.ts';
 import { Session, speaks } from '../src/session.ts';
 import { about, direction, heading, point, told, where } from '../src/place.ts';
 import { Reading } from '../src/reading.ts';
@@ -102,7 +103,7 @@ test('the place and the compass in words', () => {
 const near = (key: string, distance_m = 100, side: string | null = null): Near => ({ key, name: 'Place ' + key, names: ['Ort ' + key], distance_m, side });
 const memory = (): Memory & { all: Map<string, { level: 1 | 2; at: number }> } => {
   const all = new Map<string, { level: 1 | 2; at: number }>();
-  return { all, of: k => all.get(k) ?? null, set: (k, level, at) => { all.set(k, { level, at }); } };
+  return { all, of: k => all.get(k) ?? null, before: () => '', set: (k, level, at) => { all.set(k, { level, at }); } };
 };
 
 test('the guide takes what is ahead and within reach, new before known, and nothing twice', () => {
@@ -168,9 +169,43 @@ test('a place is told of as a tale, on its own; more of it goes on from what was
   };
   const s = new Session(node as never, { grew() {}, ended() {}, stop() {} });
   const place = { question: 'What is it?', title: 'Frauenkirche', names: ['Frauenkirche'] };
-  await s.ask('Who was here?'); assert.equal(await s.tell(place, 'de'), 'told');
+  await s.ask('Who was here?'); assert.equal(await s.tell({ ...place, before: 'Two are listening.' }, 'de'), 'told');
   assert.equal(await s.tell({ ...place, question: 'And then?', goes: true }, 'de'), 'told'); await s.ask('Why?');
   const answers = asked.filter(a => a.kind === 'answer').map(a => [a.answer!.style, a.answer!.messages.length]);
-  assert.deepEqual(answers, [[undefined, 1], ['tale', 1], ['tale', 3], [undefined, 5]]);
+  assert.deepEqual(answers, [[undefined, 1], ['tale', 3], ['tale', 3], [undefined, 5]]);
   assert.deepEqual(asked.filter(a => a.kind === 'search').map(a => a.search!.history.length), [0, 0, 0, 4]);
+});
+
+test('who is listening: said or heard, each with their own memory, and no place kept from whom it is new to', () => {
+  let now = 1_000_000_000_000, file: unknown = null;
+  const kept = { read: () => file, write: (all: object) => { file = JSON.parse(JSON.stringify(all)); } };
+  const c = new Company(kept, 'augusto', () => now), names = () => c.shown.get().others.map(o => o.name).join();
+  c.begin(); c.set('q1', 1, now);
+  c.heard('augusto'); c.heard(undefined); c.say(' Augusto '); c.say('  '); assert.equal(names(), '', 'the reader is no company');
+  c.heard(null); assert.equal(c.shown.get().unknown, true); c.set('q0', 1, now); assert.equal(c.shown.get().unknown, true);
+  c.heard('heike.b'); c.heard('Heike.B'); assert.equal(names(), 'Heike b'); assert.equal(c.shown.get().unknown, false);
+  // heard an hour in, she was in the car for what it told since it began
+  assert.equal(c.of('q1')?.level, 1); assert.equal(c.before('q1'), '');
+  // another trip: a place he knows and she does not
+  c.gone('heike b'); c.set('q2', 1, now); c.set('q2', 2, now); now += 86_400_000; c.begin(); c.say('Heike B');
+  assert.equal(c.of('q2'), null); assert.match(c.before('q2'), /^Listening to you are Augusto and Heike B\..*you told Augusto of.*and Heike B not/);
+  const places = [near('q2'), near('q9')];
+  assert.equal(next(places, 0, c, now, new Set())?.place.key, 'q9', 'what is new to both first');
+  assert.deepEqual(next(places, 0, c, now, new Set(['q9'])), { place: places[0], level: 1 }, 'then what is new to one');
+  c.set('q2', 1, now); assert.deepEqual(c.of('q2'), { level: 1, at: now }); assert.equal(c.before('q2'), '');
+  // kept, but not into the next trip; what each was told is
+  assert.equal(new Company(kept, 'augusto', () => now).shown.get().others.length, 1);
+  now += 13 * 3_600_000; const later = new Company(kept, 'augusto', () => now);
+  assert.equal(later.shown.get().others.length, 0); assert.equal(later.of('q2')?.level, 2, 'his own, further on than hers');
+  later.forget(); assert.deepEqual([later.of('q2'), later.shown.get().told], [null, 0]);
+  // the file as it was before there was company
+  assert.equal(new Company({ read: () => ({ q7: { level: 2, at: 5 } }), write: () => {} }, null).of('q7')?.level, 2);
+});
+
+test('a recording of one\'s own voice is neither too short nor too long', () => {
+  const r = new Recording(4, 15), loud = tone(1, 9000), room = tone(1, 20);
+  r.add(room, RATE, 1); r.add(loud, RATE, 1); assert.equal(r.add(room, RATE, 1), false);
+  assert.equal(r.add(room, RATE, 1), true, 'a second and a half of silence, once four have passed');
+  const s = new Recording(); s.add(tone(0.2, 20), RATE, 1); s.add(loud, RATE, 1); assert.equal(s.add(tone(1.6, 20), RATE, 1), true, 'a question has no least length');
+  const long = new Recording(4, 15); long.add(room, RATE, 1); let n = 2; while (!long.add(loud, RATE, 1)) n++; assert.equal(n, 15);
 });

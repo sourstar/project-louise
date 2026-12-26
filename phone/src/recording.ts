@@ -6,7 +6,11 @@ const SILENCE_S = 1.5, MAX_S = 60, NOTHING_S = 8;
 /** Louder than this over the quietest heard so far counts as a voice. */
 const OVER_NOISE = 3, FLOOR = 0.006;
 
+/** `min`, `max`: seconds it does not end before, nor go on after. */
 export class Recording {
+  private readonly min: number;
+  private readonly max: number;
+  constructor(min = 0, max = MAX_S) { this.min = min; this.max = max; }
   private readonly parts: Int16Array[] = [];
   private length = 0;
   private noise = Infinity;
@@ -35,7 +39,7 @@ export class Recording {
     const seconds = n / RATE, level = Math.sqrt(sum / n) / 32768;
     if (this.awake && level > 0) this.noise = Math.min(this.noise, level);
     if (level > Math.max(FLOOR, this.noise * OVER_NOISE)) { this.spoke = true; this.quiet = 0; } else this.quiet += seconds;
-    if (this.spoke) return this.quiet >= SILENCE_S || this.seconds >= MAX_S;
+    if (this.spoke) return (this.quiet >= SILENCE_S && this.seconds >= this.min) || this.seconds >= this.max - 0.3;
     return this.quiet >= (this.awake ? NOTHING_S : 2 * NOTHING_S);
   }
   get seconds(): number { return this.length / RATE; }

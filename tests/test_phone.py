@@ -12,10 +12,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.ask import speech, transcribe, users
+from app.ask import speaker, speech, transcribe, users
 from tests import browser_support
 from tests.test_debug_log_browser import served
 from tests.test_places import munich
+from tests.test_speaker import write_platform
 from tests.test_public_api import _hit, _paths, _searches
 
 PHONE = Path(__file__).resolve().parents[1] / "phone"
@@ -126,16 +127,21 @@ def test_the_logic_on_the_app_itself(isolated_config, monkeypatch, tmp_path):
                         lambda q, r, answer_lang=None, **kw: langs.append(answer_lang) or styles.append(kw["style"]) or [{"role": "system", "content": "s"},
                                                                {"role": "user", "content": q}])
     clips: list[bytes] = []
-    monkeypatch.setattr(transcribe, "transcribe", lambda audio, name, ctype, fields, **kw: clips.append(audio) or transcribe.Answer(
+    monkeypatch.setattr(transcribe, "transcribe", lambda audio, name, ctype, fields, *a, **kw: clips.append(audio) or transcribe.Answer(
         200, b'{"text": " who hunts the whale "}', "application/json", "off"))
     read: list[tuple] = []
     monkeypatch.setattr(speech, "synthesize_timed", lambda body, **kw: read.append((body["input"], kw["n"], kw["last"])) or (
         200, b"RIFF", "audio/wav", []))
+    # the node knows a voice (tests/test_speaker.py is its own test)
+    write_platform()
+    monkeypatch.setattr(speaker, "identification", lambda: SimpleNamespace(
+        hear=lambda frames: None, decided=lambda: speaker.Decision("heike")))
+    users.add("heike")
     _, token = users.add("ada")
     with served(monkeypatch) as address:
         assert "ALL PASSED" in _node("test/real.ts", address, token)
     # the recording is the form the node's voice detection takes
-    assert len(clips) == 1 and transcribe.pcm16_mono_16k(clips[0]) is not None
+    assert len(clips) == 2 and all(transcribe.pcm16_mono_16k(c) is not None for c in clips)
     assert read[:2] == [("Captain Ahab hunts the white whale [1].", 0, False), ("He dies in the attempt at the end [2].", 1, True)]
     # where the reader is came before the question, and the question was searched with it
     assert turns[0][-2]["content"].startswith("I am in Altstadt, München.")

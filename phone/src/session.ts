@@ -81,8 +81,9 @@ export class Session {
       // way. It is this question's alone: the next one says it again, from where the reader is then.
       const near = tale ? '' : await this.where(live.stop.signal);
       if (!mine()) return over();
-      const here = near ? [{ role: 'user', content: near }, { role: 'assistant', content: 'Understood.' }] as Turn[] : [];
-      const history = tale ? (tale.goes ? this.turns.slice(-TURNS) : []) : [...this.turns.slice(here.length - TURNS), ...here];
+      const understood = (said: string) => [{ role: 'user', content: said }, { role: 'assistant', content: 'Understood.' }] as Turn[];
+      const here = near ? understood(near) : [];
+      const history = tale ? (tale.goes ? this.turns.slice(-TURNS) : tale.before ? understood(tale.before) : []) : [...this.turns.slice(here.length - TURNS), ...here];
       if (near) this.shown.set({ near });
       let result: SearchAnswer | null = null;
       const searched = await this.run(live, 'search', { search: { query: q, history: tale ? [] : history, kind: tale ? 'facts' : 'auto' } }, (kind, data) => {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { Hit, Options } from '../../gui/src/types';
 import { car } from './car.ts';
+import { Company } from './company.ts';
 import { Guide } from './guide.ts';
 import { GuidePanel } from './GuidePanel.tsx';
 import { S } from './look.ts';
@@ -13,8 +14,9 @@ import { PlacePanel } from './PlacePanel.tsx';
 import { Reading } from './reading.ts';
 import { Session, type Where } from './session.ts';
 import { useStore } from './store.ts';
-import { ToldFile } from './told.ts';
+import { toldFile } from './told.ts';
 import { Button, Note, Panel } from './ui.tsx';
+import { VoicePanel } from './VoicePanel.tsx';
 
 function Source({ hit, label }: { hit: Hit; label: string }) {
   const [open, setOpen] = useState(false);
@@ -34,10 +36,10 @@ const WHERE_MS = 5000, GUIDE_PLACES = 40;
 const locale = () => Intl.DateTimeFormat().resolvedOptions().locale;
 const PHASE = { none: '', searching: 'Searching…', answering: 'Writing the answer…', done: '', stopped: 'Stopped.' };
 
-export function AskScreen({ node, title, leave }: { node: Node; title: string; leave: () => void }) {
+export function AskScreen({ node, title, me, leave }: { node: Node; title: string; me: string | null; leave: () => void }) {
   const [voice, setVoice] = useState<{ speaking: boolean; failed?: string }>({ speaking: false });
   const reading = useMemo(() => new Reading(node, play, setVoice), [node]);
-  const [here, setHere] = useState(false), [guided, setGuided] = useState(false), [memory] = useState(() => new ToldFile()), guide = useRef<Guide | null>(null);
+  const [here, setHere] = useState(false), [guided, setGuided] = useState(false), company = useMemo(() => new Company(toldFile, me), [me]), [giving, setGiving] = useState(false), guide = useRef<Guide | null>(null);
   const place = usePlace(here || guided, guided ? (p, h) => guide.current?.at(p, h) : null), [lost, setLost] = useState('');
   const now = useRef({ here: here || guided, place }); now.current = { here: here || guided, place };
   const session = useMemo(() => {
@@ -67,10 +69,19 @@ export function AskScreen({ node, title, leave }: { node: Node; title: string; l
 
   const [text, setText] = useState(''), [wrong, setWrong] = useState(''), [writing, setWriting] = useState(false);
   const ask = (question: string, how: { spoken?: boolean } = {}) => { setText(''); setWrong(''); void session.ask(question, how); };
+  /** The words said; null where they were a command. While guided, whose voice it was too. */
+  const written = async (wav: Uint8Array): Promise<string | null> => {
+    const h = guided ? await node.heard(wav).catch(() => null) : null;
+    if (h?.speaker !== undefined) company.heard(h.speaker);
+    if (h?.command === 'stop' || h?.command === 'wait') { guide.current?.hold(true); return null; }
+    if (h?.command === 'resume') { guide.current?.hold(false); return null; }
+    if (h?.command === 'listen') return '';      // the name alone
+    return h?.text || node.transcribe(wav);      // not taken for a question there: written down as any
+  };
   const { mic, toggle } = useMicrophone(r => {
     if (!r.heard) { setWrong('No speech was heard: tap Speak and say it again.'); return; }
     setWriting(true);
-    node.transcribe(r.wav()).then(said => { if (said) ask(said, { spoken: true }); else setWrong('No speech was heard: tap Speak and say it again.'); },
+    written(r.wav()).then(said => { if (said) ask(said, { spoken: true }); else if (said === '') setWrong('No speech was heard: tap Speak and say it again.'); },
       (e: Error) => setWrong('The question was not written down: ' + e.message)).finally(() => setWriting(false));
   }, setWrong);
   const speak = () => {
@@ -83,10 +94,10 @@ export function AskScreen({ node, title, leave }: { node: Node; title: string; l
   const guiding = useMemo(() => new Guide({
     around: (p, stop) => node.places({ ...p, lang: locale(), limit: GUIDE_PLACES }, stop),
     tell: tale => session.tell(tale, locale().split('-')[0]!),
-    stop: () => { reading.stop(); session.stop(); }, memory,
+    stop: () => { reading.stop(); session.stop(); }, memory: company,
     // read where it is, not as last drawn: a locked screen is not drawn
     busy: () => recording.current || reading.speaking || ['searching', 'answering'].includes(session.shown.get().phase),
-  }), [node, session, reading, memory]);
+  }), [node, session, reading, company]);
   guide.current = guiding;
   useEffect(() => () => guiding.set(false), [guiding]);
   useEffect(() => {
@@ -110,8 +121,9 @@ export function AskScreen({ node, title, leave }: { node: Node; title: string; l
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <ScrollView contentContainerStyle={S.scroll} keyboardShouldPersistTaps="handled">
         <View style={[S.row, { justifyContent: 'space-between' }]}><Text style={S.h1} accessibilityRole="header">{title}</Text><Button says="Disconnect" press={leave} /></View>
-        {!guided && <PlacePanel on={here} setOn={setHere} place={place} />}
-        <GuidePanel guide={guiding} told={memory} start={() => { setGuided(true); guiding.set(true); }} stop={() => { guiding.set(false); setGuided(false); }} />
+        {!guided && <VoicePanel node={node} lang={locale().split('-')[0]!} busy={on => { if (on) session.stop(); setGiving(on); }} />}
+        {!guided && !giving && <PlacePanel on={here} setOn={setHere} place={place} />}
+        {!giving && <GuidePanel guide={guiding} company={company} start={() => { company.begin(); setGuided(true); guiding.set(true); }} stop={() => { guiding.set(false); setGuided(false); }} />}
         {guided && !!place.why && <Note wrong>{place.why}</Note>}
         {!!s.question && <Text style={[S.text, S.bold]}>{s.question}</Text>}
         {!!s.near && <Note>{s.near}</Note>}
@@ -131,12 +143,12 @@ export function AskScreen({ node, title, leave }: { node: Node; title: string; l
         {s.hits.map(h => <Source key={h.chunk_id} hit={h} label={label(h.collection)} />)}
         {s.phase === 'done' && !s.hits.length && !s.answer && <Note>Nothing was found.</Note>}
       </ScrollView>
-      <View style={S.bar}>
+      {!giving && <View style={S.bar}>
         <TextInput style={S.input} multiline accessibilityLabel="Your question" placeholder={session.follows ? 'Ask more about it' : 'Ask Louise'} placeholderTextColor="#7f909d" value={text} onChangeText={setText} />
         {options?.voice.input.available && !text.trim() && <Button says={mic === 'off' ? 'Speak' : 'Done'} kind={mic === 'recording' ? 'recording' : 'primary'} disabled={writing} press={speak} />}
         {busy ? <Button says="Stop" press={() => session.stop()} /> : !!text.trim() && <Button says="Ask" kind="primary" press={() => ask(text)} />}
         {!busy && session.follows && !text.trim() && mic === 'off' && <Button says="New" label="Start a new conversation" press={() => { reading.stop(); session.forget(); }} />}
-      </View>
+      </View>}
     </KeyboardAvoidingView>
   );
 }

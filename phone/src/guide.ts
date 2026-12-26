@@ -11,12 +11,13 @@ export interface Near { key: string; name: string; names?: string[]; distance_m:
 export interface Around { places: Near[]; inside: string[]; why?: string }
 /** 1: what it is and its history; 2: more of it. */
 export type Level = 1 | 2;
-/** What the reader was told, and when: kept on the phone. */
-export interface Memory { of(key: string): { level: Level; at: number } | null; set(key: string, level: Level, at: number): void }
+/** What those listening were told, and when: kept on the phone. `before`: said to the storyteller
+ *  where some of them know the place and some do not; '' otherwise. */
+export interface Memory { of(key: string): { level: Level; at: number } | null; before(key: string): string; set(key: string, level: Level, at: number): void }
 /** `nothing`: no source speaks of it. `stopped`: before a word was told. */
 export type Did = 'told' | 'nothing' | 'stopped' | 'failed';
 /** `goes`: more of what was just told, which is not told again. */
-export interface Tale { question: string; title: string; names: string[]; goes?: boolean }
+export interface Tale { question: string; title: string; names: string[]; goes?: boolean; before?: string }
 export interface Guided { on: boolean; held: boolean; says: string; place: Near | null }
 interface Does {
   around(p: NonNullable<ReturnType<typeof told>>, stop: AbortSignal): Promise<Around>;
@@ -43,7 +44,8 @@ export const reach = (speed: number | null) => Math.min(3000, Math.max(250, (spe
  *  before one told of another day, which is told of further. */
 export function next(places: Near[], speed: number | null, memory: Memory, now: number, silent: ReadonlySet<string>): { place: Near; level: Level } | null {
   const open = places.filter(p => !silent.has(p.key) && p.distance_m <= reach(speed) && !((speed ?? 0) > DRIVEN && p.side === 'behind'));
-  const fresh = open.find(p => !memory.of(p.key));
+  // new to all before new to some
+  const fresh = open.find(p => !memory.of(p.key) && !memory.before(p.key)) ?? open.find(p => !memory.of(p.key));
   if (fresh) return { place: fresh, level: 1 };
   const again = open.find(p => { const m = memory.of(p.key)!; return m.level === 1 && now - m.at > DAY; });
   return again ? { place: again, level: 2 } : null;
@@ -124,7 +126,7 @@ export class Guide {
   private async tell(place: Near, inside: string[], level: Level, goes = false): Promise<void> {
     this.telling = this.now();
     this.shown.set({ place, says: 'Looking for what is written of it…' });
-    const did = await this.does.tell({ ...tale(place, inside, level), goes }).catch((): Did => 'failed');
+    const did = await this.does.tell({ ...tale(place, inside, level), goes, before: goes ? '' : this.does.memory.before(place.key) }).catch((): Did => 'failed');
     this.telling = 0;
     if (did === 'told') {
       this.does.memory.set(place.key, level, this.now());

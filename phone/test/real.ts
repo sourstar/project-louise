@@ -1,5 +1,6 @@
 /** The app's own logic on the app itself (tests/test_phone.py): node real.ts ADDRESS TOKEN */
 import assert from 'node:assert/strict';
+import { Company } from '../src/company.ts';
 import { Guide } from '../src/guide.ts';
 import { Node, Refused, type Fetch } from '../src/node.ts';
 import { Reading } from '../src/reading.ts';
@@ -20,6 +21,19 @@ const r = new Recording();
 r.add(Int16Array.from({ length: RATE }, (_, i) => 9000 * Math.sin(i / 5)).buffer, RATE, 1);
 const said = await node.transcribe(r.wav());
 assert.equal(said, 'who hunts the whale');
+// the same question while guided: the words, and whose voice it was
+const company = new Company({ read: () => null, write: () => {} }, me.name);
+const heard = await node.heard(r.wav());
+assert.deepEqual([heard.addressed, heard.command, heard.text, heard.speaker], [true, null, 'who hunts the whale', 'heike']);
+company.heard(heard.speaker);
+assert.deepEqual(company.shown.get().others.map(o => [o.name, o.how]), [['Heike', 'heard']]);
+// the reader's own voice: what the node takes, and why a recording is not taken
+const voice = await node.voiceprint();
+assert.deepEqual([voice.available, voice.account, voice.enrolled], [true, true, false]);
+const { text, sha256 } = voice.consents!.de!;
+assert.ok(text && voice.sentences!.de!.length === 5 && voice.clip_seconds![0] === 4);
+await assert.rejects(node.enrol([r.wav(), r.wav(), r.wav()], sha256), (e: unknown) => e instanceof Refused && e.status === 422 && e.clip === 1);
+await node.forgetVoice();
 
 const played: number[] = [];
 let quiet = () => {};
@@ -45,7 +59,7 @@ assert.equal(session.shown.get().phase, 'done', session.shown.get().notice);
 // the guide: the place beside, told of in the reader's language; nothing where no source speaks of it
 const told = new Map<string, { level: 1 | 2; at: number }>();
 const guide = new Guide({ around: (p, stop) => node.places({ ...p, lang: 'de-DE', limit: 40 }, stop), tell: t => session.tell(t, 'de'), stop: () => session.stop(),
-  busy: () => reading.speaking, memory: { of: k => told.get(k) ?? null, set: (k, level, at) => { told.set(k, { level, at }); } } });
+  busy: () => reading.speaking, memory: { of: k => told.get(k) ?? null, before: () => '', set: (k, level, at) => { told.set(k, { level, at }); } } });
 guide.set(true);
 const here = () => guide.at({ latitude: 48.1373, longitude: 11.5755, accuracy: 5, altitude: null, speed: 0, at: Date.now() }, null);
 for (const t0 = Date.now(); !told.size && Date.now() - t0 < 20_000; await new Promise(r => setTimeout(r, 50))) here();
