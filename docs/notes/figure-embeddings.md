@@ -74,9 +74,15 @@ Met's primaryImage where it served one, the Louvre's picture of lowest `position
 carries it, never another in its place. Every picture stays held and shown (invariant 11); only
 the embedding chooses. The rule is in the part cursor's rule identity, so the first pass under it
 reads every part. A held vector of another picture is counted and kept, never dropped as stale: a
-deletion is the operator's with its size (CLAUDE.md RULE 1), so `hold figures embed <name>
---drop-left-out ROWS` deletes them only when ROWS is the count a dry run over every part finds at
-that moment, and prints their size. The Louvre held 36,635 vectors for 15,244 records before it.
+deletion is the operator's with its size (CLAUDE.md RULE 1), so `hold figures drop-left-out <name>
+ROWS` deletes them only when ROWS is the count it finds over every part at that moment, and prints
+their size; without ROWS it only counts. *Amended 2026-12-26 (the operator, through München: the
+deletion tied to the embedding pass "is fucking wrong").* It was `hold figures embed --drop-left-out`,
+which dropped part by part inside the pass: the Met's was refused by its embed setting ("embed is
+off") before any drop, and the Louvre's, stopped once its pass began embedding, dropped only the
+parts it had reached — after a line saying "dropped as confirmed". The verb asks no encoder, reads
+no embed setting or Images box and starts no pass; it holds the figures lease while it counts and
+drops, a commit of `DROP_LEFT_OUT_BATCH` rows at a time, a stop finishing the one it is in. The Louvre held 36,635 vectors for 15,244 records before it.
 
 **D3 — where the vectors rest.** A second LanceDB table, `figures`, beside
 `chunks` in the space's database: `id`, `book_id` (the uid), `seq`, `figure`

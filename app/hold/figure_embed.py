@@ -629,6 +629,37 @@ class _Indexes:
         return idx
 
 
+
+def _stale_and_left_out(got, held) -> tuple[list[str], list[str]]:
+    """Of the held rows of a part's books that no figure of the part names:
+    `(stale, left_out)` — the second the rows of pictures the plugin's rule
+    leaves out (`figures_for`'s `left_out`), the first every other. One
+    reading for `build` and `left_out_rows`, so a count and its deletion
+    are of the same rows."""
+    figs, books = got
+    left_out = getattr(got, "left_out", frozenset())
+    named = {f.id for f in figs}
+    among = held.of_books(books) if isinstance(held, HeldDigest) else held
+    stale = [i for i in among if i not in named and book_of(i) in books]
+    return [i for i in stale if i not in left_out], [i for i in stale if i in left_out]
+
+
+def left_out_rows(parts, *, figures_for, held, stop=None) -> tuple[list[str], bool]:
+    """THE DELETION'S COUNT, WITHOUT AN ENCODER (operator, 2026-12-26, through
+    München: a confirmed deletion tied to the embedding pass "is fucking
+    wrong"). The ids of the held rows of pictures past the main one, over
+    `parts`, read as `build` reads them; and whether `stop` cut the walk
+    short (then the list is not the whole count). Reads only: the records,
+    the figure containers' names, the table's held ids."""
+    ids: list[str] = []
+    for part in parts:
+        if stop is not None and stop.is_set():
+            return ids, True
+        _stale, left = _stale_and_left_out(figures_for(part, held), held)
+        ids.extend(left)
+    return ids, False
+
+
 def build(codex, *, parts: Sequence[Any],
           figures_for: Callable[[Any], tuple[list[Figure], set[int]]],
           held: dict[str, Any],
@@ -764,14 +795,9 @@ def build(codex, *, parts: Sequence[Any],
                     out.from_cursor += 1
                     continue
             got = figures_for(part, held)
-            figs, books = got
-            left_out = getattr(got, "left_out", frozenset())
+            figs, _books = got
             out.seen += len(figs)
-            named = {f.id for f in figs}
-            among = held.of_books(books) if isinstance(held, HeldDigest) else held
-            stale = [i for i in among if i not in named and book_of(i) in books]
-            left = [i for i in stale if i in left_out]
-            stale = [i for i in stale if i not in left_out]
+            stale, left = _stale_and_left_out(got, held)
             out.left_out += len(left)
             if left and drop_left_out and not dry_run:
                 drop(left)

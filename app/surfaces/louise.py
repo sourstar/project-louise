@@ -6951,6 +6951,89 @@ def cmd_vectors_build(a) -> int:
     return 0
 
 
+
+#: rows deleted per commit by `hold figures drop-left-out`: a stop finishes the one it is in
+DROP_LEFT_OUT_BATCH = 2000
+
+
+def cmd_figures_drop_left_out(a) -> int:
+    """`hold figures drop-left-out <c> [ROWS]` (operator, 2026-12-26, through
+    München: the deletion tied to the embedding pass "is fucking wrong"): the
+    held vectors of pictures past the main one (a plugin that embeds its main
+    picture only: the Met, the Louvre; `figure_embed.main_only`) deleted.
+
+    A DELETION, NOT MODEL WORK: no encoder is asked, the embed mode and the
+    Images box are not read, no pass starts. The figures lease is taken for the
+    whole command, so no figures pass writes the table meanwhile; every part
+    of the latest snapshot is walked (`figure_embed.left_out_rows`, the reading
+    `build` makes) and the rows counted. Without ROWS: the count and its size,
+    nothing dropped. With ROWS: A DELETION IS THE OPERATOR'S, WITH ITS SIZE
+    (CLAUDE.md RULE 1), so they are dropped only if ROWS is the count found
+    now, DROP_LEFT_OUT_BATCH a commit; a signal finishes the commit it is in
+    and exits 130, saying how many went. Exit 2 when ROWS is not the count."""
+    import threading
+
+    from app.store import figure_vectors as fv
+    from app.engines.collections import PLUGIN_REGISTRY
+    from app.hold import collection as col, figure_embed as fe, land as landing, \
+        read_run, records as rec, shard as shard_mod
+
+    name, codex = col.resolve(a.root, a.collection, exact=True)
+    fe.rule_of(codex)                   # a space with no figures side: refused before anything
+    plugin = PLUGIN_REGISTRY.get(getattr(codex, "plugin", None))
+    if not fe.main_only(plugin):
+        raise CodexError(f"{name}: its plugin embeds every picture; none is left out")
+    local = rec.local_collection(a.root, name, codex)
+    _take_figures_lease(a.root, name)
+    snapshot = _latest_snapshot(a.root, name, None)
+    parts = sorted(snapshot.shards, key=lambda s: (s.slice, s.n))
+    d = col.shard_dir_of(Path(a.root), name)
+    renditions, _sliced = read_run._hooks(plugin)
+    place = fe.placer(local)
+
+    def figures_for(s, held):
+        records = landing.records_for(a.root, name, snapshot, f"{s.slice}/{s.n:05d}", None)
+        return fe.figures_of(records, d / shard_mod.figures_path(s.slice, s.n),
+                             renditions=renditions, place=place, held=held, main=True)
+
+    stop = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, lambda *_a: stop.set())
+        except (ValueError, OSError):                # not the main thread
+            pass
+    row_bytes = int(codex.space.dim) * (2 if str(codex.space.dtype) == "f16" else 4)
+    ids, cut = fe.left_out_rows(parts, figures_for=figures_for, held=fe.HeldDigest(fv.held(local)), stop=stop)
+    if cut:
+        print(f"louise: {name}: stopped while counting, after {len(ids)} row(s): nothing dropped",
+              file=sys.stderr)
+        return 130
+    size = f"~{len(ids) * row_bytes / 1e6:.1f} MB of vectors"
+    wanted = getattr(a, "rows", None)
+    if wanted is None:
+        print(f"{name}: {len(ids)} held row(s) of pictures past the main one ({size}) over "
+              f"{len(parts)} part(s); `louise hold figures drop-left-out {name} {len(ids)}` deletes them")
+        return 0
+    if int(wanted) != len(ids):
+        print(f"louise: {name}: drop-left-out {wanted}: the table holds {len(ids)} row(s) of pictures "
+              f"past the main one now ({size}) — nothing dropped; confirm that count", file=sys.stderr)
+        return 2
+    gone = 0
+    for at in range(0, len(ids), DROP_LEFT_OUT_BATCH):
+        if stop.is_set():
+            print(f"louise: {name}: stopped: {gone} of {len(ids)} row(s) dropped, "
+                  f"{len(ids) - gone} kept", file=sys.stderr)
+            return 130
+        batch = ids[at:at + DROP_LEFT_OUT_BATCH]
+        fv.drop(local, batch)
+        gone += len(batch)
+    if gone:
+        print(f"  compacted   {fv.compact(local)}")
+    print(f"{name}: {gone} row(s) of pictures past the main one dropped ({size}); "
+          f"the table holds {fv.count(local)}")
+    return 0
+
+
 def cmd_figures_embed(a) -> int:
     """`hold figures embed <collection>` — the collection's carried figures,
     embedded into its own space by the figure load (docs/notes/figure-
@@ -6971,6 +7054,13 @@ def cmd_figures_embed(a) -> int:
         land as landing, read_run, records as rec, runs as hold_runs, shard as shard_mod
 
     name, codex = col.resolve(a.root, a.collection, exact=True)
+    drop_left = getattr(a, "drop_left_out", None)
+    if drop_left is not None:
+        # A DELETION IS NOT MODEL WORK (operator, 2026-12-26, through München): it is its
+        # own verb, which asks no encoder and no embed setting, and starts no pass
+        print(f"louise: {name}: --drop-left-out is its own verb now, with no embedding pass: "
+              f"`louise hold figures drop-left-out {name} {drop_left}`", file=sys.stderr)
+        return 2
     if getattr(a, "release_oom", None):
         if not (a.text or "").strip():
             print(f"{name}: --release-oom says it in words (--text)", file=sys.stderr)
@@ -7031,9 +7121,6 @@ def cmd_figures_embed(a) -> int:
     renditions, _sliced = read_run._hooks(plugin)
     # the Met's and the Louvre's types embed their main picture only (fe.main_only)
     main = fe.main_only(plugin)
-    drop_left = getattr(a, "drop_left_out", None)
-    if drop_left is not None and not main:
-        raise CodexError(f"{name}: --drop-left-out: its plugin embeds every picture; none is left out")
 
     place = fe.placer(local)
 
@@ -7086,24 +7173,8 @@ def cmd_figures_embed(a) -> int:
     held_now = fe.HeldDigest(fv.held(local))
     rule_id = fe.rule_identity(codex, main=main)
     row_bytes = int(codex.space.dim) * (2 if str(codex.space.dtype) == "f16" else 4)
-    if drop_left is not None and not a.dry_run:
-        # A DELETION IS THE OPERATOR'S, WITH ITS SIZE (CLAUDE.md RULE 1): the rows are
-        # counted now, by a dry run over every part, and dropped only if that count is
-        # the one he confirmed
-        counted = fe.build(codex, parts=parts, figures_for=figures_for, held=fe.HeldDigest(fv.held(local)),
-                           embed=lambda images: [], write=lambda rows, replace: None,
-                           drop=lambda ids: None, faults=dict(faults), dry_run=True,
-                           log=lambda m: print(m, file=sys.stderr))
-        if counted.left_out != int(drop_left):
-            _release_lease(holder)
-            print(f"louise: {name}: --drop-left-out {drop_left}: the table holds {counted.left_out} "
-                  f"row(s) of pictures past the main one now (~{counted.left_out * row_bytes / 1e6:.1f} MB "
-                  f"of vectors) — nothing dropped; confirm that count", file=sys.stderr)
-            return 2
-        print(f"  left out    {counted.left_out} row(s) of pictures past the main one: dropped as "
-              f"confirmed (~{counted.left_out * row_bytes / 1e6:.1f} MB of vectors)", file=sys.stderr)
-    if getattr(a, "rescan", False) or drop_left is not None:
-        done, why = {}, ("--rescan" if getattr(a, "rescan", False) else "--drop-left-out") + ": every part is read"
+    if getattr(a, "rescan", False):
+        done, why = {}, "--rescan: every part is read"
     else:
         done, why = fe.read_cursor(a.root, name, rule=rule_id, held=held_now.digest())
     if why:
@@ -7120,7 +7191,7 @@ def cmd_figures_embed(a) -> int:
             faults=faults, before_write=before_write,
             threads=threads, lanes=recipe.concurrency if recipe is not None else 1, stop=stop,
             log=lambda m: print(m, file=sys.stderr), dry_run=a.dry_run,
-            done=done, on_checkpoint=checkpoint, drop_left_out=drop_left is not None)
+            done=done, on_checkpoint=checkpoint)
     except emb.GateDeferred as e:
         print(f"louise: deferred: {e}", file=sys.stderr)
         return 3
@@ -7159,7 +7230,7 @@ def cmd_figures_embed(a) -> int:
     elif out.left_out:
         print(f"  left out    {out.left_out} row(s) of pictures past the main one, kept "
               f"(~{out.left_out * row_bytes / 1e6:.1f} MB of vectors): only the main picture is "
-              f"embedded; `--drop-left-out {out.left_out}` deletes them")
+              f"embedded; `louise hold figures drop-left-out {name} {out.left_out}` deletes them")
     if out.faulted or out.skipped_faults:
         print(f"  faults      {out.faulted} new, {out.skipped_faults} kept from before "
               f"({fe.faults_path(a.root, name)})")
@@ -10478,10 +10549,16 @@ def build_parser() -> argparse.ArgumentParser:
                    help="read every part, whatever the part cursor shows done "
                         "(state/figure-cursor.json), and write the cursor anew")
     p.add_argument("--drop-left-out", type=int, metavar="ROWS", default=None,
-                   help="delete the held vectors of pictures past the main one (a plugin that embeds "
-                        "its main picture only: the Met, the Louvre), if ROWS is the count a dry run "
-                        "over every part finds now; every part is read")
+                   help="refused: the deletion is its own verb, `hold figures drop-left-out`")
     p.set_defaults(fn=cmd_figures_embed)
+
+    p = fverbs.add_parser("drop-left-out",
+                          help="delete the held vectors of pictures past the main one (a plugin that "
+                               "embeds its main picture only: the Met, the Louvre); no encoder asked")
+    root_arg(p); p.add_argument("collection")
+    p.add_argument("rows", type=int, nargs="?", default=None,
+                   help="the count to delete, as confirmed; without it the rows are only counted")
+    p.set_defaults(fn=cmd_figures_drop_left_out)
 
     p = vverbs.add_parser("export",
                           help="a signed bundle of one shard's vectors (09 §9.7)")
