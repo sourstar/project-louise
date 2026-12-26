@@ -62,7 +62,7 @@ export class Session {
   }
 
   /** A place told of aloud by the guide, in the reader's language: a subject of its own, which the
-   *  reader's next question follows. Nothing is shown or said where no source speaks of it. */
+   *  reader's next question follows; more of it follows what was said. Nothing is shown or said where no source speaks of it. */
   tell(tale: Tale, lang: string): Promise<Did> { return this.ask(tale.question, { spoken: true, tale, lang }); }
 
   /** `spoken`: its answer is read aloud. */
@@ -82,10 +82,10 @@ export class Session {
       const near = tale ? '' : await this.where(live.stop.signal);
       if (!mine()) return over();
       const here = near ? [{ role: 'user', content: near }, { role: 'assistant', content: 'Understood.' }] as Turn[] : [];
-      const history = tale ? [] : [...this.turns.slice(here.length - TURNS), ...here];
+      const history = tale ? (tale.goes ? this.turns.slice(-TURNS) : []) : [...this.turns.slice(here.length - TURNS), ...here];
       if (near) this.shown.set({ near });
       let result: SearchAnswer | null = null;
-      const searched = await this.run(live, 'search', { search: { query: q, history, kind: tale ? 'facts' : 'auto' } }, (kind, data) => {
+      const searched = await this.run(live, 'search', { search: { query: q, history: tale ? [] : history, kind: tale ? 'facts' : 'auto' } }, (kind, data) => {
         if (kind !== 'result') return;
         const d = data as { result: SearchAnswer; search_id: string | null };
         searchId = d.search_id;
@@ -100,7 +100,7 @@ export class Session {
         this.shown.set({ ...fresh, ...got });
       }
       this.shown.set({ phase: 'answering' });
-      const ended = await this.run(live, 'answer', { answer: { messages: [...history, { role: 'user', content: q }], search_id: searchId, kind: tale ? 'facts' : 'auto', ...(lang ? { answer_lang: lang } : {}) } }, (kind, data) => {
+      const ended = await this.run(live, 'answer', { answer: { messages: [...history, { role: 'user', content: q }], search_id: searchId, kind: tale ? 'facts' : 'auto', ...(tale ? { style: 'tale' } : {}), ...(lang ? { answer_lang: lang } : {}) } }, (kind, data) => {
         if (kind === 'read') this.shown.set({ read: (data as { count: number }).count });
         if (kind !== 'delta') return;
         raw += (data as { text: string }).text;
@@ -113,7 +113,7 @@ export class Session {
       if (spoken) this.voice.ended(answer);
       if (ended.state !== 'done') { this.dropped('answer', ended); return raw.trim() ? 'told' : 'failed'; }
       // only an answer that ended whole joins the conversation
-      if (answer.trim()) this.turns = [...(tale ? [] : this.turns), { role: 'user', content: q } as Turn, { role: 'assistant', content: answer.slice(0, ANSWER_CHARS) } as Turn].slice(-2 * TURNS);
+      if (answer.trim()) this.turns = [...(tale && !tale.goes ? [] : this.turns), { role: 'user', content: q } as Turn, { role: 'assistant', content: answer.slice(0, ANSWER_CHARS) } as Turn].slice(-2 * TURNS);
       this.shown.set({ phase: 'done', notice: '' });
       this.live = null;
       return 'told';

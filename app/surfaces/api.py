@@ -1365,6 +1365,9 @@ class ChatBody(BaseModel):
     # named, its spelling modernised for the model, its translation pointed
     # at (app/ask/historical.py; operator, 2026-11-16); Speed skips it
     speed: bool = False
+    # how it is told: "tale" is a storyteller's, short and to be heard, from the
+    # same sources by the same rules (retrieval.TALE_RULE; operator, 2026-12-26)
+    style: Literal["answer", "tale"] = "answer"
     # `louise-chat` (app/ask/plain_chat.py, operator 2026-12-05): the client's own
     # sampling, passed to the chat model as sent; a search's answer ignores them
     max_tokens: int | None = None
@@ -1681,7 +1684,8 @@ def _build_answer(body: ChatBody, query: str, result: dict, source_chars: int,
         from ..ask import historical
         result, reads = historical.prepare(result, query, body.answer_lang, budget=source_chars)
     messages = retrieval.build_answer_messages(query, result, answer_lang=body.answer_lang,
-                                               source_chars=source_chars, default_lang=body.default_lang)
+                                               source_chars=source_chars, default_lang=body.default_lang,
+                                               style=body.style)
     used = retrieval.answer_hits_shown(result["hits"], source_chars) if result["hits"] else 0
     # keep prior turns for conversational context (before the sources turn)
     turns = [m for m in body.messages[:-1] if m.get("role") in ("user", "assistant")]

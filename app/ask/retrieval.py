@@ -2510,9 +2510,7 @@ def _plan_split(plan) -> dict[str, float]:
             if reading or translation else {})
 
 
-ANSWER_SYSTEM = (
-    "You are a research assistant over a large multilingual library of "
-    "public-domain books (Project Gutenberg). Answer the user's question using "
+_SOURCES_RULE = (
     "ONLY the numbered sources provided. Cite sources inline as [n]. Sources "
     "may be in a different language than the question: read them in their "
     "language, answer in the user's language. If the sources are insufficient, "
@@ -2522,6 +2520,43 @@ ANSWER_SYSTEM = (
     "them and never write the words REFERENCE FACT — no [n], no bracketed or "
     "parenthesised tag for them; only the numbered sources are cited, as [n]."
 )
+ANSWER_SYSTEM = (
+    "You are a research assistant over a large multilingual library of "
+    "public-domain books (Project Gutenberg). Answer the user's question using ") + _SOURCES_RULE
+
+#: THE STORYTELLER (operator, 2026-12-26: "start the storyteller style while we
+#: wait"; docs/notes/client-interfaces.md §9): `style: "tale"`, asked by the
+#: phone's guide, whose answer is heard on the way and not read. It changes how
+#: a thing is told, never what may be told: the sources' rule and WORK_RULE are
+#: the answer's own, and a teller's temptation — a scene, a feeling, a line of
+#: dialogue no source has — is forbidden by name.
+TALE_SYSTEM = (
+    "You are a guide travelling with the listener, and a good storyteller. Tell them of what the "
+    "question asks about, using ") + _SOURCES_RULE
+TALE_RULE = (
+    " Look first for the subject's own name in the sources. If no source names it, say in one sentence that these "
+    "sources do not speak of it, and stop: what they say of other things, of another town or of another of the "
+    "same name is not told in its place. If they say one thing of it, tell that one thing and stop. Your words "
+    "are heard, not read, by someone passing the place. Do not sum up the sources. Choose from them the ONE "
+    "matter most worth telling (a person, a decision, a mishap, a legend) and tell it from how it began to how "
+    "it ended, one thing leading to the next (because, but, so, until), with the few facts it needs; the rest is "
+    "left out, and the listener can ask for more. Begin with who did what and when, never with a greeting or a "
+    "word about the sources. At most 180 words, and as few as the sources give, in short whole sentences and "
+    "plain paragraphs: no heading, no list, no table, no bold, no parentheses, no abbreviations. Invent nothing: "
+    "no scene, no spoken words, no feeling, no weather, no number, no importance and no consequence that a "
+    "source does not state. Tell a legend as a legend; what a literary work narrates is not told at all. What you told earlier in this conversation is not told "
+    "again: tell another matter. THE MANNER, of a bridge that is not your subject: \"In 1342 the river took the "
+    "old bridge in a single night [4]. The town had no money for another, so for thirty years a ferryman carried "
+    "everyone across, and he grew rich [4]. When the council at last voted for stone, he was the one who spoke "
+    "against it [6].\" Take the manner, never the content."
+)
+#: said again after the sources, where the model follows it (as CITE_REMINDER is).
+#: What may not be told comes FIRST: with the telling alone, a small model given
+#: no source on the place told a history all the same, where the answer's style
+#: said there was none (Qwen3 4B, 2026-12-26; docs/notes/client-interfaces.md §9)
+TALE_REMINDER = ("If no source names the subject, answer only that these sources do not speak of it. Otherwise do not "
+                 "answer point by point and do not sum up: pick ONE matter of this very place and tell it aloud from "
+                 "its beginning to its end, in at most 180 words, every sentence resting on a source.")
 #: the header of a pinned fact's block (2026-12-12: headed "[reference]", the
 #: model took it for a citation and wrote "[reference][1]" in Normattiva's
 #: answers, once a yearless citation pinned many acts)
@@ -2872,8 +2907,10 @@ def answer_hits_shown(hits: list[dict], budget: int = ANSWER_SOURCE_CHARS) -> in
 
 def build_answer_messages(query: str, result: dict, answer_lang: str | None = None, *,
                           source_chars: int = ANSWER_SOURCE_CHARS,
-                          default_lang: str | None = None) -> list[dict]:
-    """`answer_lang` (an ISO code, STATUS 5j "show results in"): the model
+                          default_lang: str | None = None, style: str = "answer") -> list[dict]:
+    """`style`: "tale" is the storyteller's (TALE_RULE), else the answer's.
+
+    `answer_lang` (an ISO code, STATUS 5j "show results in"): the model
     answers in that language directly — cheaper than translating the
     answer afterwards, and the [n] citations stay aligned.
 
@@ -2916,7 +2953,7 @@ def build_answer_messages(query: str, result: dict, answer_lang: str | None = No
                         for c in result["catalog"][:8])
         blocks.append("[catalog matches]\n" + cat)
     context = "\n\n---\n\n".join(blocks) if blocks else "(no sources found)"
-    system = ANSWER_SYSTEM + WORK_RULE
+    system = (TALE_SYSTEM if style == "tale" else ANSWER_SYSTEM) + WORK_RULE + (TALE_RULE if style == "tale" else "")
     if any(h.get("reading") for h in shown_hits):
         from . import historical
         system += historical.SYSTEM_RULE
@@ -2960,6 +2997,8 @@ def build_answer_messages(query: str, result: dict, answer_lang: str | None = No
         after = (f"Write the answer in the language of the question above, not in the language of the "
                  f"sources; if the question is only a name, write it in {name}.")
     system += THINK_OFF
+    if style == "tale":
+        after += " " + TALE_REMINDER
     # after the sources and the question; the citation reminder stays the very
     # last thing the model reads (2026-10-13: without it last, it stopped citing)
     return [

@@ -4,7 +4,7 @@ import { events, follow } from '../src/job.ts';
 import { Node, type Answer, type Asked } from '../src/node.ts';
 import { nodeOf } from '../src/pair.ts';
 import { Guide, next, reach, tale, type Around, type Did, type Memory, type Near, type Tale } from '../src/guide.ts';
-import { speaks } from '../src/session.ts';
+import { Session, speaks } from '../src/session.ts';
 import { about, direction, heading, point, told, where } from '../src/place.ts';
 import { Reading } from '../src/reading.ts';
 import { RATE, Recording } from '../src/recording.ts';
@@ -155,4 +155,22 @@ test('the guide goes on by the positions alone, waits for the reader, and stops'
   g.hold(false); await at(100); assert.equal(names(), 'abbcdef'); g.hold(false); assert.equal(stops, h + 1);
   const s = stops; g.set(false); assert.equal(stops, s); assert.deepEqual(g.shown.get(), { on: false, held: false, says: '', place: null });
   await at(60_000); g.hold(true); assert.equal(g.shown.get().held, false); assert.equal(names(), 'abbcdef');
+});
+
+test('a place is told of as a tale, on its own; more of it goes on from what was told', async () => {
+  const asked: { kind: string; search?: { query: string; history: unknown[] }; answer?: { messages: { role: string }[]; style?: string } }[] = [];
+  const hit = { place: 1, title: 'Frauenkirche', text: 'built in 1468' };
+  const node = {
+    startJob: async (b: typeof asked[number]) => { asked.push(b); return b.kind; }, cancelJob: async () => {},
+    events: async (id: string) => new Response([
+      id === 'search' ? ['result', { search_id: 's', result: { lists: [{ hits: [hit] }] } }] : ['delta', { text: 'It was built in 1468 [1].' }], ['end', { state: 'done' }],
+    ].map(([k, d], i) => `id: ${i + 1}\nevent: ${k}\ndata: ${JSON.stringify(d)}\n\n`).join('')).body!,
+  };
+  const s = new Session(node as never, { grew() {}, ended() {}, stop() {} });
+  const place = { question: 'What is it?', title: 'Frauenkirche', names: ['Frauenkirche'] };
+  await s.ask('Who was here?'); assert.equal(await s.tell(place, 'de'), 'told');
+  assert.equal(await s.tell({ ...place, question: 'And then?', goes: true }, 'de'), 'told'); await s.ask('Why?');
+  const answers = asked.filter(a => a.kind === 'answer').map(a => [a.answer!.style, a.answer!.messages.length]);
+  assert.deepEqual(answers, [[undefined, 1], ['tale', 1], ['tale', 3], [undefined, 5]]);
+  assert.deepEqual(asked.filter(a => a.kind === 'search').map(a => a.search!.history.length), [0, 0, 0, 4]);
 });

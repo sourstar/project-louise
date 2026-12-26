@@ -299,6 +299,26 @@ and the compass value".
     the right" in a question too.
   - **NOT MEASURED, NOT TRIED on a phone:** the time from a place to its first
     word, how often the sources speak of one, the locked screen, the battery.
+- **The storyteller** (operator, 2026-12-26: "start the storyteller style while
+  we wait"). `style: "tale"` of an answer's request (07 §7.4), which the guide
+  sends: at most 180 words, one matter from its beginning to its end, no list
+  and no heading. HOW it is told changes, never WHAT may be:
+  the sources' rule and the works' rule are the answer's own, and inventing a
+  scene, a line spoken, a feeling or a number is forbidden by name
+  (`retrieval.TALE_RULE`). "More" sends what was told before it, not to be told
+  again. A node without it ignores the field and answers as before.
+  - **Tried here on a small model** (Qwen3 4B Q4_K_M, CPU, temperature 0.3; five
+    sources written for it: the place, a legend, its namesake in Dresden, a
+    novel, a tomb). First wording: every fact in a row, and Dresden's church in
+    the German one. Second, with no source on the place: a history INVENTED,
+    where the answer's style said there was none. So what may not be told is
+    said first, no least length is asked, and an example shows the manner: with
+    no source on the place, "these sources do not speak of it" in 7 runs of 7;
+    with one sentence, that sentence and that nothing more is said, 6 of 6. The
+    phone, too, asks for no tale where no source names the place.
+  - **NOT TRIED on the node's model.** The 4B still leans to summing up, and errs
+    in German and Italian in the answer's style as in the tale's; how the
+    node's own model tells is judged by ear after the deploy.
 - **Android Auto, first step** (operator, 2026-12-26: "start Android Auto while
   we wait"; `phone/modules/car/`). The guide is shown in the car as a MEDIA app:
   the place told of, play, pause, next, "More of this"; "play … on Louise" is a

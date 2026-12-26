@@ -15,7 +15,8 @@ export type Level = 1 | 2;
 export interface Memory { of(key: string): { level: Level; at: number } | null; set(key: string, level: Level, at: number): void }
 /** `nothing`: no source speaks of it. `stopped`: before a word was told. */
 export type Did = 'told' | 'nothing' | 'stopped' | 'failed';
-export interface Tale { question: string; title: string; names: string[] }
+/** `goes`: more of what was just told, which is not told again. */
+export interface Tale { question: string; title: string; names: string[]; goes?: boolean }
 export interface Guided { on: boolean; held: boolean; says: string; place: Near | null }
 interface Does {
   around(p: NonNullable<ReturnType<typeof told>>, stop: AbortSignal): Promise<Around>;
@@ -96,7 +97,7 @@ export class Guide {
     if (this.telling) { if (now - this.telling > TELL_LONG) this.does.stop(); return; }
     if (this.does.busy()) { this.quiet = now; return; }
     if (now - this.quiet < PAUSE) return;
-    if (this.more && this.last) { this.more = false; void this.tell(this.last.place, this.last.inside, 2); return; }
+    if (this.more && this.last) { this.more = false; void this.tell(this.last.place, this.last.inside, 2, true); return; }
     if (now < this.wait) return;
     const where = told(position, heading, now);
     if (where) void this.look(where, position.speed);
@@ -120,10 +121,10 @@ export class Guide {
     }
   }
 
-  private async tell(place: Near, inside: string[], level: Level): Promise<void> {
+  private async tell(place: Near, inside: string[], level: Level, goes = false): Promise<void> {
     this.telling = this.now();
     this.shown.set({ place, says: 'Looking for what is written of it…' });
-    const did = await this.does.tell(tale(place, inside, level)).catch((): Did => 'failed');
+    const did = await this.does.tell({ ...tale(place, inside, level), goes }).catch((): Did => 'failed');
     this.telling = 0;
     if (did === 'told') {
       this.does.memory.set(place.key, level, this.now());

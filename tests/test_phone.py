@@ -114,6 +114,7 @@ def test_the_logic_on_the_app_itself(isolated_config, monkeypatch, tmp_path):
     munich(monkeypatch, tmp_path)
     turns: list = []
     langs: list = []
+    styles: list = []
     monkeypatch.setattr(condense, "_ask", lambda t, q: turns.append(t) or json.dumps({"question": f"{q} in München"}))
 
     def stream(messages, temperature=0.3):
@@ -122,7 +123,7 @@ def test_the_logic_on_the_app_itself(isolated_config, monkeypatch, tmp_path):
         return SimpleNamespace(whole=True)
     monkeypatch.setattr(llm, "chat_stream", stream)
     monkeypatch.setattr(api.retrieval, "build_answer_messages",
-                        lambda q, r, answer_lang=None, **kw: langs.append(answer_lang) or [{"role": "system", "content": "s"},
+                        lambda q, r, answer_lang=None, **kw: langs.append(answer_lang) or styles.append(kw["style"]) or [{"role": "system", "content": "s"},
                                                                {"role": "user", "content": q}])
     clips: list[bytes] = []
     monkeypatch.setattr(transcribe, "transcribe", lambda audio, name, ctype, fields, **kw: clips.append(audio) or transcribe.Answer(
@@ -142,4 +143,4 @@ def test_the_logic_on_the_app_itself(isolated_config, monkeypatch, tmp_path):
     # the guide: each place a question of its own, no conversation before it, answered in the reader's language
     assert [c[0] for c in calls[2:]] == ["What is Marienplatz, Altstadt, München, and what is its history?",
                                          "What is Frauenkirche, Altstadt, München, and what is its history?"]
-    assert langs == [None, None, "de"] and len(turns) == 2
+    assert langs == [None, None, "de"] and len(turns) == 2 and styles == ["answer", "answer", "tale"]
