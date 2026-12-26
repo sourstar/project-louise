@@ -489,6 +489,15 @@ louise hold
                                                                        every snapshot of such a collection counts them too, so every collection holding
                                                                        images shows its images row); exit 3 on a deferral (no validated run); writes (added
                                                                        2026-12-13, docs/notes/figure-embeddings.md)
+              drop-left-out <collection> [ROWS]
+                                                                       a plugin that embeds its main picture only (the Met, the Louvre): the held vectors of
+                                                                       its other pictures, over every part of the latest snapshot, under the figures lease. No
+                                                                       encoder is asked, no embed setting or Images box read, no pass started. Without ROWS:
+                                                                       their count and size, nothing dropped. With ROWS: dropped only if ROWS is the count
+                                                                       found now (exit 2 otherwise), 2,000 a commit; a stop finishes its commit and says how
+                                                                       many went (exit 130); then compacted. `figures embed --drop-left-out` refuses and
+                                                                       names this verb (added 2026-12-26, the operator through München: a deletion tied to
+                                                                       the embedding pass "is fucking wrong")
   vectors     build <collection> [--shard <slice>/<n> | --delta ID]    embed; a signed bundle about every 15,000 chunks
               import <collection> (--bundle DIR | --archive ID [--retry] [--corpus DIR] [--shards …]) [--snapshot ID]
                      [--strict --allow KEY …] [--require-t3] [--budget] [--seed HEX]
@@ -2786,7 +2795,7 @@ signal does not shorten that. The unit per stage:
 | `snapshot create` | atomic: the file is written last and is there entire or not at all |
 | `snapshot discard` | the member: the parts move first and the snapshot file last, so an interrupted discard still names its snapshot and a re-run moves the rest |
 | `vectors build` | the batch: the chunks in flight to the encoder, each written only from an answer naming a validated run (03 §3.3) |
-| `figures embed` | the request in flight: its answers written, the rest asked again on resume; answers are written every 256 figures and at the stop (added 2026-12-13). A resume starts at the first part its cursor does not show finished (`state/figure-cursor.json`, judged by the part's content, the rule and the table; `--rescan` reads every part; amended 2026-12-24). A plugin that embeds its main picture only (the Met, the Louvre: `FIGURES_EMBEDDED = "main"`) keeps the held vectors of its other pictures until `--drop-left-out ROWS` deletes them, ROWS the count a dry run over every part finds at that moment (amended 2026-12-24, the operator: "only the main one is. Delete the embeddings of the other ones") |
+| `figures embed` | the request in flight: its answers written, the rest asked again on resume; answers are written every 256 figures and at the stop (added 2026-12-13). A resume starts at the first part its cursor does not show finished (`state/figure-cursor.json`, judged by the part's content, the rule and the table; `--rescan` reads every part; amended 2026-12-24). A plugin that embeds its main picture only (the Met, the Louvre: `FIGURES_EMBEDDED = "main"`) keeps the held vectors of its other pictures until `hold figures drop-left-out <c> ROWS` deletes them, ROWS the count it finds over every part at that moment (amended 2026-12-24, the operator: "only the main one is. Delete the embeddings of the other ones"; its own verb since 2026-12-26) |
 | `vectors import`, `share contribute` | the bundle, marked applied in the same transaction as its last row |
 | `index build` | the part |
 | `check`, `share attest` | the sampled part; an attestation is written only for a completed check |
