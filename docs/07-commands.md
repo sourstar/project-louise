@@ -762,6 +762,13 @@ louise dev                                                             operator 
                                                                        its own unit fetch (images first, the JSON last, the budget); a held one is not asked
                                                                        again. Read at a pass's start: restart a running one. Writes the corpus's
                                                                        .met-first.json (app/acquire/met.py FIRST)
+  model-rename OLD=NEW [OLD=NEW …] [--apply]                          a model server entry renamed on this node's side: the quoted value in the collection files,
+                                                                       the recipes and platform.toml, and the `server|model` keys of the gated loads, the pins
+                                                                       and our own unloads (`state/gate-twin/loads.json`, `model-pins.json`, `model-unloads.json`).
+                                                                       A served name is in no run id: no statement, receipt or vector moves. Without --apply:
+                                                                       what would change, and what else under state/ names an old name (left alone). --apply
+                                                                       writes, under the worker lock (exit 3 while the worker runs); refused (exit 2) where a
+                                                                       new key is already held (added 2026-12-26, docs/notes/nemotron-served-names.md)
   cache-evict [--idle-hours H] [--dry-run]                             the packs built from the source downloads idle H hours (default 24), removed and built again
                                                                        upon need — what the worker does once an hour (operator, 2026-11-14: "only upon need");
                                                                        never one being built, nor one a reader asked for; writes

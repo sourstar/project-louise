@@ -9,7 +9,7 @@
 #   space.encoder.engine   the run the reference vectors are computed with,
 #                          read with `louise hold embedder run --encoder
 #                          http://192.168.178.10:30286 --api vega --model
-#                          vega-nemotron-3-embed-1b` (the comment under
+#                          vega-nemotron-3.5.1-embed-1b` (the comment under
 #                          [space.encoder]) and written there as the table
 #                          [space.encoder.engine]: `new` refuses a recipe
 #                          without it, and holds the endpoint to it. It is
@@ -25,12 +25,12 @@
 # (resolve and check, then what the run would do; it writes nothing):
 #
 #   louise hold collection new legi --recipe /config/recipes/legi-recipe.toml --name legi \
-#       --encoder http://192.168.178.10:30286 --api vega --embed-model vega-nemotron-3-embed-1b \
-#       --cpu-model vega-nemotron-3-embed-1b-cpu --dry-run
+#       --encoder http://192.168.178.10:30286 --api vega --embed-model vega-nemotron-3.5.1-embed-1b \
+#       --cpu-model vega-nemotron-3.5.1-embed-1b-cpu --dry-run
 #
 # then the same without --dry-run:
 #
-#   louise hold collection new legi --recipe /config/recipes/legi-recipe.toml --name legi --encoder http://192.168.178.10:30286 --api vega --embed-model vega-nemotron-3-embed-1b --cpu-model vega-nemotron-3-embed-1b-cpu
+#   louise hold collection new legi --recipe /config/recipes/legi-recipe.toml --name legi --encoder http://192.168.178.10:30286 --api vega --embed-model vega-nemotron-3.5.1-embed-1b --cpu-model vega-nemotron-3.5.1-embed-1b-cpu
 #
 # The licence is YELLOW (operator, 2026-11-08, choice A): Licence Ouverte 2.0
 # is open with a condition, attribution, which 04 §4.4 puts in yellow, as

@@ -14,9 +14,9 @@
 # "NeuRIS"; a name is local, the space is the same.) Dry run first:
 #
 #   louise hold collection new eurlex --recipe /config/recipes/eurlex-recipe.toml \
-#       --name eurlex --space-from legi_F --cpu-model vega-nemotron-3-embed-1b-cpu --dry-run
+#       --name eurlex --space-from legi_F --cpu-model vega-nemotron-3.5.1-embed-1b-cpu --dry-run
 #   louise hold collection new eurlex --recipe /config/recipes/eurlex-recipe.toml \
-#       --name eurlex --space-from legi_F --cpu-model vega-nemotron-3-embed-1b-cpu
+#       --name eurlex --space-from legi_F --cpu-model vega-nemotron-3.5.1-embed-1b-cpu
 #
 # Then (operator, 2026-11-13: "download all languages, embeds only the
 # selected languages"):
