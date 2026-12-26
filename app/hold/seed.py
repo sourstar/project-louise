@@ -273,7 +273,13 @@ def _copy_parts(jobs: list[Callable[[], str]], counts: dict[str, int], *,
     (invariant 2). The first failure in the parts' order is the one raised.
 
     THE STANDARD: `concurrent.futures.ThreadPoolExecutor` with
-    `shutdown(cancel_futures=True)`; the house pattern is `forget.stores_under`."""
+    `shutdown(cancel_futures=True)`; the house pattern is `forget.stores_under`.
+    `cancel_futures` acts only once the main thread reaches it: until then a
+    free copy thread takes the next job (the suite of 2026-12-26 saw all 20
+    start behind a refusal while the main thread was descheduled). So the
+    failing copy's own thread, and the main thread on a stop, set `ended`,
+    and a job taken after it returns at once without starting."""
+    import threading
     from concurrent.futures import ThreadPoolExecutor
     from app.engines import parallel
     if not jobs:
@@ -283,11 +289,28 @@ def _copy_parts(jobs: list[Callable[[], str]], counts: dict[str, int], *,
         for job in jobs:
             counts[job()] += 1
         return
+    ended = threading.Event()
+
+    def guarded(job: Callable[[], str]) -> Callable[[], str | None]:
+        def run() -> str | None:
+            if ended.is_set():
+                return None                          # not started: a resume copies it
+            try:
+                return job()
+            except BaseException:
+                ended.set()
+                raise
+        return run
     pool = ThreadPoolExecutor(max_workers=n, thread_name_prefix="seed-copy")
     try:
-        futures = [pool.submit(job) for job in jobs]
+        futures = [pool.submit(guarded(job)) for job in jobs]
         for f in futures:
-            counts[f.result()] += 1
+            outcome = f.result()
+            if outcome is not None:
+                counts[outcome] += 1
+    except BaseException:
+        ended.set()
+        raise
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
 

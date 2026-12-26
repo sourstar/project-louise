@@ -20,7 +20,9 @@ It lives once in the node's store, `<LOUISE_ROOT>/state/cpu-reference/<key>/`
 - `store(codex, role, weights)`: the store's directory for that key, where
   `hold embedder cpu-reference` makes one (`cpu_reference.obtain`);
 - `put(codex, role, …)`: a reference written under its key;
-- `twin(model)`: the CPU twin's model name, so nobody has to name it.
+- `twin(model)`: the CPU twin's model name, so nobody has to name it;
+- `text_weights_of(codex, role, weights)`: a text run of the figure load is
+  held to the text weights' reference (one-nemotron-load.md §5).
 
 Nothing here resolves by a collection's name or root: no collection holds a
 copy, and no collection-side code finds or copies one (the per-collection
@@ -86,6 +88,22 @@ def store(codex, role: str, weights: str) -> Path:
     return files.node_directory(key(codex, role, weights))
 
 
+def text_weights_of(codex, role: str, weights: str) -> str:
+    """THE FIGURE LOAD'S TEXT IS THE TEXT WEIGHTS' (docs/notes/one-nemotron-load.md
+    §5, amended 2026-12-25): a document or query run that states the space's
+    own figure-load digest (09 §9.3 `figures_load_weights`: `H` of the text
+    weights and the projector) is held to the reference of the space's text
+    weights. The digest binds those weights, and a text input never reaches
+    the projector; the gate still holds every answer to the reference, so a
+    load whose projector moved a text vector fails it. The figures role keeps
+    the figure-load digest; any other digest is returned as given."""
+    if role == FIGURES or getattr(codex.space, "figures", None) is None:
+        return str(weights)
+    if str(weights) != codex_mod.figures_load_weights(codex.space):
+        return str(weights)
+    return str(codex.space.encoder.weights)
+
+
 def resolve(codex, role: str, weights: str, count: int, *,
             whole: bool = False) -> files.CpuReference | None:
     """THE REFERENCE for this role's inputs on this node, whichever
@@ -93,6 +111,7 @@ def resolve(codex, role: str, weights: str, count: int, *,
     gives it at the encoder's width, as the store keeps it, uncut for a
     truncated space (what a CPU twin, asked at that width, is compared with:
     `hold embedder cpu-reference --compare`)."""
+    weights = text_weights_of(codex, role, weights)
     d = files.node_directory(key(codex, role, weights), make=False)
     if not d.is_dir():
         return None

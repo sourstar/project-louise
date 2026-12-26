@@ -119,6 +119,35 @@ table, as two peers' vectors do. They are held together by the same tolerance,
 which measurement 3 measures here. Queries meet both. A query embedded by either
 run is held to the same check before it is used.
 
+**V4. THE FIGURES LOAD'S TEXT IS THE TEXT RUN'S (operator, 2026-12-25, in the
+architecture session, verbatim: "Fucking rule 1: the fucking combined embedder
+has been made to numerically match the text only embedder, now you fucking
+consider the text embeddings like made by the fucking combined embedder").**
+RULE 1's amendment of V1 and §1 row 1: the figures load is NOT gated again
+for text. The gate of a space on the figures load (by `hold embedder check
+--model …-figures`, or by a deferral) first asks the load the space's sixteen
+fingerprint texts, one at a time, and again in reverse order (32 short
+requests, seconds). When both passes give back, byte for byte, the
+`fingerprint` of a passing statement of the text run for that space and role,
+the figures load's run is the text run's function on text: its text answers
+are held to that statement, and the text run's CPU reference and stored
+vectors are its own. Recorded in the collection's `state/gate-same.json`
+(`runs.record_same`: the figures run, the text run, the fingerprint, when),
+read by `runs.statements_for_space`, so the write check, `text_load` (V1) and
+the card admit the figures run by the text run's statement; a sibling of the
+space borrows the record as it borrows statements. When the bytes differ the
+full gate runs, as before, against the text weights' CPU reference (§5).
+
+| Choice | Pros | Cons |
+|---|---|---|
+| **Same bytes on the sixteen carry the text run's statement (built)** | 32 short requests per space instead of a gate per space; RULE 1: the bytes are proven the same | The record is node state beside the statements, unsigned; the figures load's reproducibility across its own loads rests on München's measurement 2, not re-measured per space |
+| A gate per space on the figures load (as designed before) | Every number measured on the load itself | Recomputes evidence the bytes already prove; the 15 gates |
+
+Standardised alternative, written down: content-addressed identity (the run as
+the digest of what it computes, not of how it is loaded) would make the two
+loads one run with no record; it needs VeGa to state a text run without the
+projector, an engine change.
+
 ## 4. `context_on_demand` and the canary on the figures load
 
 Without `context_on_demand`, the figures load holds its context (the KV cache
@@ -147,6 +176,35 @@ figures gate (`hold embedder check … --figures`) exact with them.
   weights and the space's inputs, not on a run (`run_check.no_cpu_reference`).
   The text reference made with `vega-nemotron-3-embed-1b-cpu` is therefore the
   figures run's text reference too. No new reference is needed.
+
+  *Amended 2026-12-25 (München's reading on 5abb22a: the gate of
+  gutenberg-nemo on the figures load exited 2, "no CPU reference for the
+  document side's weights sha256:18bb3467…").* The line above was wrong as
+  built: the key's weights are the weights the RUN STATES, and the figures load
+  states the figure load's digest (09 §9.3 `figures_load_weights`: the text
+  weights and the projector), not the text weights. So no reference was found.
+  The fix is in the one resolution (`app/rage/reference.py` `resolve`): for the
+  document and query roles, a run stating the space's own figure-load digest
+  is held to the reference of the space's text weights. Why that is the same
+  reference, not a weaker one:
+  - the digest binds the text weights (it is `H` of them and the projector),
+    so the statement proves the text file is the space's;
+  - a text input never reaches the projector (the projector encodes image
+    chunks only, figure-embeddings.md D4), so the CPU twin's answers on text
+    are the text twin's;
+  - and it is not assumed: the gate still holds every answer of the run to
+    that reference at 0.999 and to its own bytes, so a load whose projector
+    did move a text vector fails the gate. München's vectors-sample on the
+    figures load re-embedded 1,143 stored text chunks at median cosine
+    1.000000, 0 failed.
+
+  | Choice | Pros | Cons |
+  |---|---|---|
+  | **Hold text runs of the figures load to the text reference (built)** | No CPU hours; one reference per text weights, as the store means it; the gate still measures | One more line in the resolution |
+  | A CPU reference under the figure-load digest (`-figures-cpu` over the 512 text items) | No rule | Hours of CPU per space for bytes the text twin already gave; a second copy of one reference under another key |
+
+  The figures ROLE is unchanged: it is keyed on the figure-load digest, as it
+  always was.
 - **`-figures-cpu` stays** for the figures reference, as it is.
 - Both twins are pageable host loads, used only to make a reference once per
   node and never resident at rest. Merging them would save one model file and
