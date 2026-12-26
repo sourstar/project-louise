@@ -21,7 +21,7 @@ ROUTE IS BUILT.
    own page.
 
 Not here: the search options the API lacks, and the new name for the EU act's
-`history`. They are 05's, with 07 §7.3's `--history`, in a draft of their own.
+`history`. They are 05's: [search-options-amendment.md](search-options-amendment.md).
 
 ## 1. The operator's decisions (2026-12-26: LocalAI's approach, B1, C1)
 
@@ -87,7 +87,7 @@ change that day.
 
 ## 3. What is left
 
-1. 05: the search options the API lacks and the `history` rename, DRAFTED
-   2026-12-26: [search-options-amendment.md](search-options-amendment.md).
+1. 05: the search options the API lacks and the `history` rename: DONE
+   2026-12-26, [search-options-amendment.md](search-options-amendment.md).
 2. Then the debug log, the routes, and the GUI, in client-interfaces.md's order.
    The addresses written elsewhere in 05 and 07 change with each route.

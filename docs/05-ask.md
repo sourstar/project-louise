@@ -199,6 +199,11 @@ M spaces therefore returns M lists, each holding up to the requested
 number of results, ordered as the collections were named; when none
 were named, by the bytes of `space_id`.
 
+The lists stay separate. Where a search covers several spaces, each result also
+carries its `place` in the order §5.6's merge gives across them (*amended
+2026-12-26, not yet built*): a page that shows one list shows that one, and says by `merged_by`
+how it was made.
+
 **One list per question.** Every leg answers one question, and by
 default that question is relevance to the query text: `question` is the
 literal `"relevance"`, every collection's legs carry it, and in this
@@ -441,6 +446,30 @@ The fields, with their values:
 | `freshness` | present only on request: `current` · `newer-at-source` · `unreachable` · `unavailable` — the last when the plugin has no per-record current form for this record (one read from a static archive, a copy built before records carried a content hash), said rather than guessed (*amended 2026-10-07*) |
 | `reranked` | whether the list's order is the reranker's (§5.6) or the fused order |
 
+**What the Ask page shows, every client is given** (*amended 2026-12-26; NOT YET
+BUILT, but for `moved_by`, `relevance`, `merged_by` and `merge_withheld`*).
+Beside each result, ABSENT where there is nothing to say:
+
+| field | value |
+|---|---|
+| `place` | the result's place in the one order across spaces (§5.6's merge), from 1: what the Ask page shows and an answer's [n] counts along. `rank` stays its place in its own list |
+| `collection` | the local name of the collection it is from, which the reader's address needs |
+| `chapter` | the chapter the chunk is in |
+| `genre` | its source's genre (§5.4, *amended 2026-12-16*) |
+| `origin_url` | on every result, not a red-class one's alone: the page at the source |
+| `plates` | each picture the text mentions: the plate, or the link to the page that shows it |
+| `moved_by`, `relevance` | what moved it, and by how much (§5.2, §5.6) |
+
+Beside the lists:
+
+| field | value |
+|---|---|
+| `search_id` | names this search for 10 minutes: an answer asked with it is written from these results, not from a second search (07 §7.4) |
+| `searched_as`, `condense` | the question as searched, where a conversation changed it, and how |
+| `language` | the languages searched, and whether the question's translation was unavailable, so that a narrower search is never silent |
+| `catalog` | the titles the catalogue leg matched |
+| `reranked`, `merged_by`, `merge_withheld` | per collection, whether it was reranked; how the lists were merged, and why not by relevance (§5.6) |
+
 **Figures are placed, never ranked.** Nothing embeds a picture, so a
 figure is never scored, never fused and never a leg: it is a fact about
 the chunk that was returned, of the same kind as a reference source's
@@ -646,7 +675,9 @@ not successful and why, so it never fails silently"). A legal collection
 whose origin keeps an act's past versions apart from its base (EUR-Lex: the
 consolidations, its `history/lang=<l>` slice) may hold none of them. A
 question that cites an article of such an act and asks for its past —
-`history: true` on `louise_search`, `--history` on `ask search`, the
+`versions: true` on `louise_search`, `--versions` on `ask search` (*renamed
+from `history` by the amendment of 2026-12-26, §5.4; `history` until it is
+built*), the
 question's own words on the Ask page ("history of", "storia", "Fassungen",
 …), or `as_of` with the act's version on that day not held — has the
 versions the collection lacks fetched from the origin now: listed by one
@@ -659,7 +690,7 @@ process's request, ahead of its own regular fetching (operator, 2026-11-16),
 lands it in the history slice, indexes it like any unit, and
 embedded on demand (§5.3's queue, where `embed_slices` names the slice);
 its cited article is pinned as a fact in this answer, labelled as fetched
-now. Never on an ordinary search. The answer's `history` says what was
+now. Never on an ordinary search. The answer's `versions` says what was
 asked and how each fetch ended — `fetched`, `limit`, `timeout`,
 `unreachable`, `not-found`, `refused` (the language not held, the origin's
 403, the free-space floor), `error` — with its reason; nothing that was
@@ -681,7 +712,8 @@ platform image and change only with it:
 
 ```
 louise_search(query, collections?, annotations?, space?, filters?, limit?,
-              rerank_depth?, as_of?, freshness?, history?, translate?, all_languages?,
+              rerank_depth?, as_of?, freshness?, versions?, history?, translate?, all_languages?,
+              speed?, quick?, mode?, show_in?,   -- versions, history and this line: amended 2026-12-26, below; NOT YET BUILT
               kind?)   -- kind: auto (default) | facts | literature | all (amended 2026-11-27)
     → {lists: [{space_id, question, hits: [<result, §5.3>]}],   -- question is "relevance" (§5.1)
        kind_applied, kind_by,     -- the kind the search applied, and "the reader" | "the question" | "not decided in time" | "not decided"
@@ -691,8 +723,8 @@ louise_search(query, collections?, annotations?, space?, filters?, limit?,
        withheld: [{collection_id, shards, reason}],
        legs_withheld: [{collection_id, leg, reason}],     -- leg is "vector", "catalog" or "text"; the copy IS searched, on its other legs (§5.3, amended 2026-11-23)
        translations: [...],   -- shards: a list, or "all" for a copy in quarantine (§5.3)
-       history: {requested, limit, timeout_s,
-                 fetches: [{collection, act, language, version, status, why}]} | null}   -- §5.3, amended 2026-11-16
+       versions: {requested, limit, timeout_s,
+                  fetches: [{collection, act, language, version, status, why}]} | null}   -- §5.3, amended 2026-11-16; `history` until 2026-12-26's amendment is built
     filters: {keys?: <canonical id> | {not: <canonical id>},      -- §5.2, amended 2026-10-25
               <facet field>: <value> | {not: <value>}}         -- a range facet's value is "FROM..TO",
                                                                -- either end omitted for open (§5.7; amended 2026-10-25)
@@ -778,6 +810,33 @@ the edges of §5.5 from a record's uid or a canonical id, in both
 directions, restricted to one relation type when `relation` is given,
 `depth` hops deep (1 by default). The command line's `ask search`
 (07 §7.3) and the HTTP routes (07 §7.4) return the same objects.
+
+**Every option of the Ask page is an option of the search** (*amended
+2026-12-26*, operator: "Add the options, rename one history";
+docs/notes/search-options-amendment.md; NOT YET BUILT). The Ask page, the
+HTTP routes, `louise_search` and `ask search` take the same options, with the
+same defaults, and one function answers them all:
+
+| option | values | what it does |
+|---|---|---|
+| `speed` | false by default | the reader's Speed (§5.6): no reading of older language with its period's help; a stand-in reranker where the node names one |
+| `quick` | false by default | the text leg searches the question's language and English only |
+| `mode` | `hybrid` (default), `fts`, `dense`, `catalog` | one leg alone, or all |
+| `show_in` | an ISO code; none by default | a work's one hit is shown in that language where an edition in it was found (§5.3) |
+| `history` | `[{role, content}]`, oldest first, at most 12; none by default | the conversation before the question: a follow-up is rewritten to stand alone before it is searched (07 §7.4), and `searched_as` says how |
+| `versions` | false by default | an EU act's past versions, fetched on request (§5.3) |
+
+The Ask page's one Quality/Speed switch sets `speed` and `quick` together, and
+the page always sends `translate: true`; the default stays false, so what a
+script measured before stays comparable. `ask search` has no conversation and
+takes no `history`. Louise's own chat model is still offered only what it can
+know: none of these.
+
+**`history` was the EU act's switch until this amendment.** A `history` that is
+true or false is refused, and the refusal names `versions`: 422 over HTTP,
+an error from the MCP tool, which must check it, since it checks no type today.
+The command line's `--history` is an unknown option. The old meaning is never
+guessed.
 
 *Amended 2026-11-03* (operator: "fix the way any model interfaces with
 louise"). `ask chat` searches before its model answers: it runs the

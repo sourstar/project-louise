@@ -192,7 +192,7 @@ node.
    the whole GUI, replacing today's (§1, §4).
 3. ~~The `history` rename and the page's options in the API, a wire change?~~
    DECIDED: "Add the options, rename one history" (§4). The new name is
-   fixed with the API's design, in docs/05 and docs/07 before the code; it
+   `versions` (2026-12-26, [search-options-amendment.md](search-options-amendment.md)); it
    reaches the API, the MCP tool (`louise_search`), the CLI's `--history`
    and the answer's `history` field (05 §5.3).
 4. ~~The car client: React Native, Flutter, or native?~~ DECIDED: React
