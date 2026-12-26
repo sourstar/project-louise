@@ -32,6 +32,10 @@ _KIND_OF = {
     "manoscritto": "manuscripts", "manoscritti": "manuscripts", "testo manoscritto": "manuscripts",
     "materiale grafico": "images",
     "testo a stampa": "printed", "materiale a stampa": "printed", "testo digitale": "printed",
+    # words of one library each, read on the whole harvest from what they are on
+    "teato a stampa": "printed", "testo": "printed", "monografia antica": "printed", "moografia antica": "printed",
+    "item": "printed", "registry": "printed", "internet resources": "printed",
+    "partiture musicali a stampa": "sheet-music", "manoscritto musicale": "sheet-music", "still image": "images",
 }
 _PRINTED = {"s": "periodicals", "a": "articles"}
 #: where neither format has a type word: the term of the origin's thesaurus
@@ -95,7 +99,8 @@ COLLECTIONS = {
 }
 
 _ISIL = re.compile(r"[\s,;–-]*\bIT[-:]([A-Z]{2}\d{4})\s*$")
-_PART_OF = re.compile(r"^'fa parte di:'\s*(.*)$", re.S)
+#: `'fa parte di:'`, and its other spellings: `"fa parte di:"`, `'fa parte di: '`
+_PART_OF = re.compile(r"""^(['"])\s*fa parte di\s*:?\s*\1\s*:?\s*\*?\s*(.*)$""", re.S | re.I)
 _CATALOGUE_ID = re.compile(r"\s*\{([^{}]*)\}\s*$")
 _ISSUE = re.compile(r"\s*\((\d{4})(?:[-/]\d{1,4})*:([^()]*)\)\s*$")
 _SMALL = {"a", "ad", "al", "alla", "da", "dal", "dei", "degli", "del", "della", "delle", "dello", "di", "e", "ed",
@@ -104,8 +109,41 @@ _SMALL = {"a", "ad", "al", "alla", "da", "dal", "dei", "degli", "del", "della", 
 
 def clean(text: str) -> str:
     """A stated text as a person reads it: the entities the origin escaped
-    twice (`&amp;quot;`) read, spaces single."""
-    return re.sub(r"[ \t\n]+", " ", _MARKS.sub("", html.unescape(text))).strip()
+    twice (`&amp;quot;`) read, the catalogue's `\\1911!` as the `[1911]` it
+    stands for, a text encoded twice (`MagÃ¬a`) once, spaces single."""
+    text = _MARKS.sub("", html.unescape(text))
+    if _TWICE.search(text):
+        text = re.sub(r"\S+", _once, text)
+    text = _BRACKET.sub(r"[\1]", text) if "\\" in text else text
+    return re.sub(r"[ \t\n]+", " ", text).strip()
+
+
+#: UTF-8 read as Windows-1252 and written out again: `Ã¬` for `ì`
+_TWICE = re.compile("[ÃÄÅ][\u0080-\u00bf\u0152-\u017e\u0192\u02c6\u02dc\u2013-\u203a\u20ac\u2122]")
+_BRACKET = re.compile(r"\\([^\\!\n]{1,60})!")
+
+
+def _once(m: re.Match[str]) -> str:
+    try:
+        return m[0].encode("cp1252").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return m[0]
+
+
+#: WHAT THE NATIONAL LIBRARY IN FLORENCE LOST. Its records come, in both
+#: formats, with every character beyond ASCII as two U+FFFD: `Rav\ufffd\ufffd`
+#: is Ravà, and the two marks around a title's article (`_MARKS`) are pairs too.
+#: The letter is gone and is not guessed; the marks are told from it, and go
+LOST = "\ufffd\ufffd"
+_LOST_ARTICLE = re.compile(rf"(?:^|(?<=[\s(\[\"])){LOST}([^\s'’\ufffd]{{1,5}}['’\s]\s*){LOST}")
+_LOST_MARK = re.compile(rf"(?:^|(?<=[\s(\[\"'’])){LOST}(?=[A-Z0-9\[\"*])")
+
+
+def title_of(text: str) -> str:
+    """A title without the marks around its article; a letter lost is one `\ufffd`."""
+    if LOST not in text:
+        return text
+    return _LOST_MARK.sub("", _LOST_ARTICLE.sub(r"\1", text)).replace(LOST, "\ufffd")
 
 
 #: the catalogue's non-sorting marks around an article (`\x98La \x9ccronaca`),
@@ -214,14 +252,14 @@ def part_of(level: str, title: str, catalogue_ids: list[str], mag: dict[str, Any
                     "id": periodical_id(catalogue_ids)})
     for line in stated(mag, pico, "relation"):
         m = _PART_OF.match(line)
-        if m is None or not m[1].strip():
+        if m is None or not m[2].strip():
             continue
-        text, ident, year, issue = m[1], None, None, None
+        text, ident, year, issue = m[2], None, None, None
         if i := _CATALOGUE_ID.search(text):
             ident, text = i[1].strip(), text[:i.start()]
         if i := _ISSUE.search(text):
             year, issue, text = int(i[1]), i[2].strip() or None, text[:i.start()]
-        out.append({"title": text.strip(), "year": year, "issue": issue, "id": ident})
+        out.append({"title": title_of(text.strip()), "year": year, "issue": issue, "id": ident})
     return out
 
 
@@ -311,6 +349,14 @@ def collection(mag: dict[str, Any], pico: dict[str, Any]) -> tuple[str | None, s
         if "#" in address and (name := re.sub(r"[\s_]+", " ", unquote(address.rpartition("#")[2])).strip()):
             return name, None
     return None, said[0] if said else None
+
+
+def rights(mag: dict[str, Any], pico: dict[str, Any]) -> list[str]:
+    """What the record itself says of its rights, beside the portal's licence:
+    `CC BY`, `Copyright: Comune Città di Castello`, `Solo uso personale`."""
+    said = (*words(mag, "bib", "dc:rights"), *words(pico, "dc:rights"), *words(pico, "oai:rights"),
+            *words(pico, "dcterms:license"))
+    return list(dict.fromkeys(t for t in map(clean, said) if t))
 
 
 def page_url(pico: dict[str, Any]) -> str | None:

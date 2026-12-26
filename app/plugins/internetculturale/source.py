@@ -49,10 +49,11 @@ from app.acquire.oai_ledger import LEDGER, ROOT
 from app.engines.backend import OriginForm, Template
 from app.format import chunking
 from app.rage import scan
+from app.store import one_text
 from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure, Issue, LicenseClass, Modality,
                     Mutability, PrivacyClass, RawDoc, UnindexableDocument, heard_stop)
 from .. import cursor
-from . import card, oai, pairing
+from . import card, describe, oai, pairing
 
 SOURCE_ID = "internetculturale"
 #: a manifest locator: the `mag` page's path, the `pico` page's from the
@@ -60,10 +61,12 @@ SOURCE_ID = "internetculturale"
 LOCATOR_SEP = "::"
 #: 09 §9.5: `extra`'s keys, fixed for the collection's life
 EXTRA_KEYS = ("identifier", "url", "kind", "level", "access", "library", "holder", "isil", "collection", "part_of",
-              "date_span", "languages", "people", "places", "catalogue_ids", "sets", "mag", "pico")
+              "date_span", "languages", "people", "places", "other_titles", "incipit", "related", "rights", "catalogue_ids",
+              "sets", "mag", "pico")
 
 ISSUES = {
-    "no-title": "the record states no title",
+    "no-title": "the record states no title; one is supplied in square brackets where it names its people or its whole",
+    "letters-lost": "the origin sends letters of this record as unreadable; each is shown as one mark",
     "kind-not-read": "a type word the kinds table does not list; the record's kind is not-stated",
     "date-not-read": "a date no rule reads; the record has none",
     "language-not-read": "a language word the table does not list; read as und",
@@ -88,37 +91,6 @@ def split_locator(locator: str) -> tuple[Path, Path, str]:
     if not ident or not found:
         raise ValueError(f"not a locator of {SOURCE_ID}: {locator!r}")
     return Path(mag), Path(base) / pico, ident
-
-
-_YEARS = re.compile(r"\d{4}")
-
-
-def section_text(title: str, extra: dict[str, Any], subjects: list[str], mag: dict[str, Any],
-                 pico: dict[str, Any]) -> str:
-    """What the text index and the encoder read (the note, §6): the
-    description in the catalogue's words, a line a field. Image lists and scan
-    data are never in it.
-
-    AN ISSUE'S IS ITS PERIODICAL'S (the note, §6: one text per title): its own
-    number and date are fields (`part_of`, `date`), so a title's issues have one
-    text and any of them can carry it. A date that is the periodical's whole
-    run (`1881-1945`) is the periodical's, and stays."""
-    issue = extra["level"] == "s"
-    dates_ = card.stated(mag, pico, "date")
-    said = {
-        "Autori": [p["name"] + (f" ({p['role']})" if p["role"] else "") for p in extra["people"]
-                   if p["name"] != card.ANONYMOUS],
-        "Fa parte di": [b["title"] for b in extra["part_of"] if not issue],
-        "Data": [d for d in dates_ if len(set(_YEARS.findall(d))) > 1] if issue else dates_,
-        "Pubblicazione": card.stated(mag, pico, "publisher"),
-        "Soggetti": subjects,
-        "Luoghi": extra["places"],
-        "Descrizione": card.stated(mag, pico, "description"),
-        "Raccolta": [extra["collection"]] if extra["collection"] else [],
-        "Biblioteca": [extra["holder"] or extra["library"]],
-    }
-    lines = [title] if title else []
-    return "\n".join(lines + [f"{label}: {' ; '.join(dict.fromkeys(v))}" for label, v in said.items() if any(v)])
 
 
 class InternetCulturaleSource:
@@ -275,7 +247,7 @@ class InternetCulturaleSource:
                 issues.append(Issue(code, detail[:200]))
         bib = next(iter(mag.get("bib") or ()), None)
         level = str(bib.get("@level") or "") if isinstance(bib, dict) else ""
-        title = next(iter(card.stated(mag, pico, "title")), "")
+        title = card.title_of(next(iter(card.stated(mag, pico, "title")), ""))
         if not title:
             issues.append(Issue("no-title"))
         kind, word = card.kind(level, mag, pico)
@@ -294,15 +266,21 @@ class InternetCulturaleSource:
         # `pico` adds the thesaurus's addresses to its subjects: kept in it
         subjects = card.stated(mag, {}, "subject")
         access = next(iter(oai.words(mag, "gen", "access_rights")), None)
+        linked = describe.relations(kind, card.stated(mag, pico, "relation"))
         extra = {
             "identifier": ident, "url": card.page_url(pico), "kind": kind,
             "level": level or None, "access": {"0": "private", "1": "open"}.get(access or ""),
             "library": card.library(sets[0]) if sets else None, "holder": holder, "isil": isil,
             "collection": collection, "part_of": belongs, "date_span": span.edtf if span else None,
-            "languages": languages, "people": people, "places": card.stated(mag, pico, "coverage"),
+            "languages": languages, "people": people, "places": describe.places(card.stated(mag, pico, "coverage")),
+            "other_titles": linked["titles"], "incipit": linked["incipit"], "related": linked["related"],
+            "rights": card.rights(mag, pico),
             "catalogue_ids": catalogue_ids, "sets": sets, "mag": mag, "pico": pico,
         }
-        text = section_text(title, extra, subjects, mag, pico)
+        title = title or describe.supplied_title(extra, card.stated(mag, pico, "date"))
+        text = describe.text(title, extra, subjects, span.date if span else None, mag, pico)
+        if "\ufffd" in text:
+            issues.append(Issue("letters-lost"))
         return CanonicalDoc(
             uid=f"{self.source_id}:{raw.ref.native_id}",
             title=title,
@@ -320,8 +298,16 @@ class InternetCulturaleSource:
     def one_text_of(self, doc: CanonicalDoc) -> dict[str, Any] | None:
         """The title an issue is of, its date and its number (app/store/
         one_text.py): one of a title's issues carries its text. An issue with
-        no catalogue number stands alone, as every other record does."""
+        no catalogue number stands alone, as every other record does.
+
+        PICTURES DESCRIBED IN THE SAME WORDS are one text too: a photographer's
+        shots of one sitting (Turin's cinema museum: 40,540 photographs, 4,782
+        descriptions). Each is told from the others by its inventory number."""
         x = doc.extra
+        if x["kind"] == "images" and doc.sections:
+            at = [oai.words(x["mag"], "bib", "holdings", n) for n in ("inventory_number", "shelfmark")]
+            number = next((v[0] for v in at if v), None) or next(iter(x["catalogue_ids"]), None)
+            return {"title": one_text.alike(doc.sections[0][1]), "date": doc.date, "issue": number}
         belongs = next(iter(x["part_of"]), None) if x["level"] == "s" else None
         if belongs is None or not belongs["id"]:
             return None

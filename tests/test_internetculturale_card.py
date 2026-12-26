@@ -37,7 +37,7 @@ def test_a_date_reads_as_the_years_it_states(text, span, date):
     assert (got.edtf, got.date) == (span, date)
 
 
-@pytest.mark.parametrize("text", ["s.d.", "S.d", "", "191951-5-1", "11899-1910", "727", "32", "T. 10", "VI", "VII",
+@pytest.mark.parametrize("text", ["s.d.", "S.d", "", "11899-1910", "727", "32", "T. 10", "VI", "VII",
                                   "metà 08. sec.", "0000", "7164", "1900-1800", "18991341"])
 def test_what_no_rule_reads_is_not_a_date(text):
     assert dates.read(text) is None
@@ -66,7 +66,7 @@ def test_mag_dates_first_then_pico_then_its_period_then_the_issue_an_article_is_
     assert _dated(temporal=["start=1991; end=2000;"]) == ("1991/2000", "1991")
     assert _dated(temporal=["start=1991; end=s.d.;"]) == ("1991/..", "1991")
     assert _dated("a", belongs=[{"year": 1862}]) == ("1862/1862", "1862")
-    assert _dated(mag=["s.d.", "191951-5-1"]) == ["191951-5-1"], "undated is a statement, a slip is counted"
+    assert _dated(mag=["s.d.", "11899-1910"]) == ["11899-1910"], "undated is a statement, a slip is counted"
 
 
 def test_two_stated_dates_are_a_range():

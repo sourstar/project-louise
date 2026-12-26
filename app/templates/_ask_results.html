@@ -199,7 +199,7 @@
   {# A PERIODICAL'S ONE HIT (05 §5.3, amended 2026-12-26): its issues by
      date, from the year the question names; the reader lists them all #}
   {% if h.issues and h.issues.count > 1 %}{% set coll = h.source_collection or (h.chunk_id.split(':')[0]) %}
-  <div class="note issues">{{ '{:,}'.format(h.issues.admitted if h.issues.admitted is defined else h.issues.count) }} issues{% if h.issues.admitted is defined %} match, of {{ '{:,}'.format(h.issues.count) }}{% endif %}{% if h.issues.first %}, {{ h.issues.first }} to {{ h.issues.last }}{% endif %}:
+  <div class="note issues">{{ '{:,}'.format(h.issues.admitted if h.issues.admitted is defined else h.issues.count) }} {{ 'with this same description' if h.issues.alike else 'issues' }}{% if h.issues.admitted is defined %} match, of {{ '{:,}'.format(h.issues.count) }}{% endif %}{% if h.issues.first %}, {{ h.issues.first }} to {{ h.issues.last }}{% endif %}:
     {% for i in h.issues.listed %}<a href="/read/{{ coll }}/{{ i.native_id }}" target="_blank" rel="noopener">{{ i.date or 'undated' }}{% if i.issue %}, {{ i.issue }}{% endif %}</a> · {% endfor %}
     <a href="/read/{{ coll }}/{{ h.book_id }}" target="_blank" rel="noopener">all, by year</a>
   </div>

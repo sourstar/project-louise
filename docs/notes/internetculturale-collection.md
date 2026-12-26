@@ -105,6 +105,11 @@ its token is known to state an offset; following tokens one at a time is not bui
   began is asked for. If the counts still differ, the whole identifier list is
   walked and each missing record is asked for by `GetRecord`. If they differ even
   then, the run stays open and says so.
+- **A page one record breaks** (*added 2026-12-26*): the list names two records that
+  do not exist (`…CNMD0000243154`, `…TO0265_Giordano_278_A-B_3`), and every
+  `ListRecords` over one answers 500, in both formats. Such a page is taken record by
+  record, by `GetRecord`; what the origin says does not exist is named in
+  `complete.json` (`unserved`) and counted against its list.
 - **Updates**: weekly, `from=` a day before the last pass, both formats. Nothing had
   changed between 1 and 26 December 2026.
 - **Deletions** are not announced (`deletedRecord=no`). An update that ends with more
@@ -266,7 +271,9 @@ of their own).
 | `metà XIX secolo dal 1840 al 1860` | `1840/1860`: stated years win over the words |
 | `post 1415`, `1853 sgg.` | `1415/..`, `1853/..` |
 | `19..` | `1900/1999` |
-| `s.d.`, `191951-5-1`, `seconda metà 06. sec.` | not read; the words kept |
+| `__/10/1828` · `23/__/1740` · `29/08/17XX` | October 1828 · 1740 · `1700/1799` |
+| `191951-5-1` | 1 May 1951: the century written twice, on ~1,000 photographs |
+| `s.d.`, `11899-1910`, `seconda metà 06. sec.` | not read; the words kept |
 
 **Early, mid and late are the thirds of the range they qualify** (operator,
 2026-12-26), a century, a decade or any other: of n years, `inizio` is the first
@@ -340,6 +347,73 @@ most 18 ms (a title of 20,000 issues).
 
 The encoder is the default, Nemotron (invariant 7). Token counts are measured on the harvest, not guessed here.
 
+### The text, by kind
+
+(*Added 2026-12-26*, operator: "Figure out how to properly parse this
+heterogeneous material".) Measured on 1,234,100 records and on 29,701 drawn from
+every library and read by the parser before and after.
+
+**What a field holds follows the kind of thing more than the library.** How alike
+two records' elements are (Jaccard, 1 = the same):
+
+| two records drawn from | descriptive fields (`mag bib`) | all of `mag` |
+|---|---|---|
+| anywhere | 0.61 | 0.58 |
+| one library | 0.79 | 0.84 |
+| one kind | **0.83** | 0.78 |
+| one library and one kind | 0.93 | 0.93 |
+
+The library shows in the scanning data, which is not read for the text. And the
+libraries LABEL what differs: `'titolo uniforme:' …`, `[consistenza] …`. So the rules
+are one table by label and a few rows by kind (`describe.py`), not 136 parsers.
+
+| rule | why | records |
+|---|---|---|
+| other titles enter the text (`extra.other_titles`) | a poster is found by its original title, a newspaper by its former name | 13.6 % |
+| an article's year, a periodical's run of years enter it | a date line on 83.6 % of texts, 47.2 % before | 208,600 articles |
+| holdings, numbering, sheet sizes, printers' marks stay out | they describe the shelf, not the thing | ~337,000 |
+| `[S.l. : s.n.]` stays out | "no place, no publisher" | ~258,000 |
+| Dewey numbers, bare place codes (`IT`, `4108`) stay out | no words | |
+| a record with no title gets one in square brackets (ISBD's sign for a supplied title) | Pisa's letters: `[Cardella Giuseppe ; Ferrucci Michele, 12/06/1854]` | 3,838 |
+| `extra.rights`: what the record says of its own rights | `CC BY`, `Copyright: …`, `Solo uso personale` | ~40,000 |
+| `"fa parte di:"`, `'fa parte di: '` read as `'fa parte di:'` | other spellings of one label | |
+| `__/10/1828`, `29/08/17XX`, `191976-2-3` read | a part unknown; the century written twice | ~3,700 |
+
+**Pictures described in the same words are one text** (the mechanism of the
+newspaper titles, keyed on the text itself): the cinema museum in Turin has 40,540
+photographs and 4,782 descriptions, up to 512 alike. One hit, the others beneath
+it. No information is lost: the texts are identical. Con: a picture waits for the
+parse to end before it is embedded, as an issue does.
+
+**What cannot be repaired.** Florence's National Library sends, in both formats,
+every character beyond ASCII as two U+FFFD (Ravà comes as `Rav` and two marks).
+In titles about two thirds are the marks around an article, which are told apart
+and dropped. The rest are letters, lost on ~36,000 records: they are not guessed,
+each shows as one mark and the record is counted (`letters-lost`). A search for the
+accented word misses them.
+
+### One collection, not one a source
+
+(*Evaluated 2026-12-26*, at the operator's request.)
+
+| | one collection, sliced by kind (**kept**) | one a library | one a kind |
+|---|---|---|---|
+| collections | 1 | 136, of which 79 under 1,000 records and 41 under 100 | 9 |
+| parsing | one set of rules | the same rules: 72 libraries have more than one type of thing | the same rules |
+| a search | one ranking | 136 lists to merge, each to be calibrated (05 §5.6) | 9 lists |
+| what it cuts | nothing | 8 shared projects (57,000 records: Puglia's newspapers are four libraries'), 15 of 1,307 newspaper titles | few links |
+| what it gains | | a library's own licence line and update on its own | a chunker or encoder of its own |
+
+- **For a split:** every "part of" link that resolves stays inside its library, so
+  a split by library would break none.
+- **Against:** the origin, the harvest, the licence of the catalogue, the encoder and
+  the chunker are one, and choosing what to hold or embed is what slices are for
+  (02 §2.3: an independent part is a slice, never a separate collection).
+- **The library stays a filter**, as the collection and the kind.
+- **When a source would earn its own collection:** when it is another ORIGIN, a
+  library's own catalogue with more than ICCU has (Florence's, with its letters
+  whole), or when a kind needs another encoder. Neither is so today.
+
 ## 7. Decisions
 
 | | decided (operator, 2026-12-26) |
@@ -350,6 +424,7 @@ The encoder is the default, Nemotron (invariant 7). Token counts are measured on
 | newspaper contents | a second stage: OCR, as a step-sister (§8) |
 | the catalogue | fixed rules only; no model, no outside source (§5) |
 | slices | by kind, nine (§5); proposed to the operator, who did not object |
+| one collection or several | one (§6); evaluated at the operator's request, 2026-12-26 |
 | scanned text pages | never embedded as images (§8) |
 
 None is open.
@@ -398,5 +473,6 @@ harvest is needed.
    object, a song in Neapolitan, an article, a record of each kind, one with no title. A coverage
    test: every field of both formats reaches the record.
 4. The harvest on the node, under `deploy/supervise-pass.sh`.
+   **Done 2026-12-26**: the text by kind, `describe.py` (§6).
 5. Counts on the whole harvest (the card's tables re-counted, §5; no two records with one native id; issues and what they share, OCR, IIIF, tokens),
    then `hold collection new`. One text per periodical title is **done 2026-12-26** (§6).

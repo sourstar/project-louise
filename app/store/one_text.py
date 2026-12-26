@@ -20,9 +20,15 @@ Its keys stand in this order, so one index on the column gives a title's
 issues by date with no sort (`INDEX`). Two values of one plugin only
 (app/engines/embed_select.py `ONE_TEXT`); gutenberg's `{"author":…` never
 starts like it.
+
+RECORDS OF ONE DESCRIPTION are the same case (2026-12-26): a photographer's
+forty shots of one sitting, each a record, all described in the same words.
+Their "title" is `alike(text)`, a digest of the text itself, so what one
+carries is exactly what the others would have.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any, Iterable
@@ -36,6 +42,15 @@ INDEX = "CREATE INDEX IF NOT EXISTS idx_documents_work ON documents(work)"
 #: a row held back, as a condition; never NULL, so it may be negated
 HELD_BACK = (f"(substr(COALESCE(work,''),1,{len(HEAD)})='{HEAD}' "
              f"AND substr(work,-{len(CARRIES)})<>'{CARRIES}')")
+
+
+#: a title that is no title: the records whose text is the same
+ALIKE = "="
+
+
+def alike(text: str) -> str:
+    """The name of the group of records described by exactly `text`."""
+    return ALIKE + hashlib.blake2b(text.encode("utf-8"), digest_size=12).hexdigest()
 
 
 def value(title: str, date: str | None, issue: str | None, *, text: bool = False) -> str:

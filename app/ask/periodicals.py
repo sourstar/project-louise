@@ -9,6 +9,10 @@ from the first year the question names, where it names one. An issue is
 reached by its title and its date, through these lists, never by a text of
 its own.
 
+PHOTOGRAPHS OF ONE DESCRIPTION are held the same way (`one_text.alike`): one
+hit, the others beneath it, and `alike` says that they are no issues. One
+alone is an ordinary hit.
+
 Two hits of one title can still meet: an issue embedded before the choice was
 made keeps its vector. The better ranked stays.
 
@@ -111,6 +115,10 @@ def attach(con, collection, hits: list[dict[str, Any]], query: str = "", among: 
             continue
         title = said["title"]
         issues = _count(con, title)
+        if title.startswith(one_text.ALIKE):
+            if issues["count"] < 2:
+                continue
+            issues["alike"] = True
         only = under.get(title)
         if only is not None:
             rows = [r for r in con.execute(one_text.ISSUES_SQL, (*one_text.span(title), -1))
@@ -142,9 +150,13 @@ def for_reader(con, work: str | None, year: str = "") -> dict[str, Any] | None:
     for r in con.execute(one_text.ISSUES_SQL, (*one_text.span(said["title"]), -1)):
         y = one_text.year_of((one_text.read(r["work"]) or {}).get("date"))
         years[y] = years.get(y, 0) + 1
+    alike = said["title"].startswith(one_text.ALIKE)
+    if alike and sum(years.values()) < 2:
+        return None
     year = "" if year == "none" else year or None
     shown = year if year in years else one_text.year_of(said.get("date"))
     rows = [_issue(r) for r in con.execute(one_text.ISSUES_SQL, (*one_text.span(said["title"], shown), A_YEAR))]
     return {"date": said.get("date") or None, "issue": said.get("issue") or None, "count": sum(years.values()),
+            **({"alike": True} if alike else {}),
             "years": sorted(years.items()), "year": shown,
             "listed": [i for i in rows if one_text.year_of(i["date"]) == shown]}

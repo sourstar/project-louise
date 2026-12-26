@@ -40,11 +40,14 @@ _MONTHS = ("gennaio|genn?|febbraio|febbr?|marzo|mar|aprile|apr|maggio|magg?|giug
 _MONTH_OF = {"gen": 1, "feb": 2, "mar": 3, "apr": 4, "mag": 5, "giu": 6, "lug": 7, "ago": 8, "set": 9,
              "ott": 10, "nov": 11, "dic": 12}
 _ISO = re.compile(r"(\d{4})(?:[-/.](\d{2})(?:[-/.](\d{2}))?)?(?:T00:00:00)?")
-_DMY = re.compile(r"(\d{2})/(\d{2})/(\d{4})")
+#: a day or a month not known is written `__`: `__/10/1828`, `23/__/1740`
+_DMY = re.compile(r"(\d{2}|__)/(\d{2}|__)/(\d{4})")
+#: `191976-2-3`: the century, then the whole date (Città di Castello's photographs)
+_CENTURY_TWICE = re.compile(r"19(19\d{2})-(\d{1,2})-(\d{1,2})")
 _COMPACT = re.compile(r"(\d{4})(\d{2})(\d{2})")
 _WORDED = re.compile(rf"(?:(\d{{1,2}})\s+)?(?:({_MONTHS})\.?\s+)?(?:del\s+)?(\d{{4}})", re.I)
 #: `19..`, `18XX`, `171X`: a century or a decade, its last figures not given
-_PARTIAL = re.compile(r"(?:01/01/)?(\d{2})(\d?)[.X]{1,2}", re.I)
+_PARTIAL = re.compile(r"(?:(?:\d{2}|__)/(?:\d{2}|__)/)?(\d{2})(\d?)[.X]{1,2}", re.I)
 _CENTURY = re.compile(r"(?:sec(?:olo|\.)?\s*(\d{1,2}|[ivx]+)|(\d{1,2}|[ivx]+)\s*\.?\s*sec(?:olo|\.)?|([ivx]+))\.?", re.I)
 _PART = re.compile(r"(prima metà|seconda metà|primo quarto|inizio|inizi|metà|fine)\s+(?:del\s+)?(.+)", re.I)
 _FROM_TO = re.compile(r"\bdal (\d{4}) al (\d{4})\b", re.I)
@@ -83,7 +86,10 @@ def _stated(text: str) -> Span | None:
         y, mo, d = int(m[1]), int(m[2] or 0), int(m[3] or 0)
         said = _real(y) if text.endswith("-01-01T00:00:00") else _real(y, mo, d)
     elif m := _DMY.fullmatch(text):
-        y, said = int(m[3]), _real(int(m[3]), int(m[2]), int(m[1]))
+        month = int(m[2]) if m[2] != "__" else None
+        y, said = int(m[3]), _real(int(m[3]), month, int(m[1]) if m[1] != "__" else None)
+    elif m := _CENTURY_TWICE.fullmatch(text):
+        y, said = int(m[1]), _real(int(m[1]), int(m[2]), int(m[3]))
     elif m := _COMPACT.fullmatch(text):
         y, mo, d = int(m[1]), int(m[2]), int(m[3])
         if not (1 <= mo <= 12 and 1 <= d <= 31):

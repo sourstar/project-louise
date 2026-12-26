@@ -38,7 +38,8 @@ def _issue(n: int, year: str, number: str, *, title: str = "IEI0103821", name: s
                          (b'xsi:type="W3CDTF">1856<', f'xsi:type="W3CDTF">{year}<'.encode()),
                          (b"A. 31, giu., 3, fasc. 45", number.encode())):
             b = b.replace(was, now)
-        return b
+        # another title has none of this one's other names (`dc:relation`)
+        return b if title == "IEI0103821" else b.replace(b"Trasimeno", name.encode())
     return edit
 
 
@@ -369,3 +370,43 @@ def test_the_rows_word_sorts_by_date_within_its_title():
     lo, hi = one_text.span("T1", "1856")
     assert [w for w in words if lo <= w < hi] == words[2:]
     assert json.loads(words[1])["text"] == 1 and one_text.with_text(words[1], False) == one_text.value("T1", "1855", "9")
+
+
+# ---- pictures of one description -------------------------------------------------------
+
+PICTURE = ic.CASES["kind-images"]
+
+
+def _shots(root, names, words):
+    """One harvested picture as several: its identifier, and its title's words."""
+    for p in pairing.FORMATS:
+        rel = f"oai/{ic.RUN}/{p}/00000100.xml.zst"
+        rec = ic.RECORDS[p][PICTURE]
+        data = ic.HEAD + b"".join(
+            rec.replace(PICTURE.encode(), f"{PICTURE}-{n}".encode()).replace(b"</dc:title>", f" {w}</dc:title>".encode())
+            for n, w in zip(names, words)) + ic.TAIL
+        oai_pmh._land(root / rel, oai_pmh._packed(data))
+        Ledger(root).record(p, rel, oai_pmh.read_answer(data, "ListRecords").heads)
+    return [int(source.native_id_of(f"{PICTURE}-{n}")) for n in names]
+
+
+def test_pictures_described_in_the_same_words_are_one_text_and_one_hit(held):
+    a, b, c, alone = _shots(held.root, "abcd", ["ritrattoalfa"] * 3 + ["ritrattobeta"])
+    discovery.sync_collection(held.con, held.c)
+    _all(held)
+    carrier = min(a, b, c)
+    assert _carriers(held) & {a, b, c, alone} == {carrier, alone}
+    hit, = _search(held, "ritrattoalfa")
+    assert hit["book_id"] == carrier
+    assert hit["issues"]["alike"] and hit["issues"]["count"] == 3
+    assert {i["native_id"] for i in hit["issues"]["listed"]} == {a, b, c}
+    one, = _search(held, "ritrattobeta")
+    assert "issues" not in one, "one alone is an ordinary hit"
+    assert "issues" not in reader.document(held.c, alone) and reader.document(held.c, a)["issues"]["alike"]
+    assert sum("ritrattoalfa" in t for t in held.sent) == 1
+
+
+def test_the_page_says_the_same_description_and_never_issues_of_pictures():
+    env = web.TEMPLATES.env
+    src = env.loader.get_source(env, "_ask_results.html")[0]
+    assert "'with this same description' if h.issues.alike else 'issues'" in src

@@ -253,7 +253,8 @@ def shown_search(query: str, result: dict[str, Any], sources: Sources, *,
         if editions:
             head += " · other editions held: " + "; ".join(editions)
         if (h.get("issues") or {}).get("count", 0) > 1:
-            head += " · a periodical, {count} issues held, {first} to {last}".format(**h["issues"])
+            head += (" · one of {count} records with this same description" if h["issues"].get("alike") else
+                     " · a periodical, {count} issues held, {first} to {last}").format(**h["issues"])
         if n in older:
             head += older[n][0]
             body = older[n][1]

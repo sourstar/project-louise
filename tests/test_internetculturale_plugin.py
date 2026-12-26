@@ -158,7 +158,8 @@ def test_a_private_recording_says_so_and_keeps_its_people(case):
 
 def test_what_is_not_stated_is_absent_and_counted(case):
     d = case("no-title")
-    assert d.title == "" and "no-title" in [i.code for i in d.issues]
+    assert re.fullmatch(r"\[.+ ; .+, \d{4}\]", d.title) and "no-title" in [i.code for i in d.issues]
+    assert not card.stated(d.extra["mag"], d.extra["pico"], "title"), "supplied, and said so by its brackets"
     d = case("bad-date")
     assert d.date is None and d.extra["date_span"] is None and "date-not-read" in [i.code for i in d.issues]
     d = case("century")
