@@ -1318,7 +1318,7 @@ def read_document(request: Request, collection: str, book_id: int,
     # invariant 9: the whole text, to anyone who can reach Ask — the most
     # exposed door of all, and it never asked (audit, 2026-09-13)
     _refuse_withheld(c, "its text is read")
-    doc = reader.document(c, book_id, year=year)
+    doc = reader.document(c, book_id, **({"year": year} if year else {}))
     if doc is None:
         raise HTTPException(404, f"{collection} does not hold #{book_id}")
     highlights = [h for h in hl.split(",") if h]

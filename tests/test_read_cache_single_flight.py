@@ -228,6 +228,7 @@ def test_a_frame_decoded_into_bytes_is_the_frame_it_always_was(tmp_path):
 READERS = {
     "app/pack/records.py": "_frames",
     "app/plugins/wikidata/pack.py": "_groups",
+    "app/plugins/internetculturale/oai.py": "_CACHE",
     "app/plugins/legi/pack.py": "_groups",
     "app/plugins/pubmed/pack.py": "_groups",
     "app/plugins/wikipedia/archive.py": "_groups",
