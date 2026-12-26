@@ -2308,6 +2308,18 @@ sha256) → `{enrolled, enrolled_at}`, 422 naming the recording refused;
 log or an answer; swept at each start where the account is gone. A name
 changes the greeting, the voice (within the token's) and the reader's own
 toggles: NEVER a role or any access.
+*Amended 2026-12-26 (operator: "B", a passenger's voice on the reader's
+phone):* A COMPANION is somebody with no account who gave their voice on a
+reader's phone. `POST /api/ask/voiceprint/companions`, by the reader's own
+token: as above with `name` (1–40 letters) and the sha256 of a consent text of
+the companion's own (`companion_consents` of the `GET`, 13 languages) → `{id,
+name, enrolled, enrolled_at}`; the reader's own name, a voice like the
+reader's or like another companion's, and an eleventh companion are refused
+(422). `GET /ask/voiceprint` lists them (`companions`: `id`, `name`,
+`enrolled_at`, `again`); `DELETE /api/ask/voiceprint/companions/{id}` forgets
+one. Kept in `state/voiceprints/companions/<account>/` (0600), compared with
+that account's questions alone, named in no log, deleted with the account, by
+the sweep, and by `louise user voiceprint <name> --forget`.
 
 **THE USERS TAB** (*amended 2026-11-28*, operator: "on top a drop down
 menu to select the user. On the tab the user's first name and name (both
@@ -2477,7 +2489,8 @@ within the continuation window), `said` (the sentences just read, for the
 echo guard) → `{addressed, command, text}` (and, for a question where a
 voiceprint of the speaker model exists, `speaker` — a name or null — and
 with a name `speaker_settings` `{voice, phrases, followups}`, one `[voice]
-speaker` line of names and scores: SPEAKER RECOGNITION above): `command` is `wait`, `resume`,
+speaker` line of names and scores; `companion`, a name, with `speaker` null
+where the voice is a companion's of the asking account: SPEAKER RECOGNITION above): `command` is `wait`, `resume`,
 `stop` or `listen` (the name alone), `text` the question without the name.
 An utterance not addressed is answered with no text, and its words are never
 logged, kept or traced; each clip writes one `[voice] heard <s> s, vad …, stt

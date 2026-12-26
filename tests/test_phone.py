@@ -134,7 +134,7 @@ def test_the_logic_on_the_app_itself(isolated_config, monkeypatch, tmp_path):
         200, b"RIFF", "audio/wav", []))
     # the node knows a voice (tests/test_speaker.py is its own test)
     write_platform()
-    monkeypatch.setattr(speaker, "identification", lambda: SimpleNamespace(
+    monkeypatch.setattr(speaker, "identification", lambda owner=None: SimpleNamespace(
         hear=lambda frames: None, decided=lambda: speaker.Decision("heike")))
     users.add("heike")
     _, token = users.add("ada")

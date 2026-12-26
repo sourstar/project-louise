@@ -233,6 +233,17 @@ it sets the threshold and margin below, which ship provisional.
    only authority (§3; 07 §7.4). Tests hold this, and they hold that no
    vector reaches a log or an answer (a sentinel, as invariant 8's tests
    do).
+   **A companion** (operator, 2026-12-26, "B"; 07 §7.4): somebody with no
+   account, known by the voice they gave on a reader's phone. It amends items
+   2–5: one file each under `companions/<account>/`; the consent is the
+   companion's, by a text that says whose node keeps it; compared with that
+   account's questions alone. Pro: the guide knows a passenger. Con: another
+   person's biometric data is kept by the account's holder, and a companion
+   who wants it gone needs that phone, or the operator. An enrolment that
+   sounds like the owner or another companion (`enrol_min`) is refused, so
+   two very similar voices cannot both be companions. The same person with an
+   account AND as a companion under another name reads "unknown" (margin):
+   forget the companion.
 7. **Not in this build.** Naming segments inside diarization (§3.1, step
    3): the parakeet YAMLs no longer name a speaker model, and the vectors
    must come from the diarization bundle's own encoder.

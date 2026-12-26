@@ -1,7 +1,8 @@
 /** THE COMPANY (docs/notes/wikidata-plugins.md "The guide in the car"): who is
  *  listening, and what each was told. The phone's reader is always one. The
  *  others are SAID by the reader, or HEARD: the node knows the voice of an
- *  account that gave its own (app/ask/speaker.py), and says whose a question was.
+ *  account that gave its own, and of a companion who gave it on this phone
+ *  (app/ask/speaker.py), and says whose a question was.
  *  A name decides what is told again, and nothing else. */
 import type { Level, Memory } from './guide.ts';
 import { Store } from './store.ts';
@@ -59,7 +60,8 @@ export class Company implements Memory {
   }
   say(name: string): void { const n = name.trim().slice(0, 40); if (n && !(this.me && same(n, spoken(this.me)))) this.join(n, 'said'); }
   /** Whose voice a question was: null is nobody the node knows, undefined says nothing. */
-  heard(name: string | null | undefined): void {
+  heard({ speaker: name, companion }: { speaker?: string | null; companion?: string }): void {
+    if (companion) { this.join(companion, 'heard'); return; }
     if (name) { if (this.me && same(name, this.me)) this.show(); else this.join(spoken(name), 'heard'); }
     else if (name === null) this.show(true);
   }

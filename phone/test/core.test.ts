@@ -181,9 +181,11 @@ test('who is listening: said or heard, each with their own memory, and no place 
   const kept = { read: () => file, write: (all: object) => { file = JSON.parse(JSON.stringify(all)); } };
   const c = new Company(kept, 'augusto', () => now), names = () => c.shown.get().others.map(o => o.name).join();
   c.begin(); c.set('q1', 1, now);
-  c.heard('augusto'); c.heard(undefined); c.say(' Augusto '); c.say('  '); assert.equal(names(), '', 'the reader is no company');
-  c.heard(null); assert.equal(c.shown.get().unknown, true); c.set('q0', 1, now); assert.equal(c.shown.get().unknown, true);
-  c.heard('heike.b'); c.heard('Heike.B'); assert.equal(names(), 'Heike b'); assert.equal(c.shown.get().unknown, false);
+  c.heard({ speaker: 'augusto' }); c.heard({ speaker: undefined }); c.say(' Augusto '); c.say('  '); assert.equal(names(), '', 'the reader is no company');
+  c.heard({ speaker: null }); assert.equal(c.shown.get().unknown, true); c.set('q0', 1, now); assert.equal(c.shown.get().unknown, true);
+  c.heard({ speaker: 'heike.b' }); c.heard({ speaker: 'Heike.B' }); assert.equal(names(), 'Heike b'); assert.equal(c.shown.get().unknown, false);
+  c.gone('Heike b'); c.heard({ speaker: null, companion: 'Tante Uschi' }); assert.equal(names(), 'Tante Uschi', 'no account, by the name she gave'); assert.equal(c.shown.get().unknown, false);
+  c.gone('Tante Uschi'); c.heard({ speaker: 'heike.b' });
   // heard an hour in, she was in the car for what it told since it began
   assert.equal(c.of('q1')?.level, 1); assert.equal(c.before('q1'), '');
   // another trip: a place he knows and she does not

@@ -903,7 +903,9 @@ def ask_voiceprint(request: Request):
     s = speaker.settings()
     name = auth.account(getattr(request.state, "viewer", None))
     out: dict = {"available": s is not None, "account": bool(name),
-                 **voiceprints.status(name, s.model if s else None)}
+                 **voiceprints.status(name, s.model if s else None),
+                 # somebody with no account, who gave their voice on this reader's phone
+                 "companions": voiceprints.companions_status(name, s.model if s else None)}
     if s is None:
         return {**out, "why": speaker.OFF}
     return {**out, "consent": speaker.CONSENT_TEXT, "consent_sha256": speaker.consent_sha256(),
@@ -911,20 +913,16 @@ def ask_voiceprint(request: Request):
             "speech_seconds": speaker_enrol.MIN_SPEECH_S,
             # the guided flow's texts, by language (app/ask/speaker_texts.py): the
             # consent shown, its sha256 sent back; one sentence per recording
-            "consents": speaker.consents(),
+            "consents": speaker.consents(), "companion_consents": speaker.companion_consents(),
             "sentences": {k: list(v) for k, v in speaker_texts.SENTENCES.items()}}
 
 
-@ask_router.post("/ask/voiceprint")
-@ask_router.post("/api/ask/voiceprint", dependencies=NAMED)
-async def ask_voiceprint_enrol(request: Request):
-    """ENROLMENT, by the reader's own token: multipart, `clip` three to five
-    times (the page's 16 kHz WAV, 4–15 s each) and `consent`, the sha256 of
-    the consent text shown. The voiceprint replaces any earlier one; the
-    recordings are not kept. A refusal says which recording and why."""
+async def _enrolment(request: Request, companion: bool) -> JSONResponse:
+    """The recordings of one enrolment, read and enrolled: the reader's own, or
+    a companion's (`name` in the form) kept by the reader's account."""
     from starlette.concurrency import run_in_threadpool
-    from ..ask import speaker, speaker_enrol
-    name = _voiceprint_owner(request)
+    from ..ask import speaker, speaker_enrol, voiceprints
+    owner = _voiceprint_owner(request)
     if speaker.settings() is None:
         raise HTTPException(409, speaker.OFF)
     if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
@@ -942,16 +940,48 @@ async def ask_voiceprint_enrol(request: Request):
     try:
         clips = [await f.read(speaker_enrol.MAX_BYTES) for f in form.getlist("clip") if not isinstance(f, str)]
         consent = str(form.get("consent") or "")
+        who = (str(form.get("name") or ""), owner) if companion else (owner, "")
     finally:
         await form.close()
     try:
-        vp = await run_in_threadpool(speaker_enrol.enrol, name, clips, consent)
+        vp = await run_in_threadpool(speaker_enrol.enrol, who[0], clips, consent, who[1])
     except speaker_enrol.EnrolRefused as e:
         # which recording, so the page says it on that recording's own screen
         return JSONResponse({"detail": str(e), "clip": e.clip, "more": e.more}, status_code=422)
-    print(f"{time.strftime('%H:%M:%S')} [voice] voiceprint of {name} enrolled: {vp.clips} recordings, "
+    print(f"{time.strftime('%H:%M:%S')} [voice] voiceprint of {vp.label} enrolled: {vp.clips} recordings, "
           f"{vp.seconds:.0f} s of speech", flush=True)
-    return {"enrolled": True, "enrolled_at": vp.enrolled_at}
+    return JSONResponse({**({"id": voiceprints.companion_id(vp.name), "name": vp.name} if companion else {}),
+                         "enrolled": True, "enrolled_at": vp.enrolled_at})
+
+
+@ask_router.post("/ask/voiceprint")
+@ask_router.post("/api/ask/voiceprint", dependencies=NAMED)
+async def ask_voiceprint_enrol(request: Request):
+    """ENROLMENT, by the reader's own token: multipart, `clip` three to five
+    times (the page's 16 kHz WAV, 4–15 s each) and `consent`, the sha256 of
+    the consent text shown. The voiceprint replaces any earlier one; the
+    recordings are not kept. A refusal says which recording and why."""
+    return await _enrolment(request, companion=False)
+
+
+@ask_router.post("/api/ask/voiceprint/companions", dependencies=NAMED)
+async def ask_companion_enrol(request: Request):
+    """A COMPANION'S VOICE (operator, 2026-12-26, "B"; app/ask/speaker_enrol.py):
+    somebody with no account, on the reader's phone. As the reader's own, with
+    `name` and the companion's own consent text (`companion_consents`). Known
+    in this account's questions alone."""
+    return await _enrolment(request, companion=True)
+
+
+@ask_router.delete("/api/ask/voiceprint/companions/{id}", dependencies=NAMED)
+def ask_companion_forget(id: str, request: Request):
+    """One companion's voiceprint deleted, set up or not."""
+    from ..ask import voiceprints
+    owner = _voiceprint_owner(request)
+    gone = voiceprints.forget_companion(owner, id)
+    if gone:
+        print(f"{time.strftime('%H:%M:%S')} [voice] voiceprint of a companion of {owner} deleted", flush=True)
+    return {"enrolled": False, "forgotten": gone}
 
 
 @ask_router.delete("/ask/voiceprint")
@@ -2062,7 +2092,7 @@ async def ask_voice_heard(request: Request):
             raise HTTPException(429, "this reader's last clip is still being written down")
         _heard_busy.add(who)
     # nothing at all where speaker recognition is off or nobody is enrolled
-    ident = speaker.identification()
+    ident = speaker.identification(owner=auth.account(getattr(request.state, "viewer", None)))
     hook = {"on_speech": ident.hear} if ident is not None else {}
     # an admin's clip, traced (app/ask/query_trace.py): the VAD's and the STT's
     # state and return, the first stage of a spoken question
@@ -2118,6 +2148,8 @@ async def ask_voice_heard(request: Request):
         decision = ident.decided()
         print(decision.line(), flush=True)
         answer["speaker"] = decision.name
+        if decision.companion:                       # no account: a name, and no settings of anybody's
+            answer["companion"] = decision.companion
         if decision.name:
             answer["speaker_settings"] = speaker.effects(getattr(request.state, "viewer", None), decision.name)
     return answer

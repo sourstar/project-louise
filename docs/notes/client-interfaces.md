@@ -324,7 +324,7 @@ and the compass value".
   listens; the others are said ("Heike", Add) or heard.
   - **Heard.** While guiding, a question by voice goes to `/api/ask/voice/heard`
     (07 §7.4), which writes it down and says whose voice it was, where the node
-    has a speaker model and that account gave its voice. Nothing new on the node.
+    has a speaker model and that account gave its voice.
     A question it does not take is written down as before. A voice it knows
     nobody by is said, and nothing of it is kept.
   - **For the trip.** A voice heard is here two hours, a person said to be,
@@ -338,6 +338,10 @@ and the compass value".
     and sentences, on the phone, by the reader's own token. The voiceprint stays
     on the node, where §6 has it on the phone: the recognition runs there and
     exists already.
+  - **A passenger with no account** (operator, 2026-12-26: "B"). The reader hands
+    them the phone: their name, a consent text of their own, the five sentences.
+    While guided it is offered for each person said to be there; the guide waits
+    meanwhile. "Forget Heike's voice" deletes it. 07 §7.4, "A COMPANION".
   - **NOT TRIED** with voices in a car: the node's threshold and margin are
     provisional (speechbrain-stt-and-speaker-id.md §3.3 item 8), the car's noise
     lowers a score, and a question under 1.5 s of speech is nobody's.
@@ -363,8 +367,7 @@ and the compass value".
     sources (its developer settings).
   - **NOT TRIED in a car.** Its rules are tested beside it (`CarTest.kt`,
     `gradlew :car:testDebugUnitTest`), not Android Auto's own screen.
-- **Not there yet:** a passenger with no account known by voice, saying aloud
-  who is with you, the microphone with the screen locked, the car's
+- **Not there yet:** saying aloud who is with you, the microphone with the screen locked, the car's
   own microphone but through the assistant, a map in the car, models on the phone, the other pages.
 - **Packages:** Expo's own modules (audio, file system, location, secure store,
   task manager, build properties), safe-area-context, and the web interface's react-markdown

@@ -639,7 +639,7 @@ def voice_of(name: str | None) -> str | None:
 
 
 def remove(name: str) -> None:
-    """The entry deleted, and with it the account's debug log and its voiceprint
+    """The entry deleted, and with it the account's debug log and its voiceprint, its companions' too
     (app/ask/voiceprints.py; docs/notes/speechbrain-stt-and-speaker-id.md §3.3
     item 4). `revoke` keeps it: the account stays."""
     with _editing() as users:
@@ -647,6 +647,7 @@ def remove(name: str) -> None:
     from app.ask import debug_log, voiceprints
     from app.store import node_state
     voiceprints.forget(name)
+    voiceprints.forget_companions(name)
     debug_log.forget(node_state.path().parent / debug_log.FOLDER, name)
 
 

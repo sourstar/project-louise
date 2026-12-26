@@ -8,6 +8,12 @@ page showed (any language's, app/ask/speaker_texts.py). Each clip is embedded; t
 is their normalised mean; a clip under `[speaker] enrol_min` to the mean is
 refused by its number — another voice, or noise — and nothing is kept.
 The recordings themselves are never kept.
+
+A COMPANION (operator, 2026-12-26, "B"): somebody with no account gives their
+voice on a reader's phone. `owner` is that reader, by their own token; the
+consent is the companion's own text, read and agreed to by them. The voice of
+the owner, or of another companion of theirs, is refused: whoever holds the
+phone does not read for somebody else.
 """
 from __future__ import annotations
 
@@ -77,13 +83,38 @@ def speech_of(audio: bytes, n: int, url: str) -> Clip:
     return Clip(frames, length)
 
 
-def enrol(name: str, clips: list[bytes], consent: str) -> voiceprints.Voiceprint:
-    """Account `name`'s voiceprint from `clips` (WAV bytes), kept; raises
+def _companion(name: str, owner: str) -> str:
+    try:
+        name = voiceprints.companion_name(name)
+    except voiceprints.VoiceprintError as e:
+        raise EnrolRefused(str(e)) from None
+    if voiceprints.as_said(name) == voiceprints.as_said(owner):
+        raise EnrolRefused("that is your own name: your own voice is given with your account")
+    others = {voiceprints.companion_id(vp.name) for vp in voiceprints.companions(owner)}
+    if len(others - {voiceprints.companion_id(name)}) >= voiceprints.COMPANIONS_MAX:
+        raise EnrolRefused(f"Louise knows {voiceprints.COMPANIONS_MAX} voices beside yours: forget one first")
+    return name
+
+
+def _not_another(name: str, owner: str, voice_print: list[float], s: speaker.Settings) -> None:
+    own = voiceprints.load(owner)
+    for vp in ([own] if own else []) + voiceprints.companions(owner):
+        if (vp.owner and voiceprints.companion_id(vp.name) == voiceprints.companion_id(name)) or vp.encoder != s.model:
+            continue
+        if speaker.cosine(voice_print, vp.vector) >= s.enrol_min:
+            whose = f"{vp.name}'s voice" if vp.owner else "your own voice"
+            raise EnrolRefused(f"this sounds like {whose}: {name} reads the sentences, nobody else")
+
+
+def enrol(name: str, clips: list[bytes], consent: str, owner: str = "") -> voiceprints.Voiceprint:
+    """Account `name`'s voiceprint — or companion `name`'s, kept by account `owner` — from `clips` (WAV bytes), kept; raises
     EnrolRefused naming what to do, and keeps nothing then."""
     s = speaker.settings()
     if s is None:
         raise EnrolRefused(speaker.OFF)
-    if not speaker.consent_accepted(consent):
+    if owner:
+        name = _companion(name, owner)
+    if not speaker.consent_accepted(consent, companion=bool(owner)):
         raise EnrolRefused("the consent text shown is not the one in force: reload the page and read it again")
     if not CLIPS[0] <= len(clips) <= CLIPS[1]:
         raise EnrolRefused(f"{len(clips)} recording(s): {CLIPS[0]} to {CLIPS[1]} are needed")
@@ -113,9 +144,11 @@ def enrol(name: str, clips: list[bytes], consent: str) -> voiceprints.Voiceprint
         if speaker.cosine(v, voice_print) < s.enrol_min:
             raise EnrolRefused(f"recording {i + 1} does not sound like the others (another voice, or noise): "
                                f"record it again, alone and close to the microphone", clip=i + 1)
+    if owner:
+        _not_another(name, owner, voice_print, s)
     at = _now()
     vp = voiceprints.Voiceprint(name=name, encoder=s.model, dim=len(voice_print), vector=tuple(voice_print),
                                 clips=len(got), seconds=total, enrolled_at=at, consent_at=at,
-                                consent_sha256=(consent or "").strip().lower())
+                                consent_sha256=(consent or "").strip().lower(), owner=owner)
     voiceprints.save(vp)
     return vp

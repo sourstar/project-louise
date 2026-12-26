@@ -19,11 +19,13 @@ export interface Answer {
 }
 export interface Asked { method: string; headers: Record<string, string>; body?: string | Uint8Array<ArrayBuffer>; signal?: AbortSignal }
 export type Fetch = (url: string, init: Asked) => Promise<Answer>;
-/** What a spoken question was, and whose voice where the node knows voices: null, nobody it knows. */
-export interface Heard { addressed: boolean; command: string | null; text: string; speaker?: string | null }
+/** What a spoken question was, and whose voice where the node knows voices: an account's (null: none it
+ *  knows), or a companion's, who has no account and gave their voice on this reader's phone. */
+export interface Heard { addressed: boolean; command: string | null; text: string; speaker?: string | null; companion?: string }
 export interface Voiceprint {
   available: boolean; account: boolean; enrolled: boolean; again?: boolean; clip_seconds?: [number, number];
-  consents?: Record<string, { text: string; sha256: string }>; sentences?: Record<string, string[]>;
+  consents?: Record<string, { text: string; sha256: string }>; companion_consents?: Record<string, { text: string; sha256: string }>;
+  companions?: { id: string; name: string; again: boolean }[]; sentences?: Record<string, string[]>;
 }
 export type JobKind = 'search' | 'answer';
 
@@ -77,12 +79,12 @@ export class Node {
   async heard(wav: Uint8Array): Promise<Heard> {
     return (await (await this.request('POST', '/api/ask/voice/heard', multipart([['follow', '1'], ['file', wav]]))).json()) as Heard;
   }
-  /** The reader's own voice, kept with their account: whether it is, and what giving it takes. */
+  /** The voices kept with the reader's account, their own and their companions', and what giving one takes. */
   voiceprint() { return this.json<Voiceprint>('GET', '/api/ask/voiceprint'); }
-  async enrol(clips: Uint8Array[], consent: string): Promise<void> {
-    await this.request('POST', '/api/ask/voiceprint', multipart([['consent', consent], ...clips.map(c => ['clip', c] as [string, Uint8Array])]));
+  async enrol(clips: Uint8Array[], consent: string, companion: string | null = null): Promise<void> {
+    await this.request('POST', '/api/ask/voiceprint' + (companion === null ? '' : '/companions'), multipart([['consent', consent], ...(companion === null ? [] : [['name', companion] as [string, string]]), ...clips.map(c => ['clip', c] as [string, Uint8Array])]));
   }
-  async forgetVoice(): Promise<void> { await this.request('DELETE', '/api/ask/voiceprint'); }
+  async forgetVoice(companion: string | null = null): Promise<void> { await this.request('DELETE', '/api/ask/voiceprint' + (companion === null ? '' : '/companions/' + encodeURIComponent(companion))); }
   /** One piece of a reading; null where nothing of it is said (a citation alone). */
   async speak(piece: { text: string; lang: string | null; context: string; reading: string; n: number; last: boolean }, signal: AbortSignal): Promise<ArrayBuffer | null> {
     const body = { input: piece.text, ...(piece.lang ? { language: piece.lang } : { context: piece.context.slice(0, 2000) }) };

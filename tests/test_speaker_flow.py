@@ -23,7 +23,7 @@ LANGS = [code for code, *_ in web.RESULT_LANGUAGES]
 
 def test_every_language_the_page_offers_has_a_consent_and_five_sentences():
     assert sorted(speaker_texts.CONSENT) == sorted(LANGS)
-    assert sorted(speaker_texts.SENTENCES) == sorted(LANGS)
+    assert sorted(speaker_texts.SENTENCES) == sorted(speaker_texts.COMPANION) == sorted(LANGS)
     for lang in LANGS:
         said = speaker_texts.SENTENCES[lang]
         assert len(said) == 5 and len(set(said)) == 5, lang
@@ -33,9 +33,9 @@ def test_every_language_the_page_offers_has_a_consent_and_five_sentences():
             # about 7-10 s aloud: ~15-25 words, or ~25-50 characters of Chinese or Japanese
             lo, hi = (25, 60) if lang in ("zh", "ja") else (40, 160)
             assert lo <= len(s) <= hi, f"{lang}: about 7-10 s aloud — {s}"
-        consent = speaker_texts.CONSENT[lang]
-        ends = re.findall(r"[.!?。？！](?:\s|$)|[。？！]", consent)
-        assert 1 <= len(ends) <= 3, f"{lang}: at most three short sentences"
+        for consent in (speaker_texts.CONSENT[lang], speaker_texts.COMPANION[lang]):
+            ends = re.findall(r"[.!?。？！](?:\s|$)|[。？！]", consent)
+            assert 1 <= len(ends) <= 3, f"{lang}: at most three short sentences"
 
 
 def test_each_languages_consent_is_accepted_by_its_own_sha256():

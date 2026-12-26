@@ -9522,10 +9522,12 @@ def _user_voiceprint(name: str, *, forget: bool) -> int:
     if forget:
         try:
             gone = voiceprints.forget(name)
+            others = voiceprints.forget_companions(name)
         except OSError as e:
             print(f"louise user voiceprint: {name}'s voiceprint was not deleted ({e.strerror})", file=sys.stderr)
             return 1
-        print(f"{name}: voiceprint deleted" if gone else f"{name}: no voiceprint to delete")
+        print((f"{name}: voiceprint deleted" if gone else f"{name}: no voiceprint to delete")
+              + (f"; and {others} of people with no account, kept by {name}" if others else ""))
         return 0
     model = config.speaker_model()
     st = voiceprints.status(name, model)
@@ -9539,6 +9541,9 @@ def _user_voiceprint(name: str, *, forget: bool) -> int:
                  " that does not read (never compared; --forget deletes it)")
               + ("; the node's speaker model is now another: the reader is asked to enrol again"
                  if st["again"] else ""))
+    others = len(voiceprints.companions(name))
+    if others:
+        print(f"{name}: keeps {others} voiceprint(s) of people with no account; --forget deletes them too")
     return 0
 
 

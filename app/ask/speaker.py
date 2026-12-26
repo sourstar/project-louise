@@ -91,10 +91,16 @@ def consents() -> dict[str, dict[str, str]]:
     return {lang: {"text": t, "sha256": consent_sha256(t)} for lang, t in speaker_texts.CONSENT.items()}
 
 
-def consent_accepted(sha: str) -> bool:
-    """Whether `sha` is the sha256 of one of the consent texts in force."""
+def companion_consents() -> dict[str, dict[str, str]]:
+    """The text a companion agrees to, on the phone of the account that keeps the voiceprint."""
+    return {lang: {"text": t, "sha256": consent_sha256(t)} for lang, t in speaker_texts.COMPANION.items()}
+
+
+def consent_accepted(sha: str, companion: bool = False) -> bool:
+    """Whether `sha` is the sha256 of one of the consent texts in force:
+    a companion's own, or a reader's, never one for the other."""
     sha = (sha or "").strip().lower()
-    return any(sha == c["sha256"] for c in consents().values())
+    return any(sha == c["sha256"] for c in (companion_consents() if companion else consents()).values())
 
 
 class EmbedFailed(Exception):
@@ -195,14 +201,17 @@ class Decision:
     second: tuple[str, float] | None = None
     seconds: float = 0.0
     ms: float = 0.0
+    #: the companion's name, where the voice is one's the asking account keeps:
+    #: `name` is None then, for a companion is no account and has no settings
+    companion: str | None = None
 
     def line(self) -> str:
         """The one line of a question (§3.3 item 5): the best and second
-        scores, the decision, seconds of speech and ms. Names only: never a
-        vector."""
+        scores, the decision, seconds of speech and ms. Accounts' names only:
+        never a companion's, never a vector."""
         def score(x: tuple[str, float] | None) -> str:
             return f"{x[0]} {x[1]:.3f}" if x else "none"
-        verdict = self.name if self.name else f"unknown ({self.why})"
+        verdict = self.name or ("a companion" if self.companion else f"unknown ({self.why})")
         return (f"{time.strftime('%H:%M:%S')} [voice] speaker {verdict}: best {score(self.best)}, "
                 f"second {score(self.second)}, {self.seconds:.1f} s of speech, {round(self.ms)} ms")
 
@@ -210,8 +219,12 @@ class Decision:
 def decide(probe: Sequence[float], prints: Sequence[voiceprints.Voiceprint], threshold: float,
            margin: float) -> Decision:
     """The best enrolled voice, taken only at `threshold` or over and by
-    `margin` over the second; else "unknown"."""
-    scored = sorted(((vp.name, cosine(probe, vp.vector)) for vp in prints), key=lambda x: -x[1])
+    `margin` over the second; else "unknown". A companion who has an account
+    too, under the same name, is not their own rival."""
+    ranked = sorted(((vp, cosine(probe, vp.vector)) for vp in prints), key=lambda x: -x[1])
+    first = ranked[0][0] if ranked else None
+    scored = [(vp.label, c) for vp, c in ranked if vp is first or not (
+        (vp.owner or first.owner) and voiceprints.as_said(vp.name) == voiceprints.as_said(first.name))]
     if not scored:
         return Decision(None, "none")
     best = scored[0]
@@ -220,19 +233,23 @@ def decide(probe: Sequence[float], prints: Sequence[voiceprints.Voiceprint], thr
         return Decision(None, "threshold", best, second)
     if second is not None and best[1] - second[1] < margin:
         return Decision(None, "margin", best, second)
-    return Decision(best[0], "", best, second)
+    if first.owner:
+        return Decision(None, "", best, second, companion=first.name)
+    return Decision(first.name, "", best, second)
 
 
-def candidates(model: str) -> list[voiceprints.Voiceprint]:
+def candidates(model: str, owner: str | None = None) -> list[voiceprints.Voiceprint]:
     """The voiceprints a question is compared with: those in `model`'s
     vectors (another encoder's never compare) of ACTIVE accounts — a revoked
-    or expired account is kept but never named."""
+    or expired account is kept but never named — and, for a question of account
+    `owner`, of the companions it keeps, no other account's."""
     from app.ask import users
     try:
         active = {u.name for u in users.load() if u.state() == "active"}
     except users.UserError:
         return []
-    return [vp for vp in voiceprints.every() if vp.encoder == model and vp.name in active]
+    return ([vp for vp in voiceprints.every() if vp.encoder == model and vp.name in active]
+            + [vp for vp in (voiceprints.companions(owner) if owner in active else []) if vp.encoder == model])
 
 
 class Identification:
@@ -295,10 +312,10 @@ class Identification:
         if self._probe is None:
             return Decision(None, self._why or "error", seconds=self._seconds, ms=ms)
         d = decide(self._probe, self.prints, self.settings.threshold, self.settings.margin)
-        return Decision(d.name, d.why, d.best, d.second, self._seconds, ms)
+        return Decision(d.name, d.why, d.best, d.second, self._seconds, ms, d.companion)
 
 
-def identification(url: str | None = None) -> Identification | None:
+def identification(url: str | None = None, owner: str | None = None) -> Identification | None:
     """A spoken question's identification, or None where there is nothing to
     do — no speaker model, or no voiceprint of its encoder: then no call is
     made and no line is written (§3.3 item 5: "only where a voiceprint
@@ -306,7 +323,7 @@ def identification(url: str | None = None) -> Identification | None:
     s = settings()
     if s is None:
         return None
-    prints = candidates(s.model)
+    prints = candidates(s.model, owner)
     return Identification(s, prints, url) if prints else None
 
 

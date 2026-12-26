@@ -39,7 +39,7 @@ const PHASE = { none: '', searching: 'Searching…', answering: 'Writing the ans
 export function AskScreen({ node, title, me, leave }: { node: Node; title: string; me: string | null; leave: () => void }) {
   const [voice, setVoice] = useState<{ speaking: boolean; failed?: string }>({ speaking: false });
   const reading = useMemo(() => new Reading(node, play, setVoice), [node]);
-  const [here, setHere] = useState(false), [guided, setGuided] = useState(false), company = useMemo(() => new Company(toldFile, me), [me]), [giving, setGiving] = useState(false), guide = useRef<Guide | null>(null);
+  const [here, setHere] = useState(false), [guided, setGuided] = useState(false), company = useMemo(() => new Company(toldFile, me), [me]), [giving, setGiving] = useState(false), waits = useRef(false), { others } = useStore(company.shown), guide = useRef<Guide | null>(null);
   const place = usePlace(here || guided, guided ? (p, h) => guide.current?.at(p, h) : null), [lost, setLost] = useState('');
   const now = useRef({ here: here || guided, place }); now.current = { here: here || guided, place };
   const session = useMemo(() => {
@@ -72,7 +72,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
   /** The words said; null where they were a command. While guided, whose voice it was too. */
   const written = async (wav: Uint8Array): Promise<string | null> => {
     const h = guided ? await node.heard(wav).catch(() => null) : null;
-    if (h?.speaker !== undefined) company.heard(h.speaker);
+    if (h) company.heard(h);
     if (h?.command === 'stop' || h?.command === 'wait') { guide.current?.hold(true); return null; }
     if (h?.command === 'resume') { guide.current?.hold(false); return null; }
     if (h?.command === 'listen') return '';      // the name alone
@@ -90,7 +90,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
     void toggle();
   };
   const busy = s.phase === 'searching' || s.phase === 'answering';
-  const recording = useRef(false); recording.current = mic !== 'off' || writing;
+  const recording = useRef(false); recording.current = mic !== 'off' || writing || giving;
   const guiding = useMemo(() => new Guide({
     around: (p, stop) => node.places({ ...p, lang: locale(), limit: GUIDE_PLACES }, stop),
     tell: tale => session.tell(tale, locale().split('-')[0]!),
@@ -99,6 +99,12 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
     busy: () => recording.current || reading.speaking || ['searching', 'answering'].includes(session.shown.get().phase),
   }), [node, session, reading, company]);
   guide.current = guiding;
+  /** A voice is being given: nothing is read aloud over it, and a guide goes on afterwards. */
+  const give = (on: boolean) => {
+    setGiving(on);
+    if (on) { reading.stop(); session.stop(); if (!guiding.shown.get().held) { guiding.hold(true); waits.current = guiding.shown.get().held; } }
+    else if (waits.current) { waits.current = false; guiding.hold(false); }
+  };
   useEffect(() => () => guiding.set(false), [guiding]);
   useEffect(() => {
     const show = () => {
@@ -121,7 +127,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <ScrollView contentContainerStyle={S.scroll} keyboardShouldPersistTaps="handled">
         <View style={[S.row, { justifyContent: 'space-between' }]}><Text style={S.h1} accessibilityRole="header">{title}</Text><Button says="Disconnect" press={leave} /></View>
-        {!guided && <VoicePanel node={node} lang={locale().split('-')[0]!} busy={on => { if (on) session.stop(); setGiving(on); }} />}
+        <VoicePanel node={node} lang={locale().split('-')[0]!} guided={guided} others={others.map(o => o.name)} busy={give} />
         {!guided && !giving && <PlacePanel on={here} setOn={setHere} place={place} />}
         {!giving && <GuidePanel guide={guiding} company={company} start={() => { company.begin(); setGuided(true); guiding.set(true); }} stop={() => { guiding.set(false); setGuided(false); }} />}
         {guided && !!place.why && <Note wrong>{place.why}</Note>}

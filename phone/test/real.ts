@@ -25,7 +25,7 @@ assert.equal(said, 'who hunts the whale');
 const company = new Company({ read: () => null, write: () => {} }, me.name);
 const heard = await node.heard(r.wav());
 assert.deepEqual([heard.addressed, heard.command, heard.text, heard.speaker], [true, null, 'who hunts the whale', 'heike']);
-company.heard(heard.speaker);
+company.heard(heard);
 assert.deepEqual(company.shown.get().others.map(o => [o.name, o.how]), [['Heike', 'heard']]);
 // the reader's own voice: what the node takes, and why a recording is not taken
 const voice = await node.voiceprint();
@@ -34,6 +34,14 @@ const { text, sha256 } = voice.consents!.de!;
 assert.ok(text && voice.sentences!.de!.length === 5 && voice.clip_seconds![0] === 4);
 await assert.rejects(node.enrol([r.wav(), r.wav(), r.wav()], sha256), (e: unknown) => e instanceof Refused && e.status === 422 && e.clip === 1);
 await node.forgetVoice();
+// somebody with no account: their own consent, and their name
+assert.deepEqual(voice.companions, []);
+const own = voice.companion_consents!.de!;
+assert.notEqual(own.sha256, sha256);
+await assert.rejects(node.enrol([r.wav(), r.wav(), r.wav()], sha256, 'Jürgen'), /consent/);
+await assert.rejects(node.enrol([r.wav(), r.wav(), r.wav()], own.sha256, 'Ada'), /your own name/);
+await assert.rejects(node.enrol([r.wav(), r.wav(), r.wav()], own.sha256, 'Jürgen'), (e: unknown) => e instanceof Refused && e.status === 422 && e.clip === 1);
+await node.forgetVoice('0123456789abcdef');
 
 const played: number[] = [];
 let quiet = () => {};

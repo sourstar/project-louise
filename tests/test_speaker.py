@@ -567,3 +567,91 @@ def test_a_silent_clip_is_refused_by_its_number_before_anything_is_embedded(enco
     assert r.json() == {"detail": "recording 3 has no speech in it: press Record and read the sentence aloud",
                         "clip": 3, "more": False}
     assert encoder["calls"] == [] and not voiceprints.exists("anna")
+
+
+# ---- a companion: somebody with no account, on a reader's phone (operator, 2026-12-26, "B") ----
+
+COMPANIONS = "/api/ask/voiceprint/companions"
+
+
+def _companion(c, token, name, clips=None, consent=None):
+    return c.post(COMPANIONS, headers={**bearer(token), "Louise-Client": "test"},
+                  files=[("clip", (f"c{i}.wav", a, "audio/wav")) for i, a in enumerate(clips or [wav(8)] * 3)],
+                  data={"name": name, "consent": consent or speaker.companion_consents()["de"]["sha256"]})
+
+
+def test_a_companion_is_known_in_the_questions_of_the_account_that_keeps_them_alone(encoder, monkeypatch, capsys):
+    write_platform(MODEL)
+    _, token = users.add("anna"); _, other = users.add("bob")
+    enrolled("anna", unit(0, 1, 0, 0))
+    encoder["vectors"] = [unit(SENTINEL, 0.1, 0, 0)]
+    c = TestClient(_app())
+    r = _companion(c, token, "  Tante   Uschi ")
+    assert r.status_code == 200 and set(r.json()) == {"id", "name", "enrolled", "enrolled_at"}
+    assert r.json()["name"] == "Tante Uschi"
+    base = config.louise_root() / "state" / "voiceprints"
+    f = base / "companions" / "anna" / f"{r.json()['id']}.json"
+    assert stat.S_IMODE(f.stat().st_mode) == 0o600 and stat.S_IMODE(f.parent.stat().st_mode) == 0o700
+    assert voiceprints.names() == ["anna"], "no account"
+    said = _heard(monkeypatch, c, token, "Philippe, chi era Garibaldi?")
+    assert said["companion"] == "Tante Uschi" and said["speaker"] is None and "speaker_settings" not in said
+    theirs = _heard(monkeypatch, c, other, "Philippe, chi era Garibaldi?")
+    assert theirs["speaker"] is None and "companion" not in theirs, "never in another account's question"
+    g = c.get("/ask/voiceprint", headers=bearer(token))
+    assert [x["name"] for x in g.json()["companions"]] == ["Tante Uschi"]
+    assert c.get("/ask/voiceprint", headers=bearer(other)).json()["companions"] == []
+    out = capsys.readouterr().out
+    assert "speaker a companion: best a companion of anna 1.000" in out and "Uschi" not in out, "no log names them"
+    assert f"{SENTINEL}"[:6] not in out + r.text + g.text
+    # another account cannot delete it; the one that keeps it can
+    gone = lambda t: c.delete(f"{COMPANIONS}/{r.json()['id']}", headers={**bearer(t), "Louise-Client": "test"}).json()["forgotten"]
+    assert gone(other) is False and f.exists() and gone(token) is True and not f.exists()
+
+
+def test_a_companions_consent_is_their_own_and_nobody_reads_for_them(encoder):
+    write_platform(MODEL)
+    _, token = users.add("anna")
+    c = TestClient(_app())
+    assert "consent" in _companion(c, token, "Heike", consent=speaker.consent_sha256()).json()["detail"]
+    assert _enrol(c, token, [wav(8)] * 3, consent=speaker.companion_consents()["en"]["sha256"]).status_code == 422
+    for name in ("", " . ", "x" * 41, "a\x07b"):
+        assert _companion(c, token, name).status_code == 422, name
+    assert "your own name" in _companion(c, token, "Anna").json()["detail"]
+    assert _companion(c, "sekrit", "Heike").status_code == 403 and encoder["calls"] == []
+    enrolled("anna", unit(1, 0, 0, 0))
+    assert "your own voice" in _companion(c, token, "Heike").json()["detail"], "the owner read the sentences"
+    encoder["vectors"] = [unit(0, 1, 0, 0)]
+    assert _companion(c, token, "Heike").status_code == 200
+    assert "Heike's voice" in _companion(c, token, "Uschi").json()["detail"]
+    assert _companion(c, token, "heike").status_code == 200, "given again, it replaces the first"
+    assert len(voiceprints.companions("anna")) == 1
+    for i in range(voiceprints.COMPANIONS_MAX - 1):
+        voiceprints.save(voiceprints.Voiceprint(name=f"P {i}", encoder="other", dim=1, vector=(1.0,), owner="anna"))
+    assert "forget one first" in _companion(c, token, "Uschi").json()["detail"]
+
+
+def test_a_companion_with_an_account_of_the_same_name_is_not_their_own_rival():
+    her, account = unit(1, 0.01, 0, 0), enrolled_free("heike", unit(1, 0, 0, 0))
+    kept = voiceprints.Voiceprint(name="Heike", encoder=MODEL, dim=4, vector=her, owner="anna")
+    assert speaker.decide(her, [account, kept], 0.6, 0.1).companion == "Heike"
+    assert speaker.decide(unit(1, 0, 0, 0), [account, kept], 0.6, 0.1).name == "heike"
+    stranger = enrolled_free("bob", unit(1, 0.02, 0, 0))
+    d = speaker.decide(her, [stranger, kept], 0.6, 0.1)
+    assert (d.name, d.companion, d.why) == (None, None, "margin")
+
+
+def test_companions_go_with_the_account_the_sweep_and_the_operator(isolated_config, capsys):
+    from app.surfaces.louise import main as louise_main
+    def keep(owner):
+        voiceprints.save(voiceprints.Voiceprint(name="Heike", encoder=MODEL, dim=1, vector=(1.0,), owner=owner))
+    users.add("anna"); users.add("bob")
+    keep("anna"); keep("bob"); keep("gone")
+    users.remove("bob")
+    assert voiceprints.companions("bob") == [] and len(voiceprints.companions("anna")) == 1
+    assert users.sweep_voiceprints() == ["gone"] and voiceprints.companions("gone") == []
+    assert louise_main(["user", "voiceprint", "anna"]) == 0
+    out = capsys.readouterr().out
+    assert "keeps 1 voiceprint(s) of people with no account" in out and "Heike" not in out
+    assert louise_main(["user", "voiceprint", "anna", "--forget"]) == 0
+    assert voiceprints.companions("anna") == []
+    assert not voiceprints.forget_companion("anna", "../../anna") and voiceprints.companions("../x") == []

@@ -60,6 +60,51 @@ CONSENT: dict[str, str] = {
           "تعیین می‌کند. هر وقت بخواهید می‌توانید آن را همین‌جا پاک کنید.",
 }
 
+#: WHAT A COMPANION READS on somebody else's phone (operator, 2026-12-26, "B"): it is
+#: kept by another person's account, so it says whose node, and how it goes away.
+COMPANION: dict[str, str] = {
+    "en": "Louise keeps a voiceprint of you, a list of numbers made from these recordings, to know when you are "
+          "listening; the recordings themselves are not kept. It stays on the node of this phone's owner and never "
+          "gives access to anything. You can have it deleted on this phone at any time.",
+    "de": "Louise speichert einen Stimmabdruck von Ihnen, eine Zahlenreihe aus diesen Aufnahmen, um zu wissen, wann "
+          "Sie zuhören; die Aufnahmen selbst werden nicht gespeichert. Er bleibt auf dem Knoten der Person, der "
+          "dieses Telefon gehört, und gewährt nie Zugang. Sie können ihn auf diesem Telefon jederzeit löschen lassen.",
+    "fr": "Louise conserve une empreinte de votre voix, une suite de nombres tirée de ces enregistrements, pour savoir "
+          "quand vous écoutez ; les enregistrements eux-mêmes ne sont pas conservés. Elle reste sur le nœud du "
+          "propriétaire de ce téléphone et ne donne jamais accès à rien. Vous pouvez la faire supprimer sur ce "
+          "téléphone à tout moment.",
+    "it": "Louise conserva un'impronta della tua voce, una serie di numeri ricavata da queste registrazioni, per sapere "
+          "quando stai ascoltando; le registrazioni non vengono conservate. Resta sul nodo del proprietario di questo "
+          "telefono e non dà mai accesso a nulla. Puoi farla cancellare su questo telefono in qualsiasi momento.",
+    "es": "Louise guarda una huella de tu voz, una serie de números sacada de estas grabaciones, para saber cuándo "
+          "estás escuchando; las grabaciones no se guardan. Se queda en el nodo del dueño de este teléfono y nunca da "
+          "acceso a nada. Puedes hacer que se borre en este teléfono en cualquier momento.",
+    "pt": "A Louise guarda uma impressão da sua voz, uma série de números tirada destas gravações, para saber quando "
+          "está a ouvir; as gravações em si não são guardadas. Ela fica no nó do dono deste telefone e nunca dá acesso "
+          "a nada. Pode mandar apagá-la neste telefone a qualquer momento.",
+    "nl": "Louise bewaart een stemafdruk van u, een reeks getallen gemaakt uit deze opnamen, om te weten wanneer u "
+          "luistert; de opnamen zelf worden niet bewaard. Hij blijft op het knooppunt van de eigenaar van deze telefoon "
+          "en geeft nooit toegang. U kunt hem op deze telefoon altijd laten verwijderen.",
+    "pl": "Louise przechowuje odcisk Twojego głosu, ciąg liczb utworzony z tych nagrań, aby wiedzieć, kiedy słuchasz; "
+          "samych nagrań nie przechowuje. Zostaje on na węźle właściciela tego telefonu i nigdy nie daje dostępu do "
+          "niczego. Możesz w każdej chwili poprosić o usunięcie go na tym telefonie.",
+    "ru": "Louise хранит отпечаток вашего голоса — ряд чисел, полученный из этих записей, — чтобы знать, когда вы "
+          "слушаете; сами записи не хранятся. Он остаётся на узле владельца этого телефона и никогда не даёт доступа "
+          "ни к чему. Вы можете в любой момент удалить его на этом телефоне.",
+    "ja": "Louise は、あなたが聞いていることを知るために、これらの録音から作った数字の並びとしてあなたの声紋を保存し、"
+          "録音そのものは保存しません。声紋はこの電話の持ち主のノードから出ず、アクセス権にもなりません。"
+          "この電話でいつでも削除してもらえます。",
+    "zh": "Louise 会保存你的声纹，即由这些录音生成的一串数字，用来知道你何时在听，录音本身不会保存。"
+          "声纹只留在这部手机主人的节点上，从不赋予任何访问权限。"
+          "你可以随时在这部手机上让人删除它。",
+    "tr": "Louise, ne zaman dinlediğinizi bilmek için bu kayıtlardan elde edilen bir sayı dizisi olan ses izinizi "
+          "saklar; kayıtların kendisi saklanmaz. Ses iziniz bu telefonun sahibinin düğümünde kalır ve asla erişim "
+          "vermez. Onu istediğiniz zaman bu telefondan sildirebilirsiniz.",
+    "fa": "Louise اثر صدای شما را، رشته‌ای از اعداد که از این ضبط‌ها ساخته می‌شود، نگه می‌دارد تا بداند چه وقت گوش "
+          "می‌دهید؛ خود ضبط‌ها نگه داشته نمی‌شوند. این اثر روی گره صاحب این تلفن می‌ماند و هرگز به چیزی دسترسی "
+          "نمی‌دهد. هر وقت بخواهید می‌توانید بخواهید که روی همین تلفن پاک شود.",
+}
+
 SENTENCES: dict[str, tuple[str, ...]] = {
     "en": (
         "On quiet mornings I like to walk along the river, buy warm bread from the bakery and sit for a while in the sun.",
