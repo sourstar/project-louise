@@ -8,6 +8,9 @@ object Car {
 
   var shown = Shown()
     private set
+  /** The map of what is around, a picture; null while there is none. */
+  var map: ByteArray? = null
+    private set
   /** The app's ear: go, hold, next, more, ask (with its question). Null while the app is not open. */
   var app: ((command: String, question: String) -> Unit)? = null
   /** The car's player, while a car is connected. */
@@ -15,6 +18,13 @@ object Car {
 
   fun show(now: Shown) {
     shown = now
+    if (now.state == "off") map = null
+    player?.changed()
+  }
+
+  fun draw(picture: ByteArray?) {
+    if (picture != null && shown.state == "off") return
+    map = picture
     player?.changed()
   }
 

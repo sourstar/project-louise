@@ -1,0 +1,109 @@
+package org.louise.car
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.text.TextPaint
+import android.text.TextUtils
+import java.io.ByteArrayOutputStream
+import org.json.JSONObject
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** THE MAP (src/map.ts says what is on it), drawn as the picture a car shows of what is played: large and few,
+ *  for a glance. A car gives a media app no other room. */
+object MapPicture {
+  /** A session's picture is cut down past 320 dp: this is that on a common phone. */
+  const val SIZE = 720
+  private const val MIDDLE = SIZE / 2f
+  private const val EDGE = SIZE * 0.44f
+  /** Names shown at most: what is read while driving. */
+  const val NAMES = 5
+  private const val INK = 0xFF0E141B.toInt()
+  private const val LINE = 0xFF2A3947.toInt()
+  private const val IVORY = 0xFFDBE4EA.toInt()
+  private const val MUTED = 0xFF7F909D.toInt()
+  private const val ACCENT = 0xFF43BFB4.toInt()
+
+  /** The names written, first to last: what a test can read. */
+  var names: List<String> = emptyList()
+    private set
+
+  fun png(said: String): ByteArray {
+    val out = ByteArrayOutputStream()
+    val picture = draw(JSONObject(said))
+    picture.compress(Bitmap.CompressFormat.PNG, 100, out)
+    picture.recycle()
+    return out.toByteArray()
+  }
+
+  fun distance(m: Int) = if (m < 1000) "$m m" else if (m % 1000 == 0) "${m / 1000} km" else "${m / 1000.0} km"
+
+  private fun draw(d: JSONObject): Bitmap {
+    val picture = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+    val c = Canvas(picture)
+    c.drawColor(INK)
+    val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f; color = LINE }
+    val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    c.drawCircle(MIDDLE, MIDDLE, EDGE, line)
+    c.drawCircle(MIDDLE, MIDDLE, EDGE / 2, line)
+    val taken = mutableListOf<RectF>()
+    val small = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 28f; color = MUTED; textAlign = Paint.Align.CENTER }
+    fun note(text: String, x: Float, y: Float) {
+      val half = small.measureText(text) / 2 + 8
+      val box = RectF(x - half, y - 26, x + half, y + 10)
+      c.drawRect(box, fill.apply { color = INK })
+      c.drawText(text, x, y, small)
+      taken += box
+    }
+    note(distance(d.getInt("radius_m")), MIDDLE, MIDDLE + EDGE + 10)
+    val north = Math.toRadians(d.getInt("north").toDouble())
+    note("N", MIDDLE + EDGE * sin(north).toFloat(), MIDDLE - EDGE * cos(north).toFloat() + 10)
+
+    // the reader: an arrow where above is the way they go, a dot where it is the north
+    fill.color = IVORY
+    if (d.getBoolean("ahead")) c.drawPath(Path().apply {
+      moveTo(MIDDLE, MIDDLE - 30); lineTo(MIDDLE + 22, MIDDLE + 24); lineTo(MIDDLE, MIDDLE + 12); lineTo(MIDDLE - 22, MIDDLE + 24); close()
+    }, fill) else c.drawCircle(MIDDLE, MIDDLE, 16f, fill)
+    taken += RectF(MIDDLE - 26, MIDDLE - 32, MIDDLE + 26, MIDDLE + 28)
+
+    val marks = d.getJSONArray("marks").let { all -> (0 until all.length()).map { all.getJSONObject(it) } }
+    val spots = marks.map { (MIDDLE + it.getDouble("x").toFloat() * EDGE) to (MIDDLE + it.getDouble("y").toFloat() * EDGE) }
+    // the first is the one that matters most: drawn last, on top
+    for (i in marks.indices.reversed()) {
+      val (x, y) = spots[i]
+      val now = marks[i].getString("kind") == "now"
+      fill.color = when (marks[i].getString("kind")) { "now" -> ACCENT; "new" -> IVORY; else -> MUTED }
+      c.drawCircle(x, y, if (now) 20f else 11f, fill)
+      if (now) c.drawCircle(x, y, 32f, line.apply { color = ACCENT })
+    }
+    spots.forEach { (x, y) -> taken += RectF(x - 13, y - 13, x + 13, y + 13) }
+
+    val written = mutableListOf<String>()
+    val text = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    for (i in marks.indices) {
+      if (written.size == NAMES) break
+      val now = marks[i].getString("kind") == "now"
+      text.textSize = if (now) 42f else 32f
+      text.color = when (marks[i].getString("kind")) { "now" -> ACCENT; "new" -> IVORY; else -> MUTED }
+      text.typeface = if (now) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+      val name = TextUtils.ellipsize(marks[i].getString("name"), text, if (now) 440f else 280f, TextUtils.TruncateAt.END).toString()
+      val wide = text.measureText(name)
+      val high = text.textSize
+      val gap = if (now) 38f else 18f
+      val (x, y) = spots[i]
+      // under it, over it, to the right, to the left: the first that is free; the one told of is written all the same
+      val places = listOf(x - wide / 2 to y + gap, x - wide / 2 to y - gap - high, x + gap to y - high / 2, x - gap - wide to y - high / 2)
+        .map { (l, t) -> l.coerceIn(8f, SIZE - 8 - wide).let { left -> RectF(left, t, left + wide, t + high) } }
+      val at = places.firstOrNull { b -> b.top > 4 && b.bottom < SIZE - 4 && taken.none { RectF.intersects(it, b) } } ?: if (now) places[if (y > MIDDLE) 1 else 0] else continue
+      c.drawText(name, at.left, at.bottom - high * 0.2f, text)
+      taken += at
+      written += name
+    }
+    names = written
+    return picture
+  }
+}

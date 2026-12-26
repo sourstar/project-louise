@@ -5,6 +5,7 @@ import { Node, type Answer, type Asked } from '../src/node.ts';
 import { nodeOf } from '../src/pair.ts';
 import { Guide, next, reach, tale, type Around, type Did, type Memory, type Near, type Tale } from '../src/guide.ts';
 import { Company } from '../src/company.ts';
+import { CarMap, draw, offset, radius, type Drawing } from '../src/map.ts';
 import { listeners, presence } from '../src/present.ts';
 import { Session, speaks } from '../src/session.ts';
 import { about, direction, heading, point, told, where } from '../src/place.ts';
@@ -236,4 +237,32 @@ test('who is there is said aloud, in any of the languages, and a question stays 
   assert.equal(c.told('marco left', 'en', null), null); assert.equal(c.told('Marco left', 'en', null), 'With you now: Heike.');
   c.told('Uschi is with us', 'en', null); assert.equal(c.told("It's me and Augusto", 'en', { companion: 'Uschi' }), 'With you now: Uschi.', 'she said it: she stays, and the reader always does');
   assert.equal(c.told('Nur ich', 'de', { speaker: 'augusto' }), 'Jetzt hören nur Sie zu.'); assert.equal(here(), '');
+});
+
+test('the map: places lie where they are from the way ahead, the one told of first, at a scale that holds still', () => {
+  const at = { latitude: 48, longitude: 11, accuracy: 5, heading: null as number | null }, known = (k: string) => k === 'old';
+  const p = (key: string, north_m: number, east_m: number): Near => ({ ...near(key), latitude: 48 + north_m / 111_195, longitude: 11 + east_m / 111_195 / Math.cos(48 * Math.PI / 180) });
+  const all = [p('old', 0, 100), p('a', 200, 0), p('b', 0, 200), p('far', 5000, 0), near('nowhere')];
+  const up = draw(at, 0, all, 'b', known);
+  assert.deepEqual([up.radius_m, up.ahead, up.north], [250, false, 0]);
+  assert.deepEqual(up.marks, [{ x: 0.8, y: 0, name: 'Place b', kind: 'now' }, { x: 0, y: -0.8, name: 'Place a', kind: 'new' }, { x: 0.4, y: 0, name: 'Place old', kind: 'known' }]);
+  const east = draw({ ...at, heading: 90 }, 0, all, 'b', known);
+  assert.deepEqual([east.ahead, east.north, east.marks[0]!.x, east.marks[0]!.y, east.marks[1]!.x, east.marks[1]!.y], [true, 270, 0, -0.8, -0.8, 0], 'going east, the east is above and the north to the left');
+  assert.equal(draw(at, 0, all, 'far', known).radius_m, 8000, 'what is told of is on it');
+  assert.deepEqual([radius(0, 0, 0), radius(10, 0, 0), radius(3, 0, 1000), radius(0, 0, 4000), radius(50, 0, 1000), radius(0, 99_000, 0)], [250, 1000, 1000, 250, 4000, 8000]);
+  assert.ok(Math.abs(offset({ latitude: 0, longitude: 179.999 }, { latitude: 0, longitude: -179.999 })[0] - 222.39) < 0.1, 'over the 180th meridian');
+});
+
+test('the map follows the positions, for a car alone, and asks for places only where the guide did not', async () => {
+  let now = 1_000_000, car = false, asked = 0; const drawn: (Drawing | null)[] = [], g = { on: true, held: false, place: null as Near | null };
+  const a = { ...near('a'), latitude: 48.001, longitude: 11 };
+  const m = new CarMap({ around: async () => { asked++; return { places: [a], inside: [] }; }, show: d => { drawn.push(d); }, car: () => car, guide: () => g, known: () => false, now: () => now });
+  const at = async (lat: number, after = 1000) => { now += after; m.at({ latitude: lat, longitude: 11, accuracy: 5, altitude: null, speed: 0, at: now }, null); for (let i = 0; i < 9; i++) await null; };
+  await at(48); assert.deepEqual([asked, drawn.length], [0, 0], 'no car, no map');
+  car = true; await at(48); assert.equal(asked, 1); await at(48); assert.equal(drawn.at(-1)?.marks.length, 1);
+  await at(48); assert.equal(drawn.length, 1, 'not at every position'); g.place = a; await at(48); assert.equal(drawn.at(-1)?.marks[0]?.kind, 'now', 'but at once for another place');
+  await at(48.0005, 20_000); assert.equal(asked, 1, 'still on the map'); await at(48.002, 20_000); assert.equal(asked, 2);
+  m.took({ latitude: 48.01, longitude: 11 }, []); await at(48.01, 20_000); assert.equal(asked, 2, 'the guide had asked'); assert.deepEqual([drawn.at(-1)?.radius_m, drawn.at(-1)!.marks[0]!.y > 0], [2000, true], 'a, told of, is a kilometre behind and still on it');
+  g.held = true; const n = drawn.length; await at(48.02, 20_000); assert.equal(asked, 2, 'held, nothing is asked'); assert.equal(drawn.length, n + 1);
+  m.gone(); assert.equal(drawn.at(-1), null); g.on = false; await at(48, 20_000); assert.equal(drawn.at(-1), null);
 });

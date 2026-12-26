@@ -6,6 +6,7 @@ import { Company } from './company.ts';
 import { Guide } from './guide.ts';
 import { GuidePanel } from './GuidePanel.tsx';
 import { S } from './look.ts';
+import { CarMap } from './map.ts';
 import { Markdown } from './Markdown.tsx';
 import { Refused, type Heard, type Node } from './node.ts';
 import { play, useMicrophone, usePlace } from './phone.ts';
@@ -39,8 +40,8 @@ const PHASE = { none: '', searching: 'Searching…', answering: 'Writing the ans
 export function AskScreen({ node, title, me, leave }: { node: Node; title: string; me: string | null; leave: () => void }) {
   const [voice, setVoice] = useState<{ speaking: boolean; failed?: string }>({ speaking: false });
   const reading = useMemo(() => new Reading(node, play, setVoice), [node]);
-  const [here, setHere] = useState(false), [guided, setGuided] = useState(false), company = useMemo(() => new Company(toldFile, me), [me]), [giving, setGiving] = useState(false), waits = useRef(false), { others } = useStore(company.shown), guide = useRef<Guide | null>(null);
-  const place = usePlace(here || guided, guided ? (p, h) => guide.current?.at(p, h) : null), [lost, setLost] = useState('');
+  const [here, setHere] = useState(false), [guided, setGuided] = useState(false), company = useMemo(() => new Company(toldFile, me), [me]), [giving, setGiving] = useState(false), waits = useRef(false), { others } = useStore(company.shown), guide = useRef<Guide | null>(null), map = useRef<CarMap | null>(null);
+  const place = usePlace(here || guided, guided ? (p, h) => { guide.current?.at(p, h); map.current?.at(p, h); } : null), [lost, setLost] = useState('');
   const now = useRef({ here: here || guided, place }); now.current = { here: here || guided, place };
   const session = useMemo(() => {
     const where: Where = async stop => {
@@ -99,7 +100,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
   const busy = s.phase === 'searching' || s.phase === 'answering';
   const recording = useRef(false); recording.current = mic !== 'off' || writing || giving;
   const guiding = useMemo(() => new Guide({
-    around: (p, stop) => node.places({ ...p, lang: locale(), limit: GUIDE_PLACES }, stop),
+    around: async (p, stop) => { const got = await node.places({ ...p, lang: locale(), limit: GUIDE_PLACES }, stop); map.current?.took(p, got.places); return got; },
     tell: tale => session.tell(tale, locale().split('-')[0]!),
     stop: () => { reading.stop(); session.stop(); }, memory: company,
     // read where it is, not as last drawn: a locked screen is not drawn
@@ -112,7 +113,12 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
     if (on) { reading.stop(); session.stop(); if (!guiding.shown.get().held) { guiding.hold(true); waits.current = guiding.shown.get().held; } }
     else if (waits.current) { waits.current = false; guiding.hold(false); }
   };
-  useEffect(() => () => guiding.set(false), [guiding]);
+  const drawing = useMemo(() => new CarMap({
+    around: (p, stop) => node.places({ ...p, lang: locale(), limit: GUIDE_PLACES }, stop),
+    show: car.map, car: car.connected, guide: () => guiding.shown.get(), known: k => company.of(k) !== null,
+  }), [node, guiding, company]);
+  map.current = drawing;
+  useEffect(() => () => { guiding.set(false); drawing.gone(); }, [guiding, drawing]);
   useEffect(() => {
     const show = () => {
       const g = guiding.shown.get(), q = session.shown.get();
@@ -136,7 +142,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
         <View style={[S.row, { justifyContent: 'space-between' }]}><Text style={S.h1} accessibilityRole="header">{title}</Text><Button says="Disconnect" press={leave} /></View>
         <VoicePanel node={node} lang={locale().split('-')[0]!} guided={guided} others={others.map(o => o.name)} busy={give} />
         {!guided && !giving && <PlacePanel on={here} setOn={setHere} place={place} />}
-        {!giving && <GuidePanel guide={guiding} company={company} start={() => { company.begin(); setGuided(true); guiding.set(true); }} stop={() => { guiding.set(false); setGuided(false); }} />}
+        {!giving && <GuidePanel guide={guiding} company={company} start={() => { company.begin(); setGuided(true); guiding.set(true); }} stop={() => { guiding.set(false); drawing.gone(); setGuided(false); }} />}
         {guided && !!place.why && <Note wrong>{place.why}</Note>}
         {!!s.question && <Text style={[S.text, S.bold]}>{s.question}</Text>}
         {!!s.near && <Note>{s.near}</Note>}

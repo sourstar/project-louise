@@ -7,7 +7,7 @@ import type { Heading, Position } from './place.ts';
 import { told } from './place.ts';
 import { Store } from './store.ts';
 
-export interface Near { key: string; name: string; names?: string[]; distance_m: number; side: string | null }
+export interface Near { key: string; name: string; names?: string[]; distance_m: number; side: string | null; latitude?: number; longitude?: number }
 export interface Around { places: Near[]; inside: string[]; why?: string }
 /** 1: what it is and its history; 2: more of it. */
 export type Level = 1 | 2;

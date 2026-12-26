@@ -2099,7 +2099,7 @@ nobody for an address: the Connect page's link `louise://connect?node=<origin>`,
 opened on the phone, gives it the node's, never a key. The position and the
 compass are read while the reader asks for it ("Use where I am", or "Guide me"); then each question
 first tells the node where they are (`/api/ask/places`), and nobody else. In a
-car, Android Auto shows the guide as a media app and steers it, and no other app
+car, Android Auto shows the guide as a media app, with a map of the places around as its picture, and steers it, and no other app
 on the phone may read it. *Enforced by test (tests/test_phone.py; `CarTest.kt`).*
 
 **The addresses.** The old address answers too until the old web interface goes;

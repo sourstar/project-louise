@@ -363,8 +363,8 @@ and the compass value".
     ([list](https://developer.android.com/training/cars)). Media is drawn by the
     car itself; navigation and point of interest need the Car App Library, whose
     apps a car does not take from outside a trusted source
-    ([testing](https://developer.android.com/training/cars/testing)). Con: no map
-    and no list of places on the car's screen, and the buttons are the car's.
+    ([testing](https://developer.android.com/training/cars/testing)). Con: no
+    list of places on the car's screen, and the buttons are the car's.
   - **How.** Media3's `MediaLibraryService`, the version expo-audio brings, and
     a player that makes no sound (`GuidePlayer.kt`): the app reads aloud as
     before; the car says what it does and steers it. One guide, `src/guide.ts`.
@@ -373,12 +373,30 @@ and the compass value".
   - **The guide starts on the phone.** Android gives a position to a service
     begun by an app in front. Play with no guide on says "Open Louise on the
     phone and tap Guide me". Con: one touch before driving.
+  - **The map, first step** (operator, 2026-12-26: "start the map in the car
+    while we wait"; `src/map.ts`, `MapPicture.kt`). A media app has a picture, so
+    the map is that picture: the reader in the middle, the way ahead upwards (the
+    north, while it is not known), the places where they lie, the one told of
+    large, those known to everybody dim, five names at most, one distance.
+    - Drawn on the phone, by Android's own canvas, from the positions
+      `/api/ask/places` already gives; redrawn every 5 s and at another place,
+      and only while a car is connected. A tale takes minutes: past half a map
+      the places are asked for again.
+    - **No streets.** The node holds none, and a map service would be told where
+      the reader is. OpenStreetMap's, held by the node as a collection of its
+      own (06), is the standard to take, drawn under the same places. A real map
+      app (Car App Library) needs Google's store besides, as above.
+    - Pros: it works in the media app that is there, and nobody is told anything
+      new. Cons: it is a picture, not to be moved or touched; its size and
+      corners are the car's to choose; whether a car blinks when it changes is
+      not known. Drawn and looked at here (`LOUISE_MAP_OUT=<file>` writes what
+      `CarTest` draws), never on a car's screen.
   - **For the test APK** Android Auto must be told to take apps from unknown
     sources (its developer settings).
   - **NOT TRIED in a car.** Its rules are tested beside it (`CarTest.kt`,
     `gradlew :car:testDebugUnitTest`), not Android Auto's own screen.
 - **Not there yet:** the microphone with the screen locked, the car's
-  own microphone but through the assistant, a map in the car, models on the phone, the other pages.
+  own microphone but through the assistant, streets on the car's map, models on the phone, the other pages.
 - **Packages:** Expo's own modules (audio, file system, location, secure store,
   task manager, build properties), safe-area-context, and the web interface's react-markdown
   with its two plugins. Exact versions, checksums in the lockfile.

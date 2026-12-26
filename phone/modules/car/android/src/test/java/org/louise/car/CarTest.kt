@@ -19,6 +19,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -100,5 +101,25 @@ class CarTest {
     assertEquals(listOf("more"), heard)
     made.destroy()
     assertNull(Car.player)
+  }
+
+  @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun `the map is the picture of what is told, and goes with the guide`() {
+    fun mark(x: Double, y: Double, name: String, kind: String) = """{"x":$x,"y":$y,"name":"$name","kind":"$kind"}"""
+    val said = """{"radius_m":1000,"ahead":true,"north":310,"marks":[${listOf(mark(0.32, -0.6, "Frauenkirche", "now"), mark(-0.45, -0.3, "Theatinerkirche St. Kajetan und Adelheid", "new"),
+      mark(0.5, 0.25, "Viktualienmarkt", "new"), mark(-0.95, 0.1, "Karolinenplatz", "new"), mark(0.36, -0.55, "Marienplatz", "new"), mark(-0.3, 0.62, "Asamkirche", "known"), mark(0.1, 0.05, "Altes Rathaus", "new")).joinToString(",")}]}"""
+    val picture = MapPicture.png(said)
+    System.getenv("LOUISE_MAP_OUT")?.let { java.io.File(it).writeBytes(picture) }
+    assertEquals("Frauenkirche", MapPicture.names.first())
+    assertTrue(MapPicture.names.size in 3..MapPicture.NAMES)
+    assertTrue(picture.size < 100_000)
+    Car.draw(picture); settle()
+    assertNull("no guide, no map", player.mediaMetadata.artworkData)
+    Car.show(Car.Shown("telling", "Frauenkirche", "")); Car.draw(picture); settle()
+    assertTrue(picture.contentEquals(player.mediaMetadata.artworkData))
+    Car.show(Car.Shown("held", "Frauenkirche", "")); settle()
+    assertTrue(picture.contentEquals(player.mediaMetadata.artworkData))
+    Car.show(Car.Shown()); settle()
+    assertNull(player.mediaMetadata.artworkData)
+    assertEquals(listOf("250 m", "1 km", "8 km"), listOf(250, 1000, 8000).map(MapPicture::distance))
   }
 }

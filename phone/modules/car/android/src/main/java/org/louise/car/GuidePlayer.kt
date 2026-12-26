@@ -30,7 +30,7 @@ class GuidePlayer(looper: Looper) : SimpleBasePlayer(looper) {
     val now = Car.shown
     val on = now.state != "off"
     val state = State.Builder().setAvailableCommands(COMMANDS)
-      .setPlaylist(listOf(MediaItemData.Builder("guide").setMediaItem(item(now)).setIsSeekable(false).setIsDynamic(true).build()))
+      .setPlaylist(listOf(MediaItemData.Builder("guide").setMediaItem(item(now, Car.map)).setIsSeekable(false).setIsDynamic(true).build()))
       .setPlayWhenReady(on && now.state != "held", Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
       .setPlaybackState(if (on) Player.STATE_READY else Player.STATE_IDLE)
     if (refused) state.setPlayerError(PlaybackException(OPEN, null, PlaybackException.ERROR_CODE_INVALID_STATE))
@@ -62,9 +62,9 @@ class GuidePlayer(looper: Looper) : SimpleBasePlayer(looper) {
     const val GUIDE = "guide"
     const val OPEN = "Open Louise on the phone and tap “Guide me”."
 
-    fun item(now: Car.Shown): MediaItem = MediaItem.Builder().setMediaId(GUIDE).setMediaMetadata(
+    fun item(now: Car.Shown, map: ByteArray? = null): MediaItem = MediaItem.Builder().setMediaId(GUIDE).setMediaMetadata(
       MediaMetadata.Builder().setTitle(now.title.ifEmpty { "Guide me" }).setArtist(now.says.ifEmpty { "The places around you" })
-        .setIsPlayable(true).setIsBrowsable(false).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
+        .setArtworkData(map, MediaMetadata.PICTURE_TYPE_FRONT_COVER).setIsPlayable(true).setIsBrowsable(false).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
 
     private val COMMANDS = Player.Commands.Builder().addAll(
       Player.COMMAND_PLAY_PAUSE, Player.COMMAND_PREPARE, Player.COMMAND_STOP, Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
