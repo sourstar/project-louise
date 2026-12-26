@@ -1909,7 +1909,7 @@ the same path answers first. Positional arguments are keys too, by name
 (`{"collection": "pubmed"}`); a list is a flag's several values; `true`
 sets a switch. A `GET` (`show`, `list`) runs the command at once — the
 CLI itself, in a child process, bounded at two minutes — and the status
-is its exit code as above. EVERY `POST` is queued (202) and run by the
+is its exit code as above. EVERY `POST` with no explicit route is queued (202) and run by the
 worker's command thread, one at a time, in every mode: the worker holds
 the key and the locks, and a command may outlive any request. Its job's
 result carries `exit`, `status`, `output` (the `--json` object) and
@@ -1925,8 +1925,7 @@ token.
 that is not a flag is the claims file: the flags are query parameters
 (`name`, `annotates`, `from_snapshot`, `title`, `summary`, `annotator`,
 `snapshot`), the file is the raw request body (`application/x-ndjson`,
-as the bundle import takes its tar — no multipart, which the platform's
-dependencies do not carry), and `dry_run` is `--dry-run` — the claims checked against the
+as the bundle import takes its tar), and `dry_run` is `--dry-run` — the claims checked against the
 target snapshot and counted, nothing written, answered at once (200).
 Without it the same check runs first (a refusal is the 409 above and
 queues nothing), then the create is queued for the worker (202) like
@@ -1996,15 +1995,135 @@ rest:
   latest snapshot, embed `p2p` where the encoder resolved and `off` where
   it did not (above).
 
-**The web interface's own routes** (*added 2026-10-25*) are the pages'
-clients, not commands, and no client outside the node should rely on
-them: `/api/status`, `/api/stats`, `/api/events` (the pages' event
-stream), `/api/scope`, `/api/discover`, `/api/reset`, `/api/books…` (the
-reader), `/api/encoders/suggest`, `/admin/library/…`, `/admin/network…`,
-`/admin/system…`. Three routes from before the tree are KEPT for the
-clients that call them, each the same as a command: `/api/control` (`node
-pause` / `resume`), `/api/search` (`ask search`) and `/api/verify` (T4 on
-demand, 03 §3.5).
+**Every route is public** (*amended 2026-12-26, NOT YET BUILT*; operator,
+2026-12-25: strict API only, for the whole GUI; 2026-12-26: "A2,B1,C1",
+docs/notes/public-api-amendment.md). The web interface is a client like any
+other: it calls the explicit routes of this section and nothing else on the
+node, and whatever it can do, a script or the phone client can do the same way.
+The addresses of its pages (`/ask`, `/read/…`, `/library`, `/admin/…`) answer
+the application's shell and carry no data. Until a route is built, the address
+of before is the one that answers, and it is the one the rest of this document
+writes; the change of address is made there with the route.
+
+**The names.** A public route is `/api/v1/…`, the tree's names after the
+version. An act that is a command has the command's name (above). One that is
+not is named under the same tree. A collection is named by the `collection`
+key, in the query of a `GET` and in the body otherwise, never in the path; a raw
+or multipart body leaves it in the query.
+
+**At once, or queued.** An explicit route answers when the act is written (200),
+and the worker takes it up at its next round; sent a key that only its command
+knows, it is queued as that command. What signs, or outlives a request, is
+queued (202) and followed at `/api/v1/jobs/<id>`. A command with no explicit
+route is queued as above. `/openapi.json` describes the explicit routes.
+
+**Versions side by side.** Within a version a route, a key a request may leave
+out and a key of an answer may be ADDED at any time, and a client ignores the
+keys it does not know. Nothing else changes in it. Removing or renaming a route
+or a key, giving one another meaning, or requiring a new one is an amendment of
+this section and opens the next version: `/api/v2/…` then answers EVERY route,
+the changed ones in their new form and the others by the same function, and
+`/api/v1/…` keeps answering as it did, so an older phone client keeps working. A
+version is removed only on the operator's word, once the node's access log shows
+no caller. `GET /api/versions`, open, lists those the node answers
+(`{"versions": [1]}`). A refusal the invariants or a licence impose holds in every
+version from the day it is made. A command with no explicit route is the command
+line over HTTP: it changes with the command and is outside this promise, so the
+web interface and the phone client do not call one.
+
+**Without a version**, for callers that are not the web interface's kind of
+client: `/v1/…` (OpenAI's), `/api/ask/mcp` (the protocol states its own
+version), `/api/collections/…` (LocalAGI's), the peers' messages under
+`/api/share/` (09 §9.9), `/api/mode` (cron jobs), and three routes from before the
+tree, each the same as a command: `/api/control` (`node pause` / `resume`),
+`/api/search` (`ask search`) and `/api/verify` (T4 on demand, 03 §3.5). The
+web interface calls the mode and the run mode as `/api/v1/mode` and
+`/api/v1/control`. Every other unversioned address goes with the old web
+interface.
+
+**Errors.** Every answer that is not a success is JSON with `detail`: the reason,
+in words a reader can be shown. 400 and 422, the request does not read (at 422
+`detail` lists the keys); 401, no token, or one that does not admit the caller;
+403, the licence is not acknowledged, or the header below is missing; 404, not
+held, or hidden from this reader; 409, refused by a rule; 429 and 503, not now:
+ask again; 500, it failed. A command's answer keeps `exit` and `message`, and an
+`ask` route's `exit` and `error`, beside it.
+
+**A request made with the cookie** that is not a `GET` carries the header
+`X-Louise-Client: <name>`, or is refused (403). Another site's page cannot add a
+header without the node's permission, which it never gives. `SameSite=Lax` alone
+does not stop another service on the same host at another port: to a browser
+that is the same site. It is OWASP's custom-header defence. A bearer token or
+`X-Admin-Token` needs no such header. The old pages send none: the `/api/v1/`
+addresses ask for it from the start, the old ones never.
+
+**Who.** Every route under `/api/v1/ask/` is for a reader the node admits, and
+obeys what is hidden from them, the deposit and the licence, by its row of
+`app/reader_gives.toml`. `/api/versions`, `/api/v1/login`, `/api/v1/logout` and
+`/api/v1/me` are open. Every other `/api/v1/` route takes the admin token or an
+admin's. *Enforced, once built, by test: the application calls no route outside
+this section; every `/api/v1/` route is in one of these three groups; a cookie
+request without the header is refused.*
+
+**The addresses.** The old address answers too until the old web interface goes;
+then neither it nor the template behind it stays. **†**: a command of that name
+is queued at the unversioned address today, and the `/api/v1/` route answers at
+once. An explicit route that is under `/api` already and is not in the tables
+(`/api/ask/search`, `chat`, `lookup`, `traverse`, `facets`, `figure`; the creates,
+`/api/share/fetch`, `/api/share/offer/show`, `/api/refs`, `/api/encoders/suggest`,
+`/api/jobs/<id>`, …) takes the same name under `/api/v1/`.
+
+**Reader**
+
+| new | today | what it does |
+|---|---|---|
+| `/api/v1/ask/<rest>`, same method | `/ask/<rest>`: `relay`, `relay/<id>`, `relay/<id>/events`, `active`, `followups`, `suggest`, `translate`, `translate/stream`, `voice`, `voices`, `voice/name`, `voice/phrases`, `voice/heard`, `voice/fillers`, `voice/fillers/<id>`, `voice/fillers/used`, `voice/report`, `voice/timeline`, `voiceprint` | as today, but `relay`'s `result` event gives the hits as JSON, not HTML |
+| `POST /api/v1/ask/pdf` | `POST /ask/pdf` | one body: the page's `mode`, `results` and `reranked_from` are added to it |
+| `GET /api/v1/ask/options` | `GET /ask` | what the page offers: collections, annotations, languages, limits, voice |
+| `GET /api/v1/ask/document?collection=&id=` | `GET /read/<c>/<id>` | the text, its highlights, footnotes, plates and credits |
+| `GET /api/v1/ask/document/screen` | `GET /read/<c>/<id>/screen` | its first screen, to translate ahead |
+| `GET /api/v1/ask/library` | `GET /library` | the reader's Library |
+| `GET /api/v1/ask/connect` | `GET /connect` | how to reach the node, with the caller's own token |
+| `GET /api/v1/ask/skill.md`, `skill.zip` | `/connect/louise-skill.md`, `.zip` | the agent skill |
+| `POST /api/v1/login`, `POST /api/v1/logout` | `POST /login`, `POST /admin/login`, `POST /logout` | one login: it takes the admin token too |
+| `GET /api/v1/me` | `GET /api/me` | who the caller is |
+
+**Library and Archive** (admin)
+
+| new | today, under `/admin/library/<name>/` | what it does |
+|---|---|---|
+| `GET /api/v1/hold/collection/cards[?collection=]` | `GET /admin/library`, `GET /admin/archive` | every card, or one |
+| `POST /api/v1/hold/config/apply` † `{collection, set: {key: value}}` | `embed-mode`, `embed-slices`, `embed-kinds`, `embed-select`, `share`, `hidden`, `title`, `method` | writes the file's keys; `null` takes one out. A list of `KEY=VALUE` is still taken |
+| `POST /api/v1/hold/collection/lock` †, `unlock` † | `lock` | |
+| `POST /api/v1/hold/collection/state` † `{collection, state, apply}` | `state/plan`, `state` | without `apply`, the plan, as the command does |
+| `POST /api/v1/hold/collection/ask-again` † | `ask-again` | |
+| `GET /api/v1/hold/collection/terms` | `terms` | the terms to read, and their hash |
+| `POST /api/v1/hold/collection/ack` † `{collection, terms_sha256}` | `ack` | of the text read, by its hash. With the command's `yes`, `web_sources` or `origin_unchecked`: queued, as today |
+| `POST /api/v1/node/resume` †, `/api/v1/node/unfreeze` † | `resume`, `unfreeze` | |
+| `POST /api/v1/hold/collection/grow/plan`, `grow/run`, `grow/read` | the same | |
+| `POST /api/v1/hold/collection/discover`, `reset` | the same | look at the corpus again; clear a stage |
+| `POST /api/v1/hold/collection/remove` `{collection, mode}` | `remove` | `retire` or `forget` |
+| `POST /api/v1/hold/bundle/export`, `GET …/export/<job>`, `POST /api/v1/hold/bundle/import` | `bundle/export`, `bundle/export/<job>`, `bundle/import` | |
+
+**Network, System, Users** (admin)
+
+| new | today | what it does |
+|---|---|---|
+| `GET /api/v1/node/bandwidth/stream`, `POST /api/v1/node/bandwidth/override` | `/admin/network/bandwidth/…` | |
+| `GET /api/v1/share/seeding/show?collection=` | `/admin/network/seeding/members` | one collection's torrents |
+| `GET /api/v1/node/identity/show`, `POST /api/v1/node/identity/set` † | `/admin/network/identity` | |
+| `GET /api/v1/node/show` | `GET /admin/system` | gains the settings in force, health, refusals, the boot report and pins |
+| `GET /api/v1/node/log`, `GET /api/v1/node/cards` | `/admin/system/log`, `/admin/system/gpu` | the log; the cards, their models and memory |
+| `POST /api/v1/node/models/set`, `/api/v1/node/modes/set`, `/api/v1/node/pins/clear` | `/admin/system/models`, `/modes`, `/pins/clear-failures` | JSON in and out, where a form was |
+| `GET /api/v1/users` | `GET /admin/users`, `GET /admin/api/users` | gains the collections, annotations and voices to choose from |
+| `/api/v1/users…`, `/api/v1/guest`, same methods | `/admin/api/users…`, `/admin/api/guest` | |
+
+**Not carried over.** `POST /ask/query` (the relay does it),
+`/admin/library/new/preview` and `new/create` (dead), `/admin/system/mode` (`/api/v1/mode` does it), and the routes of one
+collection per node: `/api/status`, `/api/stats`, `/api/events`, `/api/scope`,
+`/api/discover`, `/api/reset`, `/api/books…`. They are removed with the old GUI,
+once the node's access log shows no caller.
+Shells with no data: `/help`, `/login`, `/admin/login`, `/admin/network`.
 
 **`/api/mode` is for a cron job** (*added 2026-11-25*, operator: "The mode
 shall be selectable through the api as well for cron jobs"): `POST
@@ -2023,15 +2142,29 @@ choice with it. In query mode, and only there, `/api/control` refuses
 `running` (409, saying to switch to embed or custom mode). `/api/status`
 states the mode beside the run mode.
 
-**One route is not JSON, and it is the only one.**
+**What is not JSON** (*amended 2026-12-26; the `/api/v1/` addresses not yet
+built*). Bytes travel as bytes, never base64 inside JSON, and a stream as a
+stream. These routes, and no other:
+
+| route | answers |
+|---|---|
+| `/api/v1/ask/figure` | an image, or its file (below) |
+| `/api/v1/ask/pdf`, `/api/v1/ask/pdf/<id>` | a PDF |
+| `/v1/audio/speech`, `/api/v1/ask/voice/fillers/<id>` | audio |
+| `/api/v1/ask/skill.md`, `/api/v1/ask/skill.zip` | the agent skill |
+| `/api/v1/hold/bundle/export/<job>` | the bundle, once its job has made it (JSON until then) |
+| `/api/v1/ask/relay/<id>/events`, `/api/v1/node/bandwidth/stream` | Server-Sent Events, each event's data JSON |
+| `/api/v1/ask/translate/stream` | one JSON object per line |
+| `/v1/chat/completions` with `stream` | OpenAI's stream |
+
+Taken as raw bytes: a claims file and a bundle. Taken as multipart: audio clips.
 
 ```
 GET /api/ask/figure?collection=<id>&uid=<uid>&hash=<id>
 ```
 
 answers with the figure's bytes and its `Content-Type` — never base64,
-never wrapped. It is an exception to the rule above and is written out
-so that nobody adds a second one by analogy: a search result carries a
+never wrapped: a search result carries a
 plate's HASH (05 §5.3) and a client fetches the picture separately, so
 that a result stays small however illustrated the book is. Encoding a
 1.8 MB plate into JSON would put 2.4 MB inside a search response, and
@@ -2598,7 +2731,7 @@ unknown command. The table says where each went.
 | `torrent publish`, `torrent seed` | `share <collection>`; serving is the node's |
 | `python -m app.worker`, `python -m app.api` | `louise node start` |
 | `/api/control`, the Library's pause and embed-mode controls | `node pause` / `resume`, `hold config apply --set embed=…` |
-| `/admin/…`, `/api/search`, `/api/verify` | `/api/hold/…`, `/api/ask/search`; T4 runs on use (`/api/search` and `/api/verify` are kept for their clients, §7.4) |
+| `/admin/…`, `/api/search`, `/api/verify` | the tables of §7.4, `/api/ask/search`; T4 runs on use (`/api/search` and `/api/verify` are kept for their clients, §7.4) |
 | `/v1/chat/completions` | kept as an alias of `/api/ask/chat` for clients that speak that protocol |
 | LocalAGI's `/api/collections/…` | kept as aliases of `hold deposit`, `hold source` and `ask search` for LocalAGI (§7.4) |
 | `tools/sched_report`, `profile_embed`, `migrate_manifest`, `sync_refs`, `wikidata_classes` | `dev schedule-report`, `dev embedder-profile`, `dev migrate schema`, `dev refs-sync`, `dev wikidata-classes` (`dev load-profile` retired 2026-10-18) |

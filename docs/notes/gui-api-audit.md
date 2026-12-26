@@ -155,7 +155,7 @@ After an action the Library reloads the whole page (26 reloads in
 
 ## 5. The order this gives
 
-1. Amend 07 §7.4: DRAFTED 2026-12-26,
+1. Amend 07 §7.4: DONE 2026-12-26, under `/api/v1`,
    [public-api-amendment.md](public-api-amendment.md); then 05, for the search
    options and the `history` rename.
 2. MOVE and FORM: the routes get their `/api` names. The old names answer
