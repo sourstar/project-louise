@@ -1508,8 +1508,7 @@ SOURCE_GENRE = {
 }
 
 
-def _attach_metadata_and_enqueue(con, collection, hits: list[dict], query: str = "",
-                                 among: set[int] | None = None) -> None:
+def _attach_metadata_and_enqueue(con, collection, hits: list[dict]) -> None:
     """Attaches title/authors/lang to each hit and, in 'lazy' embed_mode,
     queues the hit documents not yet embedded. Shared by search() and
     federated_search()'s post-fuse step."""
@@ -1548,9 +1547,6 @@ def _attach_metadata_and_enqueue(con, collection, hits: list[dict], query: str =
         h.pop("rrf", None)
         h.pop(MATCHED, None)        # the search's own bookkeeping, never a field
         h.pop(HEAD, None)
-    # a periodical's one hit says which issues it stands for (05 §5.3 `issues`)
-    from . import periodicals
-    periodicals.attach(con, collection, hits, query, among)
     # the original publication year, from the record (operator, 2026-11-16)
     from . import works
     works.attach_first_published(collection, hits)
@@ -1897,7 +1893,10 @@ def search(con, query: str, k: int = 12, mode: str = "hybrid",
     # This one WRITES (the lazy-embed queue): a search nobody is waiting for
     # enqueues nothing.
     cancel.checkpoint()
-    _attach_metadata_and_enqueue(con, collection, final, query, book_ids)
+    _attach_metadata_and_enqueue(con, collection, final)
+    # a periodical's one hit says which issues it stands for (05 §5.3 `issues`)
+    from . import periodicals
+    periodicals.attach(con, collection, final, query, book_ids)
     # read around by what the work IS (operator, 2026-12-16: both kinds by
     # default), and every one of the first three under a literature search
     around = [h for h in final[:AROUND_HITS]
@@ -2375,8 +2374,10 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
     for name, hits in by_collection.items():
         collection = collection_by_name[name]
         con = cancel.watch(db.connect(collection))
-        _attach_metadata_and_enqueue(con, collection, hits, query,
-                                     book_ids_for(collection) if book_ids_for else None)
+        _attach_metadata_and_enqueue(con, collection, hits)
+        from . import periodicals
+        if periodicals.grouped(collection):
+            periodicals.attach(con, collection, hits, query, book_ids_for(collection) if book_ids_for else None)
         mine = [h for h in hits if id(h) in first
                 and (literature or (h.get("work") or {}).get("kind") == LITERARY_WORK)]
         if mine:

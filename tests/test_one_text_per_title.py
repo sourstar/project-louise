@@ -297,6 +297,16 @@ def test_a_title_is_one_hit_with_its_issues_by_date(held):
     assert len(_search(h, "Trasimeno 1950")[0]["issues"]["listed"]) == 3
 
 
+def test_a_search_over_collections_says_the_issues_and_keeps_its_filter(held):
+    h = held
+    _all(h)
+    for ids in (None, {max(TRASIMENO)}):
+        got = retrieval.federated_search([h.c], "Trasimeno", k=10, mode="fts", translate=False,
+                                     **({"book_ids_for": lambda c: ids} if ids else {}))["hits"]
+        assert [int(x["book_id"]) for x in got] == [FIRST]
+        assert got[0]["issues"]["count"] == 3 and got[0]["issues"].get("admitted") == (1 if ids else None)
+
+
 def test_the_page_the_api_and_the_reader_say_the_issues(held):
     h = held
     _all(h)
