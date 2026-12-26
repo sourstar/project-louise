@@ -86,3 +86,4 @@ v520/engine/0064-fix-llama-cpp-the-CUDA-HIP-unroll-helper-is-inlined-.patch
 v520/engine/0065-fix-llama-cpp-LOUISE_HIP_FATTN_TILE-1-keeps-an-AMD-c.patch
 v520/engine/0066-fix-llama-cpp-an-empty-KV-cache-places-a-task-from-c.patch
 v520/engine/0067-fix-llama-cpp-RDNA4-flash-attention-accumulates-V-softmax-in-float.patch
+v520/engine/0068-fix-llama-cpp-the-tekken-pixtral-split-runs-without-.patch

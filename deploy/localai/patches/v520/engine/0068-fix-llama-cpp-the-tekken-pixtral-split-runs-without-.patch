@@ -1,0 +1,221 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 21:30:00 +0000
+Subject: [PATCH] fix(llama-cpp): the tekken / pixtral split runs without
+ std::regex, so a long run cannot overflow the stack
+
+Carried as llama.cpp patch 1063 (patches/1063-tekken-split-without-std-regex.patch).
+
+Nemotron 3.5.1 Embed 1B (tokenizer.ggml.pre "pixtral", LLAMA_VOCAB_PRE_TYPE_TEKKEN) had no custom split in
+unicode.cpp, so its pre-tokenizer regex ran on std::regex. libstdc++ recurses once per character of a run, and a
+Wikipedia chunk holding 65,536 spaces in one run overflowed the 8 MB stack of the gRPC worker that tokenized it
+(core: unicode_regex_split -> std::regex_search -> _Executor::_M_dfs, 32,698 frames). The backend died, the
+caller resent the same text eight times, and the ninth load never answered.
+
+unicode_regex_split_custom_tekken is the same regex, matched as the fallback matches it, in one pass and constant
+stack; it is dispatched on the regex string byte for byte, as Raon's is. Checked against the fallback on 404,681
+inputs (calibration texts, documentation, fixtures, 400,000 seeded random strings and long runs): every split
+identical. 58 times faster. The token ids, and so the vectors, do not change.
+
+Assisted-by: Claude Code
+---
+ .../1063-tekken-split-without-std-regex.patch | 187 ++++++++++++++++++
+ 1 file changed, 187 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1063-tekken-split-without-std-regex.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1063-tekken-split-without-std-regex.patch b/backend/cpp/llama-cpp/patches/1063-tekken-split-without-std-regex.patch
+new file mode 100644
+index 000000000..ba44e85fd
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1063-tekken-split-without-std-regex.patch
+@@ -0,0 +1,187 @@
++unicode: the tekken / pixtral split without std::regex - no stack overflow on a long run
++
++LLAMA_VOCAB_PRE_TYPE_TEKKEN (tokenizer.ggml.pre "tekken" or "pixtral") and
++NEMOTRON_3_5_EMBD had no custom split, so their regex went to the std::regex
++fallback. libstdc++'s executor recurses once per character of a run
++(_Executor::_M_dfs), and a run long enough overflows the thread's stack:
++Nemotron 3.5.1 Embed 1B died on a Wikipedia chunk holding 65,536 spaces in one
++run, 32,698 frames deep on an 8 MB gRPC worker thread, and the server resent
++it until the model could no longer load.
++
++unicode_regex_split_custom_tekken matches the same regex the fallback runs,
++over the same collapsed categories (a codepoint under 128 as itself; any other
++by whitespace, then Lu/Ll/other letter, N, M, the rest; \s is the "C" locale's
++six), alternative by alternative in ECMAScript order, with each greedy
++quantifier backed off as std::regex backs it off. One pass, constant stack.
++
++Checked against the fallback on 404,681 inputs (the 512 calibration texts of
++a Louise node, 3,899 chunks of 3,000 characters of documentation and fixtures,
++400,000 seeded random strings over all of ASCII and 60 non-ASCII codepoints of
++every category with repeated runs, and runs of 100-3,000 of 15 characters in 6
++contexts): every split identical, offset for offset. 58 times faster (2.6 s
++against 2 m 31 s). The 65,536-space text: the fallback SIGSEGV, this split 3
++pieces; a run of 1,000,000 spaces in 30 ms.
++--- a/src/unicode.cpp
+++++ b/src/unicode.cpp
++@@ -1375,6 +1375,150 @@
++     return bpe_offsets;
++ }
++ 
+++// The tekken / pixtral pre-tokenizer (LLAMA_VOCAB_PRE_TYPE_TEKKEN and NEMOTRON_3_5_EMBD), without std::regex.
+++//
+++// The std::regex fallback below recurses once per character of a run (libstdc++'s _Executor::_M_dfs), so a long
+++// enough run overflows the thread's stack and kills the process: a Wikipedia page holding 65,536 spaces in one run
+++// did, at 32,698 frames, on an 8 MB gRPC worker thread. This is the same regex, matched the way the fallback
+++// matches it, codepoint for codepoint, in one pass and constant stack:
+++//
+++//   [^\r\n\p{L}\p{N}]?((?=[\p{L}\p{M}])([^a-z]))*((?=[\p{L}\p{M}])([^A-Z]))+     (A)
+++//  |[^\r\n\p{L}\p{N}]?((?=[\p{L}\p{M}])([^a-z]))+((?=[\p{L}\p{M}])([^A-Z]))*     (B)
+++//  |\p{N}                                                                         (C)
+++//  | ?[^\s\p{L}\p{N}]+[\r\n/]*                                                    (D)
+++//  |\s*[\r\n]+                                                                    (E)
+++//  |\s+(?!\S)                                                                     (F)
+++//  |\s+                                                                           (G)
+++//
+++// Each codepoint is classed as the fallback classes it: a codepoint under 128 as itself, any other by its collapsed
+++// category (unicode_regex_split: whitespace first, then Lu, Ll, other letters, N, M, P, S, the rest), so a
+++// non-ASCII letter is "not a-z" and "not A-Z" whatever its case, as it is in the collapsed regex. \s is the "C"
+++// locale's six: \t \n \v \f \r and space; a non-ASCII whitespace is collapsed to \v. ECMAScript order: the first
+++// alternative that matches at a position wins, each quantifier greedy, backtracking as written below.
+++static std::vector<size_t> unicode_regex_split_custom_tekken(const std::string & text, const std::vector<size_t> & offsets) {
+++    std::vector<size_t> bpe_offsets;
+++    bpe_offsets.reserve(offsets.size());
+++
+++    const auto cpts = unicode_cpts_from_utf8(text);
+++
+++    enum : uint8_t { C_WS = 1, C_L = 2, C_N = 4, C_M = 8, C_AZ = 16, C_az = 32, C_RN = 64, C_SLASH = 128 };
+++    std::vector<uint8_t> cls(cpts.size());
+++    for (size_t i = 0; i < cpts.size(); ++i) {
+++        const uint32_t c = cpts[i];
+++        uint8_t k = 0;
+++        if (c < 128) {
+++            if (c == ' ' || (c >= 0x09 && c <= 0x0D)) k |= C_WS;
+++            if (c == '\r' || c == '\n')               k |= C_RN;
+++            if (c == '/')                             k |= C_SLASH;
+++            if (c >= 'A' && c <= 'Z')                 k |= C_L | C_AZ;
+++            if (c >= 'a' && c <= 'z')                 k |= C_L | C_az;
+++            if (c >= '0' && c <= '9')                 k |= C_N;
+++        } else {
+++            const auto flags = unicode_cpt_flags_from_cpt(c);
+++            const int  ucat  = flags.as_uint() & (unicode_cpt_flags::MASK_CATEGORIES | unicode_cpt_flags::UPPERCASE | unicode_cpt_flags::LOWERCASE);
+++            if (flags.is_whitespace) {
+++                k |= C_WS;                                   // collapsed to \v
+++            } else if (ucat == unicode_cpt_flags::NUMBER) {
+++                k |= C_N;
+++            } else if (ucat == unicode_cpt_flags::LETTER ||
+++                       ucat == (unicode_cpt_flags::LETTER | unicode_cpt_flags::UPPERCASE) ||
+++                       ucat == (unicode_cpt_flags::LETTER | unicode_cpt_flags::LOWERCASE)) {
+++                k |= C_L;
+++            } else if (ucat == unicode_cpt_flags::ACCENT_MARK) {
+++                k |= C_M;
+++            }                                                // P, S and the rest: none of these classes
+++        }
+++        cls[i] = k;
+++    }
+++
+++    size_t start = 0;
+++    for (auto offset : offsets) {
+++        const size_t lo = start;
+++        const size_t hi = start + offset;
+++        start = hi;
+++
+++        auto at   = [&](size_t p) -> uint8_t { return p < hi ? cls[p] : 0; };
+++        auto in   = [&](size_t p) -> bool    { return p < hi; };
+++        auto up   = [&](size_t p) { const uint8_t k = at(p); return in(p) && (k & (C_L | C_M)) && !(k & C_az); };  // (?=[\p{L}\p{M}])[^a-z]
+++        auto low  = [&](size_t p) { const uint8_t k = at(p); return in(p) && (k & (C_L | C_M)) && !(k & C_AZ); };  // (?=[\p{L}\p{M}])[^A-Z]
+++        auto pre  = [&](size_t p) { const uint8_t k = at(p); return in(p) && !(k & (C_RN | C_L | C_N)); };         // [^\r\n\p{L}\p{N}]
+++        auto punc = [&](size_t p) { const uint8_t k = at(p); return in(p) && !(k & (C_WS | C_L | C_N)); };         // [^\s\p{L}\p{N}]
+++        auto ws   = [&](size_t p) { return in(p) && (at(p) & C_WS); };
+++        auto run  = [&](size_t p, auto && pred) { size_t q = p; while (pred(q)) { ++q; } return q - p; };
+++
+++        for (size_t pos = lo; pos < hi; ) {
+++            size_t len = 0;
+++
+++            // (A) and (B): the optional prefix is tried taken first, then not
+++            for (int alt = 0; alt < 2 && len == 0; ++alt) {
+++                for (int take = 1; take >= 0 && len == 0; --take) {
+++                    if (take && !pre(pos)) {
+++                        continue;
+++                    }
+++                    const size_t p = pos + take;
+++                    const size_t u = run(p, up);
+++                    if (alt == 0) {
+++                        // ([^a-z] letter)* greedy, then ([^A-Z] letter)+: back off the first run to the last
+++                        // place a [^A-Z] letter starts, and take that run whole
+++                        for (size_t k = u + 1; k-- > 0; ) {
+++                            const size_t l = run(p + k, low);
+++                            if (l > 0) {
+++                                len = take + k + l;
+++                                break;
+++                            }
+++                        }
+++                    } else if (u > 0) {
+++                        len = take + u + run(p + u, low);
+++                    }
+++                }
+++            }
+++            // (C)
+++            if (len == 0 && (at(pos) & C_N) && in(pos)) {
+++                len = 1;
+++            }
+++            // (D)
+++            if (len == 0) {
+++                for (int take = 1; take >= 0 && len == 0; --take) {
+++                    if (take && !(in(pos) && cpts[pos] == ' ')) {
+++                        continue;
+++                    }
+++                    const size_t r = run(pos + take, punc);
+++                    if (r > 0) {
+++                        const size_t q = pos + take + r;
+++                        len = take + r + run(q, [&](size_t p) { return in(p) && (at(p) & (C_RN | C_SLASH)); });
+++                    }
+++                }
+++            }
+++            // (E), (F), (G)
+++            if (len == 0) {
+++                const size_t w = run(pos, ws);
+++                if (w > 0) {
+++                    size_t last_rn = SIZE_MAX;
+++                    for (size_t k = w; k-- > 0; ) {
+++                        if (at(pos + k) & C_RN) { last_rn = k; break; }
+++                    }
+++                    if (last_rn != SIZE_MAX) {
+++                        len = last_rn + 1;                              // (E): \s* backed off to the last \r or \n
+++                    } else if (pos + w == hi) {
+++                        len = w;                                        // (F): nothing follows
+++                    } else if (w > 1) {
+++                        len = w - 1;                                    // (F): the last space is left to what follows
+++                    } else {
+++                        len = w;                                        // (G)
+++                    }
+++                }
+++            }
+++            if (len == 0) {
+++                len = 1;    // unreachable: every codepoint is a letter or mark, a number, \s or [^\s\p{L}\p{N}]
+++            }
+++            bpe_offsets.push_back(len);
+++            pos += len;
+++        }
+++    }
+++
+++    return bpe_offsets;
+++}
+++
++ static std::vector<size_t> unicode_regex_split_custom(const std::string & text, const std::string & regex_expr, const std::vector<size_t> & offsets) {
++     std::vector<size_t> bpe_offsets;
++ 
++@@ -1395,6 +1539,10 @@
++         // K2-Horizon: llama3 splitter with marks + ZWNJ/ZWJ inside letter runs
++         // (the generic std::regex fallback cannot parse \p{..} on MSVC)
++         bpe_offsets = unicode_regex_split_custom_k2_horizon(text, offsets);
+++    } else if (regex_expr == "[^\\r\\n\\p{L}\\p{N}]?((?=[\\p{L}\\p{M}])([^a-z]))*((?=[\\p{L}\\p{M}])([^A-Z]))+|[^\\r\\n\\p{L}\\p{N}]?((?=[\\p{L}\\p{M}])([^a-z]))+((?=[\\p{L}\\p{M}])([^A-Z]))*|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+") {
+++        // tekken / pixtral, and Nemotron 3.5 Embed: must match the LLAMA_VOCAB_PRE_TYPE_TEKKEN regex in llama-vocab.cpp
+++        // byte for byte; without std::regex, whose recursion overflows the stack on a long run
+++        bpe_offsets = unicode_regex_split_custom_tekken(text, offsets);
++     } else if (regex_expr == "\\p{Han}+") {
++         // K2's first pattern - handle all K2 patterns together
++         bpe_offsets = unicode_regex_split_custom_kimi_k2(text, offsets);
+-- 
+2.43.0
+

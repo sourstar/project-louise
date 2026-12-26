@@ -11,7 +11,7 @@
 # The settings are 1b-v2's live ones (the strict, bit-exact set): SYCL DNN off, FA oneDNN off, parallel 1, ctx =
 # batch = ubatch 3,072, so the two compare on equal terms. docs/notes/reranker-survey-2026-12.md, "The port".
 {
-  "backend": "louise-sycl-f16-llama-cpp-cef7f6bd2bbc",
+  "backend": "louise-sycl-f16-llama-cpp-b0e3c81ba3cd",
   "context_size": 3072,
   "embeddings": true,
   "env": {
