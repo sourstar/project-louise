@@ -262,9 +262,15 @@ and the compass value".
 - **Packages:** Expo's own modules (audio, file system, location, secure store,
   build properties), safe-area-context, and the web interface's react-markdown
   with its two plugins. Exact versions, checksums in the lockfile.
-- **Not run on a phone.** Checked: the types, the logic against the app itself,
-  Android's JavaScript bundle, the screens drawn in a browser. An APK takes the
-  Android SDK (Google's licence to accept) and a signing key.
+- **Not run on a phone yet.** Checked: the types, the logic against the app
+  itself, the screens drawn in a browser. A test APK was built on 2026-12-26
+  (arm64, 23 MB, 5 min 46 s on 4 cores), signed with the Android template's
+  debug key, which is public: for tests only. A permanent key comes before
+  anyone else is given the app, and installing that one means removing this one.
+- **Building it** takes the Android SDK (platform 37.0, build tools 37.0.0; the
+  build fetches the rest). Where `repo.maven.apache.org` answers 429, as in the
+  cloud container, a Gradle init script puts Google's mirror of Maven Central
+  (`maven-central.storage-download.googleapis.com`) first.
 - **To work on it:** in `phone/`, `npm ci`, then `npm run check`, `npm test`,
   `npm run bundle`; `npm run apk` where the Android SDK is.
 
