@@ -31,6 +31,9 @@
   <label class="check" title="an admin sees and hears everything, and reaches every page of the node">
     <input type="checkbox" data-admin {{ 'checked' if who.role == 'admin' }}
            onchange="patchUser({role:this.checked?'admin':'user'},this)">admin</label>
+  <label class="check" title="a Debug page of their own, where they may record every request their pages make, with its times">
+    <input type="checkbox" data-debug {{ 'checked' if who.debug }}
+           onchange="patchUser({debug:this.checked},this)">debug</label>
   {% if who.role == 'admin' %}<div class="note">An admin sees every collection and hears every voice: the lists below apply once the flag is off.</div>{% endif %}
 </div>
 {% endif %}

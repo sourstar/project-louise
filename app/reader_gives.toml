@@ -100,8 +100,8 @@ says = "04 §4.4 (\"a reader shows the origin's page\"); 05 §5.3 (\"what leaves
 name = "names"
 kind = "reads"
 what = "the collections the Ask page and the users' Library name"
-at = ["app/surfaces/web.py:ask_page", "app/surfaces/web.py:user_library_page"]
-asks = ["load_public("]
+at = ["app/surfaces/web.py:ask_page", "app/surfaces/web.py:ask_options", "app/surfaces/web.py:user_library_page", "app/surfaces/web.py:reader_library"]
+asks = ["load_public(", "reader_library()"]
 through = ["app/engines/collections.py:seen: if not hidden_here(c)",
            "app/engines/collections.py:hidden_here: hidden_from(viewing.current(), collection)"]
 [way.heeds]
@@ -116,9 +116,10 @@ red = "not: no text is in a name"
 name = "models"
 kind = "reads"
 what = "`louise/<name>` per collection a search may use: `/v1/models`, and the Connect page's list"
-at = ["app/surfaces/api.py:models", "app/surfaces/web.py:connect_page"]
-asks = ["model_ids("]
-through = ["app/surfaces/web.py:model_ids: query_service.resolve_collections(None)",
+at = ["app/surfaces/api.py:models", "app/surfaces/web.py:connect_page", "app/surfaces/web.py:connect"]
+asks = ["model_ids(", "_connect(request)"]
+through = ["app/surfaces/web.py:_connect: model_ids()",
+           "app/surfaces/web.py:model_ids: query_service.resolve_collections(None)",
            "app/ask/query_service.py:resolve_collections: withheld_reason(c) is None"]
 [way.heeds]
 hidden = "app/ask/query_service.py:resolve_collections: collections_mod.hidden_here(c)"
@@ -135,8 +136,9 @@ name = "ask"
 kind = "reads"
 what = "the machine interface of 05 §5.4: `/api/ask/search`, `/api/ask/chat` and the MCP server's tools, whose results are shaped by `ask.results`"
 at = ["app/ask/api.py:search", "app/ask/api.py:chat", "app/ask/api.py:mcp_route"]
-asks = ["results.search", "chat_mod.ask", "mcp.handle"]
+asks = ["searched, body", "chat_mod.ask", "mcp.handle"]
 through = ["app/ask/chat.py:_ask: call = call or mcp._call_tool",
+           "app/ask/api.py:searched: return results.search(body.query",
            "app/ask/mcp.py:_call_tool: return results.search(args[\"query\"]",
            "app/ask/results.py:search: run = run or query_service.run_search",
            "app/ask/results.py:search: r = result_of(c, ctx, hit, 0, own_key=own_key",
@@ -147,20 +149,22 @@ hidden = "app/ask/query_service.py:resolve_collections: collections_mod.hidden_h
 private = "app/ask/query_service.py:resolve_collections: collections_mod.is_private(c)"
 terms = "app/ask/query_service.py:withheld_reason: licensing.state_for(collection) == licensing.MISSING"
 tested = "app/ask/query_service.py:withheld_reason: copy_state.withholds(collection)"
-red = "app/ask/results.py:result_of: if ctx[\"red\"]:"
+red = "app/ask/results.py:result_of: if not ctx[\"red\"]:"
 
 [[way]]
 name = "question"
 kind = "reads"
 what = "the pages' question and the older protocols': the Ask page's search and its relay, `/api/search`, `/v1/chat/completions`"
-at = ["app/surfaces/web.py:ask_query", "app/surfaces/web.py:relay_start", "app/surfaces/api.py:api_search", "app/surfaces/api.py:chat_completions"]
-asks = ["_ask_result", "relay.start", "_search_and_log", "_run_search"]
+at = ["app/surfaces/web.py:ask_query", "app/surfaces/web.py:relay_start_page", "app/surfaces/web.py:relay_start_api", "app/surfaces/api.py:api_search", "app/surfaces/api.py:chat_completions"]
+asks = ["_ask_result", "relay_start(request, body)", "_search_and_log", "_run_search"]
 alias = ["app/surfaces/api.py: _run_search = query_service.run_search"]
 through = ["app/surfaces/web.py:_ask_result: _ask_searched(body)",
            "app/surfaces/web.py:_ask_searched: query_service.run_search(body.collections",
            "app/surfaces/web.py:relay_start: _relay_search(jj, qq, admin)",
            "app/surfaces/web.py:_relay_search: _relay_search_traced, job, body, trace)",
-           "app/surfaces/web.py:_relay_search_traced: result = _ask_result(body)",
+           "app/surfaces/web.py:_relay_search_traced: _relayed(body)",
+           "app/surfaces/web.py:_relayed: result = _ask_result(body)",
+           "app/surfaces/web.py:_relayed: ask_api.searched(body, keep)",
            "app/surfaces/web.py:relay_start: _relay_answer_job(jj, cc, admin)",
            "app/surfaces/web.py:_relay_answer_job: query_trace.within(trace, _relay_answer, job, chat, trace)",
            "app/surfaces/web.py:_relay_answer: api._run_search(",
@@ -196,10 +200,11 @@ red = "not: what was checked and what failed, by chunk id: no text of a record"
 [[way]]
 name = "reader"
 kind = "reads"
-what = "the document behind a hit, whole: `/read/{collection}/{id}` and its first screen"
-at = ["app/surfaces/web.py:read_document", "app/surfaces/web.py:read_screen"]
-asks = ["reader.collection_by_name("]
-each = ["_refuse_withheld("]
+what = "the document behind a hit, whole: `/read/{collection}/{id}`, `/api/ask/document`, and its first screen"
+at = ["app/surfaces/web.py:read_document", "app/surfaces/web.py:read_screen", "app/surfaces/web.py:document", "app/surfaces/web.py:document_screen"]
+asks = ["_document(collection", "_refuse_withheld(", "read_screen(collection"]
+through = ["app/surfaces/web.py:_document: reader.collection_by_name(collection)", "app/surfaces/web.py:_document: _refuse_withheld(c",
+           "app/surfaces/web.py:read_screen: reader.collection_by_name(collection)"]
 [way.heeds]
 hidden = "app/ask/reader.py:collection_by_name: collections_mod.load_public()"
 private = "app/ask/reader.py:collection_by_name: collections_mod.load_public()"
@@ -314,7 +319,7 @@ kind = "reads"
 what = "the picture a hit of one collection shows from ANOTHER (a described step-sister's hit, its source's plate): the plate's address"
 at = ["app/ask/pictures.py:_attach"]
 within = "app/ask/api.py:search"
-through = ["app/ask/results.py:search: withheld_pictures = pictures_mod.attach_lists(lists, source_of,",
+through = ["app/ask/results.py:search: withheld_pictures = pictures_mod.attach_lists(whole, source_of,",
            "app/ask/pictures.py:attach_lists: _attach(hits, root=root, visible=visible,"]
 [way.heeds]
 hidden = "app/ask/pictures.py:_attach: collections_mod.load_public()"
@@ -409,9 +414,9 @@ red = "open: as the pages' question: the hit's text whatever the class"
 name = "kept-result"
 kind = "prints"
 what = "a search's result kept for the answer that follows it: never an admin's to a reader while anything is hidden from them"
-at = ["app/surfaces/web.py:kept_search"]
+at = ["app/ask/kept.py:kept_search"]
 within = "app/surfaces/web.py:ask_query"
-holds = ["app/surfaces/web.py:kept_search: collections_mod.hidden_names_here()"]
+holds = ["app/ask/kept.py:kept_search: collections_mod.hidden_names_here()"]
 
 [[way]]
 name = "pdf"
@@ -472,9 +477,17 @@ at = ["app/surfaces/web.py:ask_followups", "app/surfaces/web.py:ask_followups_ch
       "app/ask/api.py:mcp_stream"]
 
 [[way]]
+name = "debug-log"
+kind = "none"
+what = "the reader's own requests, as their interface made them: address, body, status, size and times, never an answer's content (app/ask/debug_log.py; 07 §7.4)"
+at = ["app/surfaces/web.py:debug_page", "app/surfaces/web.py:debug_status", "app/surfaces/web.py:debug_switch",
+      "app/surfaces/web.py:debug_delete", "app/surfaces/web.py:debug_entries", "app/surfaces/web.py:debug_download",
+      "app/surfaces/web.py:debug_timings"]
+
+[[way]]
 name = "the-door"
 kind = "none"
-what = "who the caller is and how to connect: the login pages, `/api/me`, Help, the Connect page's skill files, `/` and `/healthz`"
+what = "who the caller is and how to connect: the login pages, `/api/me`, Help, the new web interface's shell (no data in it), the Connect page's skill files, `/` and `/healthz`"
 at = ["app/surfaces/web.py:login_page", "app/surfaces/web.py:login", "app/surfaces/web.py:user_login_page", "app/surfaces/web.py:user_login",
-      "app/surfaces/web.py:user_logout", "app/surfaces/web.py:me", "app/surfaces/web.py:help_page", "app/surfaces/web.py:connect_skill",
-      "app/surfaces/web.py:connect_skill_zip", "app/surfaces/api.py:index", "app/surfaces/api.py:healthz"]
+      "app/surfaces/web.py:user_logout", "app/surfaces/web.py:me", "app/surfaces/web.py:help_page", "app/surfaces/web.py:gui", "app/surfaces/web.py:connect_skill",
+      "app/surfaces/web.py:connect_skill_zip", "app/surfaces/api.py:index", "app/surfaces/api.py:healthz", "app/surfaces/api.py:version"]

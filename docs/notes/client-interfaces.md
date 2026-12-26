@@ -1,0 +1,286 @@
+# The clients of Louise: API only, the web GUI, the debug tab, the car
+
+DESIGN (2026-12-21, the operator's questions in the architecture session).
+Nothing here is built. **Planned (operator, 2026-12-21): "After Christmas we
+design the API only approach, the new web GUI, and the Android app."** The
+phone client is Android first: of §6, Android Auto and Android's background
+location apply; CarPlay waits. The decisions the operator has taken are marked; the
+rest are proposals with their pros and cons; the operator's answers
+(2026-12-25) are in §7.
+
+## 1. The rule asked for
+
+The operator, in order:
+
+1. "In general, any kind of query that can be made in the ask tab shall be
+   achievable through the interfaces. It actually would be better to
+   implement the functionalities of that page through the api only."
+2. "I am more prone towards the strict API only: it shows performance
+   issues that a client has and a direct interface does not. It also serves
+   as a template for developers; a debug flag shall be added to each profile
+   (checkable by admins) for a "debug" mode adding a tab with the full log
+   of the interface, enable flag, and delete/download buttons."
+3. "Check my design note for an app integrated with gps and maps for
+   interactive storytelling; which interface would be more future proof?",
+   "also in the perspective of offloading part of the processing on the
+   mobile phone".
+
+**DECIDED (operator, 2026-12-25: "1 decided", answering §7's question 1):
+STRICT API ONLY.** **It is the WHOLE GUI**
+(operator, 2026-12-25, verbatim: "It is not the ask page only to be made in
+react, it is the whole gui. It replaced the existing GUI."): every page
+becomes a client of the API, in React, and the new GUI replaces today's
+server-rendered one. What §2 and §4 say of the Ask page was written before
+that and holds for each page.
+
+The Ask page is a client of the public HTTP API like any other: it calls
+nothing else on the node. Every query the page can make, any client can
+make the same way.
+
+## 2. What exists, and how the page and the API drifted
+
+Read from fde405ce.
+
+| Piece | Where |
+|---|---|
+| `ask`'s verbs over HTTP: search, chat, pdf, lookup, traverse, facets, figure, MCP | `app/ask/api.py` (`/api/ask/*`) |
+| OpenAI-style answer, speech, transcription | `/v1/chat/completions`, `/v1/audio/speech`, `/v1/audio/transcriptions` (`app/surfaces/api.py`) |
+| Users, roles (user / admin), per-user profile (hidden collections and annotations, voices), the admin's users tab and API | `app/ask/users.py`, `/users`, `/api/users` |
+| The admin's question trace: timings by stage, CPU / RAM / GPU samples, models loaded and used, one JSON line a question | `app/ask/query_trace.py`, `state/query-traces/<day>.jsonl` |
+| A search stopped when its client goes | `app/ask/cancel.py` (works on any route) |
+| Resumable jobs with an event stream | `/ask/relay` (the page only) |
+
+**The page does not call the API.** `/ask/query` (`app/surfaces/web.py`)
+runs its own search (`_ask_searched`: `query_service.run_search`, then its
+own annotations, figures, plates, pictures, EU-act history, origin links and
+query log), while `/api/ask/search` runs `app/ask/results.search`. The
+page's own comments say "as the API path gives it": the same work written
+twice, and the two have drifted:
+
+- **On the page, not in the API search:** Quality / Speed (`speed`), the
+  Quick text search (`quick`), `mode`, "show results in" (`show_in`), the
+  follow-up searched standing alone after the conversation (`history`).
+- **In the API, not on the page:** `space`, `filters`, `as_of`,
+  `freshness`, `translate`; the EU act's past as an explicit flag (the page
+  decides it from the question's words).
+- **One name, two meanings:** `history` is the conversation on the page,
+  the EU act's past versions in the API.
+- **Page-only routes, no API at all:** the relay jobs and their events,
+  follow-up suggestions and their searches ahead (`/ask/followups`,
+  `/ask/suggest`), translation and its stream (`/ask/translate`), the voice
+  routes (`/ask/voice/*`: fillers, timeline, name, phrases, heard,
+  voiceprint), the reader's screen view (`/read/{c}/{b}/screen`).
+
+**The other pages** (counted 2026-12-25 at 7f0d407e): `app/surfaces/web.py`
+declares 92 routes; 21 templates, 6,217 lines. Beside Ask and the reader:
+Library (its create, grow, embed, share, lock and state actions), Archive,
+Network, System, Users, Connect, Help, the login pages. AUDITED 2026-12-25,
+route by route: [gui-api-audit.md](gui-api-audit.md). 68 of the 92 already
+speak JSON on page addresses, and 14 need a JSON answer they do not have.
+
+## 3. How the others do it
+
+| | LocalAI (source read here, v5.2.x) | Open WebUI |
+|---|---|---|
+| The page | React 19 SPA (Vite), embedded in the Go binary (`core/http/app.go`: `//go:embed react-ui/dist/*`) | SvelteKit SPA served by the Python (FastAPI) server |
+| What it calls | The server's own HTTP API only: `/api/...` (chats, nodes, collections, models, users) and `/v1/chat/completions` | Its own `/api/v1/...` and `/api/chat/completions`; the docs: an API key "lets external code call the same endpoints the web UI uses" |
+| Who is calling | The page: a session cookie (`credentials: 'include'`) with CSRF protection (`auth/csrf_test.go`); clients: API keys | Personal API keys (`Authorization`), restrictable to listed endpoints |
+| History | htmx + Alpine (2.15) → Alpine and vanilla JS (3.7) → React (4.0, March 2026); bundle cut 3.48× (4.8); redesigned again (4.12) | — |
+| A per-user debug log | none found | none known |
+
+Both are strict API only. The mainstream front end is React (~45 % of
+developers, Stack Overflow 2025; Next.js ~20 %), also the most complained
+about (admiration 62 → 52 %); framework usage barely moved in 2025 (State of
+JS 2025), where htmx's trend is slightly negative.
+
+## 4. The GUI as an API client
+
+| Approach | Pros | Cons |
+|---|---|---|
+| **LocalAI: React SPA on its API** | The mainstream; richest interactions; the page meets every client's costs; one binary | A second codebase and toolchain (~30 runtime npm packages); heavy bundles; ~590 component files and ~15 Playwright configurations to keep; redesign churn; no debug log |
+| **Open WebUI: Svelte SPA on its API** | The same, lighter bundles; "the same endpoints the web UI uses" is its developer story | A second codebase; Svelte's usage declining (State of JS 2025); no debug log |
+| **Proposed, not taken: htmx + Nunjucks on Louise's API** (htmx's `client-side-templates` extension; Nunjucks is a JavaScript port of Jinja) | Strict API only, as asked; today's Jinja templates move mostly as they are (look and tests kept); one small library, no build step; Python stays the one real codebase; the debug tab (§5) gives developers more than either; a parity test keeps the page on the public API | A new dependency (Nunjucks) — the operator's yes; Python-only filters rewritten in JS; Nunjucks is close to Jinja, not identical; less rich than React for heavy interactions (Ask is mostly lists) |
+| **Status quo** | Works; nothing to build | Hides the client's costs; already drifted (§2); no template for developers |
+
+**DECIDED (operator, 2026-12-25): REACT, for the whole GUI (§1)**, an SPA on Louise's API, as LocalAI
+does; the note had recommended htmx + Nunjucks. Accepted with it: a second
+codebase and its toolchain, and every page rewritten rather than its Jinja
+templates moved. Gained beyond the table: the phone client is React Native
+(§6), so the two can share a language and an API client.
+
+**What strict API only needs, missing today:**
+
+| Piece | Size |
+|---|---|
+| One function per verb, both paths calling it: the page's search options in the API (Speed, Quick, mode, show-in, the conversation's follow-up) and the `history` clash renamed — a wire change, APPROVED (operator, 2026-12-25); the EU act's flag is the one proposed for renaming, `history` staying the conversation | small |
+| API routes for the page-only features: relay jobs and their events, follow-ups and searches ahead, translation and its stream, the voice routes, the reader's view | medium |
+| CSRF protection: the API already accepts the page's cookie beside tokens (gui-api-audit.md §3) | small |
+| API routes for the other pages' reads and actions (§2, "The other pages"), each with the role it needs (user / admin) | large; the audit says how large |
+| Every page rendering the API's JSON in the browser: React (decided above) | large: the whole GUI rewritten, the old templates and page routes then deleted (the saved PDF's templates stay: the server makes the PDF) |
+| A test that fails when the page calls a route outside the public API (as `tests/test_commands_in_spec.py` does for the CLI) | small |
+
+## 5. The debug mode
+
+BUILT 2026-12-26 (`app/ask/debug_log.py`, `static/debug.js`, the Debug page; 07 §7.4), as below, before the new
+interface: it records today's pages too. Two things it settles:
+
+- An answer's CONTENT is not kept, only its status, size and times, and the reason of an error: the log says what
+  things cost, and a copyrighted passage or a token shown once has no business in it.
+- `Server-Timing` joins the browser's times to the node's, but a browser gives it to a page over HTTPS alone. Over
+  plain HTTP they join by the address and the nearest time (within 5 s), so two identical requests in that time may swap theirs.
+
+What it costs a request (median of 2,000, the test image's CPU, 2026-12-26): 0.03 ms where nobody records, 0.24 ms
+where this reader does; the line is written by another thread.
+
+- **The flag:** `debug` on each user's profile (`app/ask/users.py`),
+  set by an admin (the users tab and `/api/users`), never by the user.
+- **The log:** per user, every request the interface makes and its answer:
+  the route, the body, the status, the size, the server's timings (the
+  trace's stages where the call has one) and the browser's own (send, first
+  byte, last byte, render: the Resource Timing and User Timing APIs). Tokens
+  and cookies never written (invariant 8); a cap on its size; kept under
+  `state/`, the user's own.
+- **The tab:** shown only to a user with the flag: the log, an enable
+  switch (recording on or off), Download (JSON lines) and Delete.
+- **Order:** built first, so the page's costs are measured before the
+  switch to the API and after it, on the same questions.
+
+## 6. The car: GPS, maps and interactive storytelling
+
+The design is "The guide in the car" (`docs/notes/wikidata-plugins.md`):
+the guide tells the history and geography of the places around, by voice,
+recognises its listeners, remembers what each was told per QID. Its
+components table has the **in-car app — GPS + microphone, WebRTC — to
+write**. Today the car is served by the Ask page in a phone's browser
+(`docs/notes/hands-free-voice.md`).
+
+**The phone side cannot be a web page.** On iOS, WebKit does not keep a web
+app running with the screen off (WebKit bug 193946, open for years);
+location is reported unavailable once the screen locks or another app is in
+front (W3C geolocation threads, 2025); a web page cannot appear on CarPlay
+or Android Auto. The guide needs GPS and the microphone with the screen
+locked, its audio routed by the app, and the car's screen.
+
+**The server side is the same whatever the phone runs: the API only.** The
+car app is one more client of it; with §5, its costs show as the page's do.
+
+| Phone client | Pros | Cons | On-device processing |
+|---|---|---|---|
+| **Web page / PWA** | Reuses the page; nothing to install | No GPS or microphone with the screen locked on iOS; no CarPlay / Android Auto; the browser decides the audio route | transformers.js / WebGPU: small models, stopped in the background |
+| **Capacitor** (the web page in a native shell) | Reuses the htmx page; native plugins (background location) | The UI is still a web view; car screens only through native code; plugins of uneven quality | through native plugins; thinner |
+| **React Native (Expo)** — DECIDED (operator, 2026-12-25) | Background location (expo-location + task manager; Transistor's library for production, paid); MapLibre React Native; CarPlay and Android Auto libraries (react-native-carplay, @iternio/react-native-auto-play); the largest community | A second codebase (TypeScript); react-native-carplay does not work under Expo's managed workflow; car screens are fixed templates (the car makers' rule) | **The strongest:** llama.rn and whisper.rn (llama.cpp and whisper.cpp, the node's own engines), react-native-executorch, ONNX Runtime |
+| **Flutter** | maplibre_gl; good performance; one codebase for both phones | Dart, a third language; car packages thinner (HERE: Flutter has no direct CarPlay / Android Auto support; flutter_carplay, mt_carplay) | llama.cpp and whisper bindings; fewer |
+| **Native (Swift + Kotlin)** | The best car, audio and background control | Two codebases | Core ML / LiteRT: the best per device, twice |
+
+**What moves onto the phone:**
+
+- **Moves well:**
+  - VAD, wake word and speech to text: the car's audio never leaves the car
+    (`hands-free-voice.md`'s cost: every utterance near the phone goes to
+    the node);
+  - the voiceprint's identification, kept on the device (biometric data,
+    GDPR);
+  - the filler clips and reading the answer aloud;
+  - ranking nearby QIDs (P625) by distance and heading, from GPS against a
+    downloaded area;
+  - offline map tiles.
+- **Stays on the node:**
+  - search and answers;
+  - query embeddings: a vector made on a phone is another engine's and
+    would have to pass the space's calibration gate like any peer's
+    (invariants 1 and 12), and Nemotron is too large for a phone anyway;
+  - the listener memory, what was told to whom and at which level.
+
+React Native wins on both counts because llama.rn and whisper.rn wrap the
+engines the node already runs: the same models on the phone and on the
+node.
+
+## 7. The operator's questions, all answered 2026-12-25
+
+1. ~~Strict API only: decided, or the lean only?~~ DECIDED, strict API only
+   (operator, 2026-12-25; §1).
+2. ~~Nunjucks for the page's rendering in the browser?~~ DECIDED: React, for
+   the whole GUI, replacing today's (§1, §4).
+3. ~~The `history` rename and the page's options in the API, a wire change?~~
+   DECIDED: "Add the options, rename one history" (§4). The new name is
+   `versions` (2026-12-26, [search-options-amendment.md](search-options-amendment.md)); it
+   reaches the API, the MCP tool (`louise_search`), the CLI's `--history`
+   and the answer's `history` field (05 §5.3).
+4. ~~The car client: React Native, Flutter, or native?~~ DECIDED: React
+   Native (§6).
+
+## 8. The React interface: what is built (2026-12-26)
+
+`gui/`, beside the old pages under `/app/` (07 §7.4). Every page is built: Ask,
+the document reader, Library, Archive, Network, System, Users, Connect, Debug,
+Help, login. To come: the switch, with the same questions timed on both before
+the old pages go.
+
+- **Where things are.** `src/api.ts` is the only file that asks the node.
+  `ask/session.ts` holds the question, from its asking to its answer;
+  `ask/relay.ts` its connection; `ask/translator.ts` the order of translation;
+  the rest draws.
+- **The other pages** are each a folder (`library/`, `network/`, `system/`,
+  `users/`, `connect/`, `debug/`, `help/`), loaded when opened: Ask carries none
+  of them. `types.ts` beside a page says what it reads of the API's answers.
+  `shell/ui.tsx` has what they share: a value shown changed at once and put back
+  if refused, a table that becomes cards on a phone, a closed drawer;
+  `shell/modal.tsx` the question asked before work is discarded.
+- **Help** is prose in `help/sections.tsx`, taken word for word from the old
+  page by a script; it is edited there now, and in both until the old one goes.
+- **Not written again:** the voice, the voiceprint and the debug log's scripts,
+  the colours and the logo are the old pages' own files (`app/static`), taken
+  by the build. The voice's scripts find their elements by id: `AskPage.tsx`,
+  `Settings.tsx` and `AnswerPane.tsx` draw those once and never take them away.
+- **Packages:** React, react-markdown (with GFM and line breaks) in the page;
+  Vite and TypeScript to build it. Exact versions, checksums in the lockfile.
+- **To work on it:** `npm ci && npm run build` in `gui/`, or `npm run dev` with
+  `LOUISE_NODE=<address>` for a page that changes as it is edited.
+
+## 9. The phone app: what is built (2026-12-26)
+
+`phone/`: React Native 0.88 with Expo SDK 58, Android. Operator, 2026-12-26:
+"start the Android app while we wait"; "Add to the android app the GPS position
+and the compass value".
+
+- **It does:** connect from the node's Connect page; ask by typing or speaking;
+  the answer as it is written, read aloud when the question was spoken; its
+  sources; follow-up questions; stop; the position and the compass, shown on
+  request.
+- **Where things are.** `src/node.ts` is the only file that asks the node.
+  `job.ts`, `session.ts`, `sentences.ts`, `reading.ts`, `recording.ts`,
+  `place.ts` and `pair.ts` know nothing of the phone, and the tests run them as
+  they are; `phone.ts` is the microphone, the loudspeaker, the keystore, the
+  position and the compass; the rest draws. The API's types are `gui/`'s.
+- **The microphone** gives raw samples, sent as the WAV the node's voice
+  detection takes. "Listening" is said only once a sample is not zero: a car's
+  Bluetooth gives zeros for its first seconds (hands-free-voice.md).
+- **The compass** says true north once there is a position, magnetic before, and
+  says so when the phone reports it uncalibrated.
+- **Not there yet:** the position in a question and the guide (§6), anything with
+  the screen locked, Android Auto, models on the phone, the other pages.
+- **Packages:** Expo's own modules (audio, file system, location, secure store,
+  build properties), safe-area-context, and the web interface's react-markdown
+  with its two plugins. Exact versions, checksums in the lockfile.
+- **Not run on a phone yet.** Checked: the types, the logic against the app
+  itself, the screens drawn in a browser. A test APK was built on 2026-12-26
+  (arm64, 23 MB, 5 min 46 s on 4 cores), signed with the Android template's
+  debug key, which is public: for tests only. A permanent key comes before
+  anyone else is given the app, and installing that one means removing this one.
+- **Building it** takes the Android SDK (platform 37.0, build tools 37.0.0; the
+  build fetches the rest). Where `repo.maven.apache.org` answers 429, as in the
+  cloud container, a Gradle init script puts Google's mirror of Maven Central
+  (`maven-central.storage-download.googleapis.com`) first.
+- **To work on it:** in `phone/`, `npm ci`, then `npm run check`, `npm test`,
+  `npm run bundle`; `npm run apk` where the Android SDK is.
+
+## Sources
+
+- LocalAI: the source at 238b1cbd (`core/http/react-ui/package.json`, `src/utils/api.js`, `core/http/app.go`, `core/http/auth/csrf_test.go`); releases [v3.7.0](https://newreleases.io/project/github/mudler/LocalAI/release/v3.7.0), [v4.0.0](https://newreleases.io/project/github/mudler/LocalAI/release/v4.0.0), [v4.8.0](https://newreleases.io/project/github/mudler/LocalAI/release/v4.8.0), [v4.12.0](https://newreleases.io/project/github/mudler/LocalAI/release/v4.12.0), [what landed in 4.0](https://localai.io/blog/what-landed-in-localai-4-0/)
+- Open WebUI: [API reference](https://docs.openwebui.com/reference/api/), [API endpoints](https://docs.openwebui.com/getting-started/api-endpoints), [API keys](https://docs.openwebui.com/features/authentication-access/api-keys/), [paper](https://arxiv.org/html/2510.02546v1), [LM Studio vs Open WebUI](https://markaicode.com/vs/lm-studio-vs-open-webui/)
+- Surveys: [State of JS 2025](https://2025.stateofjs.com/en-US/libraries/front-end-frameworks/), [InfoQ on it](https://www.infoq.com/news/2026/03/state-of-js-survey-2025), [Stack Overflow 2025](https://survey.stackoverflow.co/2025/technology/), [Pagepro on React/Next.js](https://pagepro.co/blog/react-tldr/stack-overflow-2025-react-and-next-js-grow-in-use-drop-in-admiration/)
+- htmx ports: [a real-world React → htmx port](https://v1.htmx.org/essays/a-real-world-react-to-htmx-port/), [200-site case study](https://dev.to/mahmut_gndzalp_c736ac4b/why-we-switched-from-react-to-htmx-in-production-a-200-site-case-study-5hgk), [a SaaS](https://dev.to/lottrocky/why-i-chose-htmx-over-react-for-my-saas-and-what-happened-44fk), [daily.dev](https://daily.dev/blog/htmx-vs-react-when-hypermedia-beats-javascript-frameworks/)
+- Web on iOS: [WebKit bug 193946](https://bugs.webkit.org/show_bug.cgi?id=193946), [W3C thread, Nov 2025](https://lists.w3.org/Archives/Public/public-device-apis-log/2025Nov/0001.html), [Apple forums, iOS 27](https://developer.apple.com/forums/thread/844579), [Apple forums, iOS 26 PWA](https://developer.apple.com/forums/thread/804381)
+- React Native: [react-native-carplay](https://www.github.com/birkir/react-native-carplay), [@iternio/react-native-auto-play](https://www.pkgstats.com/pkg:@iternio/react-native-auto-play), [Expo discussion](https://www.github.com/expo/expo/discussions/24354), [Transistor background geolocation](https://www.Github.com/transistorsoft/react-native-background-geolocation/blob/master/help/INSTALL-EXPO.md), [MapLibre React Native](https://maplibre.org/maplibre-react-native/docs/setup/library-customizations), [react-native-executorch](https://github.com/software-mansion/react-native-executorch), [Expo on ExecuTorch](https://expo.dev/blog/how-to-run-ai-models-with-react-native-executorch), [llama.rn / whisper on a phone](https://dev.to/alichherawalla/run-llms-stable-diffusion-vision-ai-whisper-and-tool-calling-on-your-phone-44dd)
+- Flutter: [HERE on Android Auto / CarPlay](https://docs.here.com/here-sdk/docs/flutter-android-auto), [flutter_carplay](https://pub.dev/packages/flutter_carplay), [maplibre_gl](https://pub.dev/documentation/maplibre_gl/latest)
+- On-device: [Cactus comparison](https://cactuscompute.com/compare/best-on-device-llm-framework) (vendor), [WebGPU & WebLLM](https://jvoltci.github.io/mosaic/edge-ai/browser/webgpu-webllm), [LiteRT](https://developers.googleblog.com/en/litert-the-universal-framework-for-on-device-ai/) (vendor)

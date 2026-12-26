@@ -81,6 +81,8 @@ class User:
     hide_collections: tuple[str, ...] = ()
     hide_annotations: tuple[str, ...] = ()
     voices: tuple[str, ...] = ()
+    #: the debug log and its tab, set by an admin alone (app/ask/debug_log.py)
+    debug: bool = False
 
     def state(self, now: dt.datetime | None = None) -> str:
         if self.revoked:
@@ -95,7 +97,7 @@ class User:
                 "revoked": self.revoked, "state": self.state(), "voice": self.voice, "phrases": self.phrases, "followups": self.followups, "wake_name": self.wake_name,
                 "first_name": self.first_name, "last_name": self.last_name,
                 "hide_collections": list(self.hide_collections), "hide_annotations": list(self.hide_annotations),
-                "voices": list(self.voices),
+                "voices": list(self.voices), "debug": self.debug,
                 "last_seen": (seen or {}).get(self.name)}
 
 
@@ -205,6 +207,8 @@ def _dump(users: list[User], guest: "Guest | None" = None) -> bytes:
         for key in ("hide_collections", "hide_annotations", "voices"):
             if getattr(u, key):
                 out.append(f"{key} = {_ids(getattr(u, key))}")
+        if u.debug:
+            out.append("debug = true")
         out.append("")
     return "\n".join(out).encode("utf-8")
 
@@ -245,7 +249,7 @@ def _parse(raw: bytes) -> list[User]:
                         last_name=str(row.get("last_name") or "") or None,
                         hide_collections=_strings(row, "hide_collections"),
                         hide_annotations=_strings(row, "hide_annotations"),
-                        voices=_strings(row, "voices")))
+                        voices=_strings(row, "voices"), debug=row.get("debug") is True))
     return out
 
 
@@ -365,7 +369,7 @@ def _id_list(values, what: str) -> tuple[str, ...]:
 
 
 def set_profile(name: str, *, first_name=..., last_name=..., hide_collections=..., hide_annotations=...,
-                voices=...) -> User:
+                voices=..., debug=...) -> User:
     """The users tab's values of one account; a value left out is kept."""
     with _editing() as users:
         i = _index(users, name)
@@ -379,6 +383,8 @@ def set_profile(name: str, *, first_name=..., last_name=..., hide_collections=..
                        ("voices", voices)):
             if v is not ...:
                 changes[key] = _id_list(v, key)
+        if debug is not ...:
+            changes["debug"] = bool(debug)
         if "voices" in changes and u.voice and u.voice not in (*changes["voices"], default_voice()):
             changes["voice"] = None             # a chosen voice no longer allowed: the default again
         users[i] = replace(u, **changes)
@@ -633,13 +639,15 @@ def voice_of(name: str | None) -> str | None:
 
 
 def remove(name: str) -> None:
-    """The entry deleted, and with it the account's voiceprint
+    """The entry deleted, and with it the account's debug log and its voiceprint
     (app/ask/voiceprints.py; docs/notes/speechbrain-stt-and-speaker-id.md §3.3
     item 4). `revoke` keeps it: the account stays."""
     with _editing() as users:
         del users[_index(users, name)]
-    from app.ask import voiceprints
+    from app.ask import debug_log, voiceprints
+    from app.store import node_state
     voiceprints.forget(name)
+    debug_log.forget(node_state.path().parent / debug_log.FOLDER, name)
 
 
 # ---- who is asking --------------------------------------------------------------

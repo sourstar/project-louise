@@ -150,7 +150,7 @@ DISFLUENCIES = frozenset({"uhm", "um", "uh", "ehm", "eh", "euh", "ähm", "äh", 
 #: the derived kind the clips live under (app/store/derived.py)
 DERIVED_KIND = "speech-fillers"
 #: the route a clip is fetched from (app/surfaces/web.py)
-ROUTE = "/ask/voice/fillers"
+ROUTE = "/api/ask/voice/fillers"
 #: a clip's id: its pool's 16 hex and its own 16
 _ID = re.compile(r"[0-9a-f]{32}")
 #: a pool's directory name

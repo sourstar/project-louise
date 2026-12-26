@@ -300,7 +300,7 @@ names = []
 [[file]]
 path = "state/ack.json"
 what = "the licence acknowledgement: when, the sha256 of the terms (invariant 9), and under which Codex it was read: a record of a TEXT, kept byte for byte through a change of id (04 §4.4)"
-writer = "engines.licensing"
+writer = "hold.ack"
 kind = "state"
 names = ["id"]
 id_change = "keep"

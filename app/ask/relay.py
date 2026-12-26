@@ -91,6 +91,8 @@ class Job:
     #: share to reuse it (app/surfaces/web.py `_search_settings`)
     settings: dict | None = None
     events: list[Event] = field(default_factory=list)
+    #: the search's own times per stage, for the reader's debug log
+    timings: dict | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def emit(self, kind: str, **data: Any) -> Event:

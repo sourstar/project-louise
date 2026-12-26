@@ -37,3 +37,13 @@ deploy/reference/
 # derived per-container caches (pubmed pack) — rebuilt from the archive, never committed
 .pack/
 tools/measure/out/
+
+# the web interface's build (gui/ → app/static/gui): made by the image, never committed
+node_modules/
+/app/static/gui/
+# the phone app's packages and builds (phone/): made where it is built
+/phone/node_modules/
+/phone/dist/
+/phone/android/
+/phone/.expo/
+/phone/expo-env.d.ts

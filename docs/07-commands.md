@@ -546,14 +546,15 @@ louise share
   offer                                                                the collections neighbours announce that this node does not hold, and who serves each (04 §4.2); `fetch` takes one (added 2026-10-20)
 
 louise ask
-  search <query> [--collections …] [--space …] [--limit N] [--rerank-depth N] [--as-of DATE] [--freshness] [--history] [--translate [--all-languages]] [--kind auto|facts|literature|all] [--filter FACET=VALUE | --filter FACET=!VALUE | --filter FACET=[!]FROM..TO …]
+  search <query> [--collections …] [--space …] [--limit N] [--rerank-depth N] [--as-of DATE] [--freshness] [--versions] [--translate [--all-languages [main|extended|all]]] [--kind auto|facts|literature|all] [--search-in text|images|both] [--annotations …] [--speed] [--quick] [--mode hybrid|fts|dense|catalog] [--show-in LANG] [--filter FACET=VALUE | --filter FACET=!VALUE | --filter FACET=[!]FROM..TO …]
                                                                        the fused list of §5.1, with what §5.3 says about each result; --as-of searches the snapshot
                                                                        current at that date (§5.1); --filter restricts the legs and never ranks (§5.2, §5.7; amended
                                                                        2026-10-07 from per-facet flags: one flag, the facet named in its value, since the facets are
                                                                        the collection's and not known before it is); --filter keys=<id> keeps the records tagged with an
                                                                        identifier, which a query naming it never does by itself (§5.2, amended 2026-10-25);
-                                                                       --history fetches the past versions of a cited EU act's article that the node does not
-                                                                       hold, bounded (§5.3 `history`)
+                                                                       --versions fetches the past versions of a cited EU act's article that the node does not
+                                                                       hold, bounded (§5.3 `versions`); the Ask page's options, --annotations to --show-in, are §5.4's
+                                                                       (amended 2026-12-26)
   facets <collection> [<field>] [--under VALUE]                        the fields this collection can be filtered on, or one field's values with this peer's counts (§5.7)
   lookup <id>                                                          a fact by key, from a reference source
   traverse <id> [--relation T] [--depth N] [--collection C] [--resolve-in C …]
@@ -928,6 +929,9 @@ reader needs at the command line:
   and a step-sister's `LICENSE-TERMS-OWN` after it (her own licence, the
   ODbL 1.0; each checked against its own pin, one acknowledgement over
   both, *amended 2026-12-06*), and, on a terminal, waits for consent; `--yes` records without asking.
+  The Library's "acknowledge license…" is the same act (*amended
+  2026-12-25*): it shows every text whole and records the acknowledgement of
+  the text shown, by its hash, through the same function (app/hold/ack.py).
   The acknowledgement is written to the collection's state directory
   (§7.8). A yellow or red collection is not fetched, built, embedded,
   indexed, shared or searched until it exists: every such command exits
@@ -1922,7 +1926,7 @@ the same path answers first. Positional arguments are keys too, by name
 (`{"collection": "pubmed"}`); a list is a flag's several values; `true`
 sets a switch. A `GET` (`show`, `list`) runs the command at once — the
 CLI itself, in a child process, bounded at two minutes — and the status
-is its exit code as above. EVERY `POST` is queued (202) and run by the
+is its exit code as above. EVERY `POST` with no explicit route is queued (202) and run by the
 worker's command thread, one at a time, in every mode: the worker holds
 the key and the locks, and a command may outlive any request. Its job's
 result carries `exit`, `status`, `output` (the `--json` object) and
@@ -1938,13 +1942,15 @@ token.
 that is not a flag is the claims file: the flags are query parameters
 (`name`, `annotates`, `from_snapshot`, `title`, `summary`, `annotator`,
 `snapshot`), the file is the raw request body (`application/x-ndjson`,
-as the bundle import takes its tar — no multipart, which the platform's
-dependencies do not carry), and `dry_run` is `--dry-run` — the claims checked against the
+as the bundle import takes its tar), and `dry_run` is `--dry-run` — the claims checked against the
 target snapshot and counted, nothing written, answered at once (200).
 Without it the same check runs first (a refusal is the 409 above and
 queues nothing), then the create is queued for the worker (202) like
 `create` — it signs the first snapshot — but it embeds nothing, so it
-runs in every mode. The Library's *new collection* offers the type.
+runs in every mode. The Library's *new collection* offers the type. `hold
+annotations update <name>` is `POST /api/hold/annotations/<name>/update`, the
+same way: the whole claim set as the body, or an empty body to check again the
+claims held; `dry_run`, 409 and 202 as above.
 
 *Amended 2026-10-20 (operator).* The offer (04 §4.2) is `GET
 /api/share/offer/show` — `share offer` — and taking a collection from it
@@ -2009,15 +2015,148 @@ rest:
   latest snapshot, embed `p2p` where the encoder resolved and `off` where
   it did not (above).
 
-**The web interface's own routes** (*added 2026-10-25*) are the pages'
-clients, not commands, and no client outside the node should rely on
-them: `/api/status`, `/api/stats`, `/api/events` (the pages' event
-stream), `/api/scope`, `/api/discover`, `/api/reset`, `/api/books…` (the
-reader), `/api/encoders/suggest`, `/admin/library/…`, `/admin/network…`,
-`/admin/system…`. Three routes from before the tree are KEPT for the
-clients that call them, each the same as a command: `/api/control` (`node
-pause` / `resume`), `/api/search` (`ask search`) and `/api/verify` (T4 on
+**Every route is public** (*amended 2026-12-26; the routes are built, the web
+interface that calls them is not*; operator,
+2026-12-25: strict API only, for the whole GUI; decisions of 2026-12-26:
+docs/notes/public-api-amendment.md). The web interface is a client like any
+other: it calls the explicit routes of this section and nothing else on the
+node, and whatever it can do, a script or the phone client can do the same way.
+The addresses of its pages (`/ask`, `/read/…`, `/library`, `/admin/…`) answer
+the application's shell and carry no data, once the new web interface is there.
+The rest of this document still writes some addresses of before: they answer
+too until the old web interface goes, and the tables below name the new ones.
+
+**The names.** An act that is a command has the command's name (above). One that is
+not is named under the same tree. A collection is named by the `collection`
+key, in the query of a `GET` and in the body otherwise, never in the path; a raw
+or multipart body leaves it in the query.
+
+**At once, or queued.** An explicit route answers when the act is written (200),
+and the worker takes it up at its next round; sent a key that only its command
+knows, it is queued as that command. What signs, or outlives a request, is
+queued (202) and followed at `/api/jobs/<id>`. A command with no explicit
+route is queued as above. `/openapi.json` describes the explicit routes.
+
+**No version in the address, as LocalAI** (operator, 2026-12-26: "Use the same
+LocalAI 's approach"; it replaces the choice of `/api/v1` made the same day). A
+route, a key a request may leave out and a key of an answer may be ADDED at any
+time, and a client ignores the keys it does not know. Removing or renaming one,
+giving it another meaning, or requiring a new one changes the route in place: it
+is named and dated in this section, and the web interface and the phone client
+are changed with it. An address that goes answers 410 for one release, its
+`detail` naming the address that replaces it. `GET /version`, open, states what
+the node runs: the platform image (`{"version": "sha256:…"}`), so that a client
+can tell that the node changed under it. A command with no explicit route is
+the command line over HTTP and changes with the command: the web interface and
+the phone client do not call one.
+
+**Kept for the clients that call them**, whatever becomes of the old web
+interface: `/v1/…` (OpenAI's), `/api/ask/mcp`, `/api/collections/…` (LocalAGI's),
+the peers' messages under `/api/share/` (09 §9.9), `/api/mode` (cron jobs), and
+three routes from before the tree, each the same as a command: `/api/control`
+(`node pause` / `resume`), `/api/search` (`ask search`) and `/api/verify` (T4 on
 demand, 03 §3.5).
+
+**Errors.** Every answer that is not a success is JSON with `detail`: the reason,
+in words a reader can be shown. 400 and 422, the request does not read (at 422
+`detail` lists the keys); 401, no token, or one that does not admit the caller;
+403, the licence is not acknowledged, or the header below is missing; 404, not
+held, or hidden from this reader; 409, refused by a rule; 429 and 503, not now:
+ask again; 500, it failed. A command's answer keeps `exit` and `message`, and an
+`ask` route's `exit` and `error`, beside it.
+
+**A request made with the cookie** that is not a `GET` carries the header
+`X-Louise-Client: <name>`, or is refused (403). Another site's page cannot add a
+header without the node's permission, which it never gives. `SameSite=Lax` alone
+does not stop another service on the same host at another port: to a browser
+that is the same site. It is OWASP's custom-header defence. A bearer token or
+`X-Admin-Token` needs no such header. The old pages send none: the new
+addresses of the tables ask for it from the start, every other from the day the
+old pages go.
+
+**Who.** Every route under `/api/ask/` is for a reader the node admits, and
+obeys what is hidden from them, the deposit and the licence, by its row of
+`app/reader_gives.toml`. `/version`, `/api/login`, `/api/logout` and
+`/api/me` are open. The routes kept above have the rule they have. Every other
+`/api` route takes the admin token or an admin's. *Enforced by test (tests/test_public_api.py,
+tests/test_public_api_admin.py): every address of the tables is built, and none
+is built beside them; a cookie request without the header is refused.*
+
+**The new web interface** (`gui/`: React and TypeScript, built into the image)
+stands beside the old one under `/app/` until it has replaced every page: the
+old address of a page then opens the new one, and `/app/` goes. `GET /app/…`,
+open, gives one file with no data in it, whatever the address, and 503 in plain
+words where the interface was not built. Every page is built (2026-12-26):
+`/app/ask`, `read/<collection>/<id>`, `library`, `archive`, `network`, `system`,
+`users`, `connect`, `debug`, `help` and `login`.
+*Enforced by test (tests/test_gui.py: it calls no route outside this section;
+tests/test_gui_browser.py, tests/test_gui_pages_browser.py: nor do the pages while
+they run, and what they read is what the node answers).*
+
+**The phone app** (`phone/`: React Native with Expo, Android; *added
+2026-12-26*) is one more client of the same routes, with a bearer token. It asks
+nobody for an address: the Connect page's link `louise://connect?node=<origin>`,
+opened on the phone, gives it the node's, never a key. The position and the
+compass are read and shown on the phone, and sent nowhere. *Enforced by test
+(tests/test_phone.py).*
+
+**The addresses.** The old address answers too until the old web interface goes;
+then neither it nor the template behind it stays. **†**: a command route
+of that name existed, queued (202); its explicit route answers at once (200). An explicit route that is under `/api` already
+and is not in the tables stays where it is.
+
+**Reader**
+
+| new | today | what it does |
+|---|---|---|
+| `/api/ask/<rest>`, same method | `/ask/<rest>`: `relay`, `relay/<id>`, `relay/<id>/events`, `active`, `followups`, `suggest`, `translate`, `translate/stream`, `voice`, `voices`, `voice/name`, `voice/phrases`, `voice/heard`, `voice/fillers`, `voice/fillers/<id>`, `voice/fillers/used`, `voice/report`, `voice/timeline`, `voiceprint` | as today, but `relay`'s `search` is the body of `/api/ask/search` and its `result` event that route's answer, as JSON, not HTML |
+| `POST /api/ask/pdf` | `POST /ask/pdf` | one body: the page's `mode`, `results` and `reranked_from` are added to it |
+| `GET /api/ask/options` | `GET /ask` | what the page offers: collections, annotations, languages, limits, voice, and whether a collection can be searched by its images (`image_search`) |
+| `GET /api/ask/document?collection=&id=` | `GET /read/<c>/<id>` | the text, its highlights, footnotes, plates and credits |
+| `GET /api/ask/document/screen` | `GET /read/<c>/<id>/screen` | its first screen, to translate ahead |
+| `GET /api/ask/library` | `GET /library` | the reader's Library; each card has its `label`, the name pages show, and `fetches` says whether the node fetches in its mode |
+| `GET /api/ask/connect` | `GET /connect` | how to reach the node, with the caller's own token |
+| `GET /api/ask/skill.md`, `skill.zip` | `/connect/louise-skill.md`, `.zip` | the agent skill |
+| `POST /api/login`, `POST /api/logout` | `POST /login`, `POST /admin/login`, `POST /logout` | one login: it takes the admin token too |
+| `GET /api/me` | the same | who the caller is, whether they have the debug log, and the node's `title`, which is given to nobody too: a client heads its login page with it |
+| `GET`, `POST {recording}`, `DELETE /api/ask/debug`; `GET /api/ask/debug/log?limit=`, `GET /api/ask/debug/download`, `POST /api/ask/debug/timings` | none | the caller's own debug log (below): its state, its switch, its deletion; the newest entries; the whole, one JSON object a line; the browser's own times |
+
+**Library and Archive** (admin)
+
+| new | today, under `/admin/library/<name>/` | what it does |
+|---|---|---|
+| `GET /api/hold/collection/cards[?collection=]` | `GET /admin/library`, `GET /admin/archive` | every card, or one; each has its `label`. `node_mode` is the mode of use; `run_modes` the run modes: their name, what each does (`says`, `runs`), and why one is refused now |
+| `POST /api/hold/config/apply` † `{collection, set: {key: value}}` | `embed-mode`, `embed-slices`, `embed-kinds`, `embed-select`, `share`, `hidden`, `title`, `method` | writes the file's keys, all or none; `null` takes one out (of `share`, `hidden`, `locked` and `embed`, which always have a value, it is refused). A list of `KEY=VALUE` is still taken |
+| `POST /api/hold/collection/lock` †, `/api/hold/collection/unlock` † | `lock` | |
+| `POST /api/hold/collection/state` † `{collection, state, apply}` | `state/plan`, `state` | without `apply`, the plan, as the command does |
+| `POST /api/hold/collection/ask-again` † | `ask-again` | |
+| `GET /api/hold/collection/terms` | `terms` | the terms to read, and their hash |
+| `POST /api/hold/collection/ack` † `{collection, terms_sha256}` | `ack` | of the text read, by its hash. With the command's `yes`, `web_sources` or `origin_unchecked`: queued, as today |
+| `POST /api/node/resume` †, `/api/node/unfreeze` † | `resume`, `unfreeze` | |
+| `POST /api/hold/collection/grow/plan`, `/api/hold/collection/grow/run`, `/api/hold/collection/grow/read` | the same | |
+| `POST /api/hold/collection/discover`, `/api/hold/collection/reset` | the same | look at the corpus again; clear a stage |
+| `POST /api/hold/collection/remove` `{collection, mode}` | `remove` | `retire` or `forget` |
+| `POST /api/hold/bundle/export`, `GET …/export/<job>`, `POST /api/hold/bundle/import` | `bundle/export`, `bundle/export/<job>`, `bundle/import` | |
+
+**Network, System, Users** (admin)
+
+| new | today | what it does |
+|---|---|---|
+| `GET /api/node/bandwidth/stream`, `POST /api/node/bandwidth/override` | `/admin/network/bandwidth/…` | |
+| `GET /api/share/seeding/show?collection=` | `/admin/network/seeding/members` | one collection's torrents |
+| `GET /api/node/identity/show`, `POST /api/node/identity/set` † | `/admin/network/identity` | |
+| `GET /api/node/show` | `GET /admin/system` | gains `system`: the settings in force, the models and modes, health, refusals, the boot report and pins, and `run_modes` as the cards' |
+| `GET /api/node/log`, `GET /api/node/cards` | `/admin/system/log`, `/admin/system/gpu` | the log; the cards, their models and memory, the name each model is shown by, the share of a card's memory in use and what of it is no model's |
+| `POST /api/node/models/set`, `/api/node/modes/set`, `/api/node/pins/clear` | `/admin/system/models`, `/modes`, `/pins/clear-failures` | JSON in and out, where a form was |
+| `GET /api/users` | `GET /admin/users`, `GET /admin/api/users` | gains the collections, annotations and voices to choose from |
+| `/api/users…`, `/api/guest`, same methods | `/admin/api/users…`, `/admin/api/guest` | |
+
+**Not carried over.** `POST /ask/query` (the relay does it),
+`/admin/library/new/preview` and `new/create` (dead), `/admin/system/mode` (`/api/mode` does it), and the routes of one
+collection per node: `/api/status`, `/api/stats`, `/api/events`, `/api/scope`,
+`/api/discover`, `/api/reset`, `/api/books…`. They are removed with the old GUI,
+once the node's access log shows no caller.
+Shells with no data: `/help`, `/login`, `/admin/login`, `/admin/network`.
 
 **`/api/mode` is for a cron job** (*added 2026-11-25*, operator: "The mode
 shall be selectable through the api as well for cron jobs"): `POST
@@ -2036,15 +2175,28 @@ choice with it. In query mode, and only there, `/api/control` refuses
 `running` (409, saying to switch to embed or custom mode). `/api/status`
 states the mode beside the run mode.
 
-**One route is not JSON, and it is the only one.**
+**What is not JSON** (*amended 2026-12-26*). Bytes travel as bytes, never base64 inside JSON, and a stream as a
+stream. These routes, and no other:
+
+| route | answers |
+|---|---|
+| `/api/ask/figure` | an image, or its file (below) |
+| `/api/ask/pdf`, `/api/ask/pdf/<id>` | a PDF |
+| `/v1/audio/speech`, `/api/ask/voice/fillers/<id>` | audio |
+| `/api/ask/skill.md`, `/api/ask/skill.zip` | the agent skill |
+| `/api/hold/bundle/export/<job>` | the bundle, once its job has made it (JSON until then) |
+| `/api/ask/relay/<id>/events`, `/api/node/bandwidth/stream` | Server-Sent Events, each event's data JSON |
+| `/api/ask/translate/stream` | one JSON object per line |
+| `/v1/chat/completions` with `stream` | OpenAI's stream |
+
+Taken as raw bytes: a claims file and a bundle. Taken as multipart: audio clips.
 
 ```
 GET /api/ask/figure?collection=<id>&uid=<uid>&hash=<id>
 ```
 
 answers with the figure's bytes and its `Content-Type` — never base64,
-never wrapped. It is an exception to the rule above and is written out
-so that nobody adds a second one by analogy: a search result carries a
+never wrapped: a search result carries a
 plate's HASH (05 §5.3) and a client fetches the picture separately, so
 that a result stays small however illustrated the book is. Encoding a
 1.8 MB plate into JSON would put 2.4 MB inside a search response, and
@@ -2169,7 +2321,8 @@ pinned run re-point the lists to the new id through their writer, and a
 re-creation's successor is listed beside its predecessor from its create
 and alone after the swap — `users.follow`; a users file that does not read
 refuses each of them before anything is written) and
-`voices` (the voices enabled); `[guest]` holds the same three lists for
+`voices` (the voices enabled), and `debug` (off by default: the debug log
+below; *added 2026-12-26*); `[guest]` holds the same three lists for
 readers with no account. `PATCH /admin/api/users/{name}` and
 `PATCH /admin/api/guest` write them. A collection or annotations
 collection a reader's lists hide does not exist for that reader, exactly
@@ -2216,7 +2369,7 @@ OpenAI does, by `finish_reason` "length" alone, streamed or whole, its text
 the model's only (*amended 2026-12-05*: a client's own short cap, an Open
 WebUI title, carried "[answer cut: …]" in its text); a stream that broke
 (an error, no end marker) says so in its text. Nothing of the conversation is logged:
-one event line per answer with its size, time and model. A body with `sources: true` gets the hits the answer's [n] number beside it, `louise_sources` (in a stream, the first chunk, before any word; an OpenAI client ignores the key): one search for both, which the Open WebUI pipe (`deploy/openwebui/`) shows as its sources; and `louise_pdf` (in a stream, the chunk after the last word): the path `/api/ask/pdf/<id>` of the answer's PDF, which `GET` lays out (`?paper=a4|letter`), kept 24 hours in the node's memory, 404 after (*amended 2026-11-11, operator: "The links to the origin are available in the list of the sources"*; docs/notes/ask-pdf.md). And `kind` (`auto`, the default, `facts`, `literature` or `all`; *amended 2026-11-27*, docs/05 §5.4, docs/notes/fact-fiction-search.md), which `/api/search`, `/ask/query`, `/api/ask/search` and MCP's `louise_search` take alike: what the search leaves out before its rerank, answered as `kind_applied`, `kind_by` and `left_out {count, by_basis}`, and recorded in an admin's query trace. And `search_id`, the `X-Louise-Search` header of the Ask page's `/ask/query`: the answer is written from that search's hits instead of searching again (one question, one search; kept 10 minutes; unknown or expired, the answer searches as before). **A follow-up is searched standing alone** (*amended 2026-12-09, operator: "A"*; docs/notes/hands-free-voice.md §6 Decision 4A, §10.1): where the conversation before a question holds an earlier question — a `/v1/chat/completions` body's `messages`, or `/ask/query`'s `history` (its earlier `{role, content}` turns, oldest first, at most 12; the Ask page sends its last 6) — the question is rewritten to stand alone by the mode's chat model before it is searched (app/ask/condense.py: one call, bounded at 8 s, the standard "condense question" step); the result carries `searched_as` where it differs from the words asked, which the Ask page shows and the answer's sources turn asks, and `condense {by, ms}` wherever a conversation was read; a rewrite that fails or does not read as one question searches the words asked, and says why. A kept search is still named by the words asked. **The Ask page asks through a relay** (*amended 2026-10-28, operator: "the web gui session is not reset by the browser dropping a query … if the query is stuck or dropped I should see a notification"*): `POST /ask/relay` starts its search (`{"kind": "search", "search": <the /ask/query body>}`) or its answer (`{"kind": "answer", "answer": <the /v1/chat/completions body>}`) as a job on the node and returns its `id`; `GET /ask/relay/<id>/events` is the job as Server-Sent Events — a `status` first, then numbered `result`, `delta`, `stuck`, `moving`, `cut` and a final `end` (`done`, `failed` or `dropped`, with why) — from the event after `Last-Event-ID`, so a browser that reconnects loses nothing; `GET /ask/relay/<id>` is where it stands and `DELETE` cancels it. The job runs whatever happens to the connection; it is cancelled when nobody has listened for 120 s (a search never runs for nobody), said to be stuck after 60 s without progress (never cancelled for it), kept 10 minutes after its end for a page that reloads, and its owner's alone (app/ask/relay.py). `/ask/query` and `/v1/chat/completions` are unchanged for every other client. **MCP over HTTP**
+one event line per answer with its size, time and model. A body with `sources: true` gets the hits the answer's [n] number beside it, `louise_sources` (in a stream, the first chunk, before any word; an OpenAI client ignores the key): one search for both, which the Open WebUI pipe (`deploy/openwebui/`) shows as its sources; and `louise_pdf` (in a stream, the chunk after the last word): the path `/api/ask/pdf/<id>` of the answer's PDF, which `GET` lays out (`?paper=a4|letter`), kept 24 hours in the node's memory, 404 after (*amended 2026-11-11, operator: "The links to the origin are available in the list of the sources"*; docs/notes/ask-pdf.md). And `kind` (`auto`, the default, `facts`, `literature` or `all`; *amended 2026-11-27*, docs/05 §5.4, docs/notes/fact-fiction-search.md), which `/api/search`, `/ask/query`, `/api/ask/search` and MCP's `louise_search` take alike: what the search leaves out before its rerank, answered as `kind_applied`, `kind_by` and `left_out {count, by_basis}`, and recorded in an admin's query trace. And `search_id`, the `X-Louise-Search` header of the Ask page's `/ask/query`: the answer is written from that search's hits instead of searching again (one question, one search; kept 10 minutes; unknown or expired, the answer searches as before). **A follow-up is searched standing alone** (*amended 2026-12-09, operator: "A"*; docs/notes/hands-free-voice.md §6 Decision 4A, §10.1): where the conversation before a question holds an earlier question — a `/v1/chat/completions` body's `messages`, or `/ask/query`'s `history`, and `/api/ask/search`'s and the relay's once built (*amended 2026-12-26*, 05 §5.4) (its earlier `{role, content}` turns, oldest first, at most 12; the Ask page sends its last 6) — the question is rewritten to stand alone by the mode's chat model before it is searched (app/ask/condense.py: one call, bounded at 8 s, the standard "condense question" step); the result carries `searched_as` where it differs from the words asked, which the Ask page shows and the answer's sources turn asks, and `condense {by, ms}` wherever a conversation was read; a rewrite that fails or does not read as one question searches the words asked, and says why. A kept search is still named by the words asked. **The Ask page asks through a relay** (*amended 2026-10-28, operator: "the web gui session is not reset by the browser dropping a query … if the query is stuck or dropped I should see a notification"*): `POST /ask/relay` starts its search (`{"kind": "search", "search": <the /ask/query body>}`) or its answer (`{"kind": "answer", "answer": <the /v1/chat/completions body>}`) as a job on the node and returns its `id`; `GET /ask/relay/<id>/events` is the job as Server-Sent Events — a `status` first, then numbered `result`, `delta`, `stuck`, `moving`, `cut` and a final `end` (`done`, `failed` or `dropped`, with why) — from the event after `Last-Event-ID`, so a browser that reconnects loses nothing; `GET /ask/relay/<id>` is where it stands and `DELETE` cancels it. The job runs whatever happens to the connection; it is cancelled when nobody has listened for 120 s (a search never runs for nobody), said to be stuck after 60 s without progress (never cancelled for it), kept 10 minutes after its end for a page that reloads, and its owner's alone (app/ask/relay.py). `/ask/query` and `/v1/chat/completions` are unchanged for every other client. **MCP over HTTP**
 (`POST /api/ask/mcp`) is the Streamable HTTP transport with JSON
 answers: 202 with no body for a notification, a batch answered as a
 batch, `GET` 405 (no server-initiated stream). **Connect** (`/connect`)
@@ -2486,6 +2639,15 @@ recording's report says its context's state and latency.
   evictions, parks, returns), the query, the top 50 results with their scores and `moved_by`, and the
   answer's text and how many sources it read. Joined by `search_id`. Nobody else's question is read; no
   token, cookie or key is recorded (invariant 8).
+- THE DEBUG LOG (*added 2026-12-26*, operator: "yes, start with the debug log"; docs/notes/client-interfaces.md §5;
+  `app/ask/debug_log.py`): what one reader's interface asks, and how long each part took. An ADMIN gives it to an
+  account (`debug` in `users.toml`, the users tab, `PATCH /api/users/{name}`), never the reader; the reader then has a
+  Debug page with its switch, and only while that is on is anything recorded. Each request, whatever client sent it:
+  its address, its body when it is text (16,000 characters), status, bytes in and out, the ms to the answer's first and last byte, a
+  stream's events, a search's own stages, and why it was refused; beside it the browser's times for the same request, and how
+  long the page took to draw. NOT kept: an answer's content, audio and other uploads, tokens, cookies, headers, and
+  any value named like a secret (invariant 8). It is in `<LOUISE_ROOT>/state/debug-log/<name>/`, 16 MiB at most, the
+  oldest going first; the reader reads, downloads and deletes their own and nobody else's, and it goes with the account.
 - the LocalAGI routes below require the token read from
   `DEPOSIT_TOKEN_FILE`, reads included, and that token opens nothing
   else: an agent that can write its memory cannot pause the node.
@@ -2611,7 +2773,7 @@ unknown command. The table says where each went.
 | `torrent publish`, `torrent seed` | `share <collection>`; serving is the node's |
 | `python -m app.worker`, `python -m app.api` | `louise node start` |
 | `/api/control`, the Library's pause and embed-mode controls | `node pause` / `resume`, `hold config apply --set embed=…` |
-| `/admin/…`, `/api/search`, `/api/verify` | `/api/hold/…`, `/api/ask/search`; T4 runs on use (`/api/search` and `/api/verify` are kept for their clients, §7.4) |
+| `/admin/…`, `/api/search`, `/api/verify` | the tables of §7.4, `/api/ask/search`; T4 runs on use (`/api/search` and `/api/verify` are kept for their clients, §7.4) |
 | `/v1/chat/completions` | kept as an alias of `/api/ask/chat` for clients that speak that protocol |
 | LocalAGI's `/api/collections/…` | kept as aliases of `hold deposit`, `hold source` and `ask search` for LocalAGI (§7.4) |
 | `tools/sched_report`, `profile_embed`, `migrate_manifest`, `sync_refs`, `wikidata_classes` | `dev schedule-report`, `dev embedder-profile`, `dev migrate schema`, `dev refs-sync`, `dev wikidata-classes` (`dev load-profile` retired 2026-10-18) |

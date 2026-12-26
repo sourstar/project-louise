@@ -298,7 +298,8 @@ def test_a_search_ahead_waits_for_the_persons_quiet_then_runs_at_ahead_and_is_ke
     assert state["levels"] == [Level.AHEAD, Level.AHEAD]
     sid = _result(job)["search_id"]
     assert web.kept_search(sid, "Dove nacque Garibaldi?") is not None, "kept as any search's"
-    assert web.SEARCH_TTL_S == 600.0 and followups.KEEP_S == 600.0, "kept the note's 10 min"
+    from app.ask import kept
+    assert kept.SEARCH_TTL_S == 600.0 and followups.KEEP_S == 600.0, "kept the note's 10 min"
     assert _logged() == [("ask-ahead", "Dove nacque Garibaldi?")], "never a person's question in the log"
 
 
@@ -398,7 +399,7 @@ def test_a_pick_whose_result_is_gone_or_unknown_is_searched_fresh(node, monkeypa
     c, state = node
     pre = _ahead(c, "Dove nacque Garibaldi?")
     _wait(lambda: pre.state == relay.DONE)
-    monkeypatch.setattr(web, "SEARCH_TTL_S", -1.0)          # the kept result expired
+    monkeypatch.setattr("app.ask.kept.SEARCH_TTL_S", -1.0)          # the kept result expired
     pick = _search(c, "Dove nacque Garibaldi?", reuse=pre.id)
     _wait(lambda: pick.state == relay.DONE)
     nothing = _search(c, "Chi era Cavour?", reuse="none")

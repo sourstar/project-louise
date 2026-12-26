@@ -2,7 +2,7 @@
 # Deploy a gated commit to the node (the pattern of deploy-louise-bundles-root.sh@c572c3b,
 # without its one-off steps: the bundles are on tank already, contribute.sh is
 # retired). /tmp/louise-src.tgz = git archive <sha> app tests tools docs
-# calibration describe native deploy requirements.txt requirements-dev.txt requirements-build.txt
+# calibration describe native gui deploy requirements.txt requirements-dev.txt requirements-build.txt
 # constraints.txt Dockerfile .dockerignore .gitignore platform.toml.example (native/ and
 # requirements-build.txt since D + E: the image compiles louise_cdc and the textifier);
 # /tmp/louise-commit = <sha>.
@@ -41,7 +41,7 @@ set -euo pipefail
 # (München, 2026-11-07; tests/test_deploy_stage1_checks.py runs every check)
 trap 'rc=$?; echo "deploy: stopped at line $LINENO (exit $rc): $BASH_COMMAND" >&2' ERR
 ROOT=/mnt/ssd4/apps/louise-rag
-TREE="app tests tools docs calibration describe native"
+TREE="app tests tools docs calibration describe native gui"
 FILES="requirements.txt requirements-dev.txt requirements-build.txt constraints.txt Dockerfile .dockerignore .gitignore platform.toml.example"
 TGZ=/tmp/louise-src.tgz
 COMMIT=$(cat /tmp/louise-commit)
@@ -299,12 +299,14 @@ grep -q '^_BY_UID_WHERE = ("+in_scope=1' "$ROOT/src.new/app/bundles/genesis.py" 
 grep -q '^def _load_seed(collection, w: _Walk) -> None:' "$ROOT/src.new/app/bundles/genesis.py"   # #259: the archive demand seed's cursor saved beside the manifest, resumed after a restart
 grep -q '^def records_slicing(c: Codex) -> Any:' "$ROOT/src.new/app/hold/seed.py"   # 8db6dc10: a declared "jsonl" container is the records of an undeclared one (wikidata into Codex 11)
 grep -q 'with encoder_use.held(recipe, holder=encoder_use.holder("hold embedder calibrate")):' "$ROOT/src.new/app/hold/calibrate.py"   # a0e809b4: calibrate leases each lane's encoder
+test -s "$ROOT/src.new/gui/package-lock.json" && grep -q "^FROM node:22-slim AS gui$" "$ROOT/src.new/Dockerfile"   # the new web interface, built by the image
 echo "staged: $(find "$ROOT/src.new" -name '*.py' | wc -l) python files"
 
 say "2. build louise-rag:staged"
 docker build -q -t louise-rag:staged "$ROOT/src.new"
 docker run --rm louise-rag:staged python -c "import app.web, app.worker, app.hold.carry; print('imports ok')"
 docker run --rm louise-rag:staged python -c "import orjson; v = orjson.__version__; print('orjson', v); assert v == '3.13.0', v"   # #221
+docker run --rm louise-rag:staged test -s app/static/gui/index.html && echo "the new web interface is in the image"
 # D + E: the compiled modules are the live ones IN THE IMAGE (the tests below mount the
 # source tree over /srv, which hides the image's compiled textifier)
 docker run --rm louise-rag:staged python -c "

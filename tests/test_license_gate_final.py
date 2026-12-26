@@ -3,7 +3,7 @@
 - The Codex decides a Codex collection's class ALONE (02 §2.1). "The
   stricter wins" left a green Codex over a yellow plugin withheld for good.
 - A Codex collection is told the one command that records its
-  acknowledgement; the Library's button no longer answers "ok" for it.
+  acknowledgement (the Library's button: tests/test_library_ack.py).
 - Health, search and the worker give one answer when licensing itself
   fails: withheld.
 - Every tool's gate is tested where it is called, not only the helper.
@@ -13,13 +13,11 @@ import types
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-from app.engines import collections as collections_mod, licensing, spaces
-from app.store import config, db
+from app.engines import collections as collections_mod, licensing
+from app.store import db
 from app.node import health
 from app.node import worker_shared
-from app.surfaces import web
 from app.acquire.spec import LicenseAckRequiredError
 
 
@@ -65,19 +63,6 @@ def test_health_search_and_the_worker_agree_when_the_gate_itself_fails(isolated_
     assert "cannot be judged" in health._withheld(c), "health says so"
     assert worker_shared._license_allows(db.connect(c), c, "indexing") is False, \
         "the worker withholds, rather than raising into its round"
-
-
-def test_the_librarys_ack_button_does_not_pretend_for_a_codex_collection(isolated_config,
-                                                                         monkeypatch):
-    monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc123", False))
-    monkeypatch.setattr(web, "_ping", lambda url: True)
-    monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
-    monkeypatch.setattr(web, "_collection_or_404", lambda name: _codex_collection("yellow"))
-    from app.surfaces.api import app
-    with TestClient(app) as client:
-        r = client.post("/admin/library/cx/ack", headers={"X-Admin-Token": "sekrit"})
-    assert r.status_code == 400
-    assert "louise hold collection ack cx" in r.json()["detail"]
 
 
 # ---- every tool, at its own call site ------------------------------------

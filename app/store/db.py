@@ -1053,6 +1053,23 @@ def set_scope(con, scope: dict):
     return merged
 
 
+def embed_mode_now(collection, mode: str) -> bool:
+    """The embed mode just written to the collection's file, in its manifest at
+    once; False where it is busy: the worker applies the file within a round,
+    so the setting never waits on the write lock."""
+    try:
+        con = connect(collection)
+        con.execute("PRAGMA busy_timeout=2000")
+        scope = get_scope(con)
+        scope["embed_mode"] = mode
+        set_scope(con, scope)
+        log_event(con, "info", "control", f"embed mode -> {mode!r} for {collection.name!r} via the API "
+                                          f"(written to its file: permanent)")
+        return True
+    except (sqlite3.OperationalError, NoManifest):
+        return False
+
+
 def apply_desired_embed_mode(con, collection, desired: str | None = None) -> str | None:
     """Make the collection's Tier-2 `embed_mode` (its TOML, else the default
     — or embed mode's embedding choice where it is in force, which is

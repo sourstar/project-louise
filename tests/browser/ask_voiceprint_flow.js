@@ -57,8 +57,8 @@ let answers = [];
     if (u.pathname === '/ask') return req.respond({ status: 200, contentType: 'text/html', body: file('ask.html') });
     if (u.pathname === '/static/admin.css') return req.respond({ status: 200, contentType: 'text/css', body: file('admin.css') });
     if (u.pathname === '/static/voiceprint.js') return req.respond({ status: 200, contentType: 'text/javascript', body: file('voiceprint.js') });
-    if (u.pathname === '/ask/voiceprint' && req.method === 'GET') return json(INFO);
-    if (u.pathname === '/ask/voiceprint' && req.method === 'POST') {
+    if (u.pathname === '/api/ask/voiceprint' && req.method === 'GET') return json(INFO);
+    if (u.pathname === '/api/ask/voiceprint' && req.method === 'POST') {
       const raw = req.raw && req.raw.postDataBuffer ? req.raw.postDataBuffer() : null;
       posts.push(raw ? raw.toString('latin1') : String(req.postData || ''));
       const [status, body] = answers.shift();

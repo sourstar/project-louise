@@ -129,6 +129,10 @@ app.add_middleware(idle_trim.IdleClock)
 # (operator, 2026-12-06: "B it is better for any user trying to connect"; app/ask/ask_hold.py)
 from ..ask import ask_hold  # noqa: E402
 app.add_middleware(ask_hold.AskHold)
+# the requests of a reader who records them, timed as they waited: outermost
+# (docs/notes/client-interfaces.md §5; app/ask/debug_log.py)
+from ..ask import debug_log  # noqa: E402
+app.add_middleware(debug_log.Recorder, home=web.debug_home)
 
 def _con():
     # one connection per request keeps things simple; SQLite WAL handles it.
@@ -293,6 +297,14 @@ async def _no_manifest_yet(request: Request, exc: db.NoManifest):
     which makes none (`db.never_make_manifests`, München 2026-12-16): 409 and
     why — being made, or not yet held by the worker — never a 500."""
     return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.get("/version")
+def version():
+    """What the node runs, for a client that must tell when it changed under
+    it (07 §7.4): the platform image. Open, as LocalAI's."""
+    from ..hold import equivalence
+    return {"version": equivalence.running_image()}
 
 
 @app.get("/healthz")
@@ -753,9 +765,10 @@ def refs_listing():
 @app.get("/api/node/show", dependencies=[Depends(auth.require_admin)])
 def node_show_route():
     """07 §7.3's `node show` over HTTP (07 §7.4): the mode and overrides in
-    force, each collection's state and stage, the last round, the jobs."""
+    force, each collection's state and stage, the last round, the jobs — and
+    what the System page shows beside them, under `system`."""
     from ..node import node_show
-    return node_show.show()
+    return {**node_show.show(), "system": web.system_shown()}
 
 
 @app.get("/api/share/offer/show", dependencies=[Depends(auth.require_admin)])
@@ -2090,6 +2103,11 @@ def answer_parts(body: ChatBody, query: str, result: dict, t0: float, *,
         yield ("pdf", pdf_link(body, query, "".join(written) + (f"\n[answer cut: {why}]" if why else ""),
                                result, used))
 
+
+# the web interface's admin acts under the commands' names, answered at once
+# (07 §7.4 "The addresses"; app/surfaces/admin_api.py)
+from . import admin_api  # noqa: E402
+app.include_router(admin_api.router)
 
 # LAST: every command of the tree as one route (07 §7.4, app/surfaces/api_commands.py).
 # Registered after every explicit route, which therefore answers first.

@@ -679,6 +679,10 @@ def _reference(n: int, hit: dict, names: dict[str, str]) -> PdfReference:
     name = names.get(hit.get("collection_id") or "") or hit.get("collection") or collection
     return PdfReference(
         n=n, title=_cut(hit.get("title") or hit.get("uid"), MAX_SHORT),
+        # what a page shows of a reference and no search gives: its translation
+        title_original=_cut(hit.get("title_original"), MAX_SHORT) or None,
+        translated_to=_cut(hit.get("translated_to"), 32) or None,
+        moved_by=[_cut(_moved_said(m), MAX_SHORT) for m in (hit.get("moved_by") or [])[:8]],
         lang=_cut(hit.get("lang"), 32) or None, collection=_cut(name, 256) or None,
         authors=_cut(hit.get("authors"), MAX_SHORT) or None, chapter=_cut(hit.get("chapter"), MAX_SHORT) or None,
         first_published=_cut(_year_said(hit), MAX_SHORT) or None,
@@ -688,6 +692,14 @@ def _reference(n: int, hit: dict, names: dict[str, str]) -> PdfReference:
         book=book, chunk=_cut(hit.get("chunk_id"), 512) if book else None,
         plates=_hit_plates(hit, hit.get("source_collection") or name),
         read=hit["read"] if isinstance(hit.get("read"), bool) else None)
+
+
+def _moved_said(m) -> str:
+    """What a weight did to a hit's place, as the page says it; a page's own words as given."""
+    if not isinstance(m, dict):
+        return str(m)
+    what = "catalogue match" if m.get("weight") == "catalog_first" else m.get("weight")
+    return f"{what}: moved from #{m.get('from')} to #{m.get('to')}"
 
 
 def _work_shown(hit: dict) -> str | None:
@@ -706,9 +718,25 @@ def _year_said(hit: dict) -> str | None:
 
 
 def _hit_plates(hit: dict, collection: str | None) -> list[PdfPlate]:
-    """A hit's `figures` (05 §5.3, as the API gives them) as the PDF's
-    plates: a plate this node holds is drawn, any other listed with why."""
+    """A hit's pictures as the PDF's plates. Its `plates` where it has them (05
+    §5.3: each picture the text mentions), a page's own beside them; else its
+    `figures`: a plate this node holds is drawn, any other listed with why."""
     out = []
+    if isinstance(hit.get("plates"), list):
+        for p in hit["plates"][:MAX_PLATES]:
+            if not isinstance(p, dict):
+                continue
+            caption, kind = _cut(p.get("caption"), MAX_SHORT), p.get("kind")
+            # a picture of another record says whose it is (the one she describes, 02 §2.7)
+            name, uid = p.get("collection") or collection, p.get("uid") or hit.get("uid")
+            if kind == "img" and p.get("hash") and name and uid:
+                out.append(PdfPlate(kind="img", collection=_cut(name, 256), uid=_cut(uid, 512),
+                                    hash=_cut(p["hash"], 200), caption=caption))
+            elif kind == "link" and p.get("href"):
+                out.append(PdfPlate(kind="link", href=_cut(p["href"], 4096), caption=caption))
+            else:
+                out.append(PdfPlate(kind="none", caption=caption, note=_cut(p.get("why"), MAX_SHORT) or "not available"))
+        return out
     for f in (hit.get("figures") or [])[:MAX_PLATES]:
         if not isinstance(f, dict) or not f.get("hash"):
             continue

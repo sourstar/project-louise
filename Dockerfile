@@ -112,6 +112,19 @@ RUN pip install --no-cache-dir -c constraints.txt -r requirements-build.txt
 RUN python -m tools.build_native --out /native \
     && python -m tools.measure.textify_identity --generated 20000
 
+# THE WEB INTERFACE (gui/: React and TypeScript, built by Vite; operator,
+# 2026-12-26). Its own stage, as the extensions have theirs: neither Node nor a
+# package reaches the node, only the built files. Every package at the version
+# and checksum of gui/package-lock.json. app/static beside it: the voice's
+# scripts, the colours and the logo are the ones the older pages use.
+FROM node:22-slim AS gui
+WORKDIR /build/gui
+COPY gui/package.json gui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY gui/ ./
+COPY app/static /build/app/static
+RUN npm run build
+
 # puppeteer-core, installed where npm already is: Debian's npm is 363
 # packages on top of node's 15, and the test image needs node alone
 FROM node:20-slim AS browser-deps
@@ -137,7 +150,10 @@ RUN pip install --no-cache-dir -c constraints.txt -r requirements-dev.txt
 # the compiled modules, as the runtime has them: the suite runs against them
 # (tests/conftest.py checks every text against the source while they are)
 COPY --from=native /native/ ./
+COPY --from=gui /build/app/static/gui ./app/static/gui
 
 FROM base AS runtime
 # the compiled modules (stage `native`), beside their sources
 COPY --from=native /native/ ./
+# the web interface (stage `gui`), served under /app/
+COPY --from=gui /build/app/static/gui ./app/static/gui

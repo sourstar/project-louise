@@ -600,7 +600,9 @@ function placeReport(){
 function showResults(d){
   // the answer is written from THIS search (one question, one search)
   lastSearch=d.search_id;
+  const drawn=performance.now();
   document.getElementById('results').innerHTML=d.html;
+  window.louiseDebug&&louiseDebug.painted('results',drawn);      // the debug log (static/debug.js)
   placeReport();
   wireHits();
   applyLanguage();

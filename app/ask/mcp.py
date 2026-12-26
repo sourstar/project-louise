@@ -61,11 +61,25 @@ TOOLS: list[dict[str, Any]] = [
          "rerank_depth": {"type": "integer", "minimum": 1, "maximum": 300, "default": 50},
          "as_of": {"type": "string", "description": "YYYY-MM-DD: the snapshot current at that date"},
          "freshness": {"type": "boolean", "default": False},
-         "history": {"type": "boolean", "default": False,
+         "versions": {"type": "boolean", "default": False,
                      "description": "true: the past versions of an EU act's article the query cites, "
                                     "fetched now from the origin where not held — at most a few, each "
                                     "bounded in time, every one not fetched named with its reason "
-                                    "(the answer's `history`)"},
+                                    "(the answer's `versions`)"},
+         "history": {"type": "array", "items": {"type": "object", "required": ["role", "content"],
+                                                "properties": {"role": {"enum": ["user", "assistant"]},
+                                                               "content": {"type": "string"}}},
+                     "description": "the conversation before the query, oldest first: a follow-up is "
+                                    "rewritten to stand alone before it is searched (the answer's "
+                                    "`searched_as`)"},
+         "speed": {"type": "boolean", "default": False,
+                   "description": "true: faster, older language not read with its period's help"},
+         "quick": {"type": "boolean", "default": False,
+                   "description": "true: the text leg searches the query's language and English only"},
+         "mode": {"type": "string", "enum": ["hybrid", "fts", "dense", "catalog"], "default": "hybrid",
+                  "description": "one leg alone (text, vectors, catalogue), or all"},
+         "show_in": {"type": "string", "description": "ISO code: a work's one hit is shown in this "
+                                                      "language where an edition in it was found"},
          "translate": {"type": "boolean", "default": False,
                        "description": "true: the query's translations into the languages held are "
                                       "searched too, as the Ask page searches"},
@@ -135,6 +149,18 @@ def _file_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                                                           "blob": base64.b64encode(data).decode("ascii")}}],
             "isError": False}
 
+
+def _turns(history: Any) -> list[dict[str, Any]] | None:
+    """`history`, checked: a client's schema is not enforced here, and the key
+    meant the EU act's past until 2026-12-26 (05 §5.4)."""
+    from app.ask import condense, results
+    if history is None:
+        return None
+    if not isinstance(history, list) or not all(isinstance(t, dict) for t in history):
+        raise results.AskError(results.HISTORY_RENAMED)
+    return history[-2 * condense.TURNS:]
+
+
 def _call_tool(name: str, args: dict[str, Any]) -> Any:
     from app.ask import lookup, results, traverse
     if name == "louise_search":
@@ -143,8 +169,10 @@ def _call_tool(name: str, args: dict[str, Any]) -> Any:
                               rerank_depth=int(args.get("rerank_depth") or results.DEFAULT_DEPTH),
                               as_of=args.get("as_of"), freshness=bool(args.get("freshness")),
                               translate=bool(args.get("translate")), all_languages=_scope(args.get("all_languages")),
-                              annotations=args.get("annotations"), history=bool(args.get("history")),
-                              kind=str(args.get("kind") or "auto"),
+                              annotations=args.get("annotations"), versions=bool(args.get("versions")),
+                              history=_turns(args.get("history")), speed=bool(args.get("speed")),
+                              quick=bool(args.get("quick")), mode=str(args.get("mode") or "hybrid"),
+                              show_in=args.get("show_in"), kind=str(args.get("kind") or "auto"),
                               search_in=str(args.get("search_in") or "text"))
     if name == "louise_lookup":
         return lookup.lookup(str(args["id"]))

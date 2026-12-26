@@ -157,7 +157,7 @@ def test_the_page_says_when_a_question_starts():
     page = (ROOT / "app" / "templates" / "ask.html").read_text(encoding="utf-8")
     js = (ROOT / "app" / "static" / "voice.js").read_text(encoding="utf-8")
     assert "fetch('/ask/active?starting=typing'" in page and "AHEAD_EVERY_MS=60000" in page
-    assert "fetch('/ask/active?starting=mic'" in js
+    assert "fetch('/api/ask/active?starting=mic'" in js
     start = js[js.index("async function start()"):]
     assert "starting();" in start[:start.index("getUserMedia")], "the tap that opens the microphone says so"
 

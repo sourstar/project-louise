@@ -617,3 +617,21 @@ def mentions(text: str, figures: list | None, *, link: str | None,
         out.append({"kind": "link", "href": link, "caption": f"the document's {n}illustrations",
                     "why": "the passage mentions a picture that is elsewhere in the document"})
     return out
+
+
+def attach_plates(hits: list[dict[str, Any]]) -> None:
+    """Every picture a hit's text mentions, drawn or linked (operator,
+    2026-10-21: "either the link or the picture shall be present"):
+    `mentions` over the plates placed on the hit — none for a collection
+    whose records carry no plates — and the origin's page that shows the
+    pictures for the rest. The Ask page's hits and the API's."""
+    from . import reader
+    for h in hits:
+        text = str(h.get("text") or "")
+        if "[Illustration" not in text and not PROSE.search(text):
+            continue
+        plugin, _, rest = str(h.get("chunk_id", "")).partition(":")
+        native = h["book_id"] if h.get("book_id") is not None else rest.split(":", 1)[0]
+        link = reader.illustrated_url(plugin, {"native_id": native, "lang": h.get("lang"),
+                                               "title": h.get("title")}) or h.get("origin_url")
+        h["plates"] = mentions(text, h.get("figures"), link=link, record_plates=h.get("record_plates"))

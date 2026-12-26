@@ -39,7 +39,7 @@
   let pinged = 0;
   function active() {
     const now = Date.now(); if (now - pinged < ACTIVE_EVERY_MS) return; pinged = now;
-    fetch('/ask/active', { method: 'POST' }).catch(() => {});
+    fetch('/api/ask/active', { method: 'POST', headers: { 'X-Louise-Client': 'web' } }).catch(() => {});
   }
   // A QUESTION BEING SPOKEN (operator, 2026-12-12): the tap that opens the
   // microphone tells the node, which pins its speech models for the clip and
@@ -47,7 +47,7 @@
   // `ask_active`, starting=mic) — every tap, and it counts as the minute's ping
   function starting() {
     pinged = Date.now();
-    fetch('/ask/active?starting=mic', { method: 'POST' }).catch(() => {});
+    fetch('/api/ask/active?starting=mic', { method: 'POST', headers: { 'X-Louise-Client': 'web' } }).catch(() => {});
   }
   // the energy check: loud is over FLOOR_MIN and over FLOOR_X times the
   // quietest window heard so far (the room's own level)
@@ -304,7 +304,7 @@
   }
   function report(outcome, info) {
     try {
-      fetch('/ask/voice/report', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+      fetch('/api/ask/voice/report', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Louise-Client': 'web' },
                                    body: JSON.stringify({ outcome, ...info }) }).catch(() => {});
     } catch (e) { /* the report is never in the way */ }
   }
@@ -535,7 +535,7 @@
     fd.append('response_format', 'json');
     const lang = pageLang(); if (lang) fd.append('language', lang);
     try {
-      const resp = await fetch('/v1/audio/transcriptions', { method: 'POST', body: fd });
+      const resp = await fetch('/v1/audio/transcriptions', { method: 'POST', headers: { 'X-Louise-Client': 'web' }, body: fd });
       const d = await resp.json().catch(() => ({}));
       info.stop = why; info.vad = resp.headers.get('Louise-VAD');
       if (!resp.ok) throw new Error((d.error && d.error.message) || d.detail || resp.statusText);
@@ -904,7 +904,7 @@
                      taps: t.taps.slice(0, 4), sentences: t.sentences.slice(0, TIMELINE_SENTENCES),
                      count: t.sentences.length, by_itself: !t.taps.length, blocked: !!r.blocked,
                      lang: r.lang || null, ua: navigator.userAgent };
-      fetch('/ask/voice/timeline', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+      fetch('/api/ask/voice/timeline', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Louise-Client': 'web' },
                                      body: JSON.stringify(body) }).catch(() => {});
     } catch (e) { /* the report is never in the way */ }
   }
@@ -982,7 +982,7 @@
     if (!account) { try { localStorage.setItem(VOICE_KEY, v); } catch (e) {} return; }
     accountVoice = v;
     try {
-      const r = await fetch('/ask/voice', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const r = await fetch('/api/ask/voice', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Louise-Client': 'web' },
                                             body: JSON.stringify({ voice: v }) });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
     } catch (e) { say('the voice could not be kept with your account: ' + (e.message || e)); }
@@ -991,7 +991,7 @@
     const box = document.getElementById('voice-choice'), pick = document.getElementById('voice-pick');
     if (!box || !pick) return;
     let got = null;
-    try { const r = await fetch('/ask/voices'); if (r.ok) got = await r.json(); } catch (e) {}
+    try { const r = await fetch('/api/ask/voices'); if (r.ok) got = await r.json(); } catch (e) {}
     const list = (got && got.voices) || [];
     voiceIds = new Set(list.map(v => v.voice));
     account = got && got.account ? got.account.name : null;
@@ -1032,7 +1032,7 @@
     const resp = await fetch('/v1/audio/speech', { method: 'POST', signal: r.ctl.signal,
       // `/last`: the answer has ended and this is its last sentence — the
       // node lets the corpus resume as soon as it is made (app/speech.py)
-      headers: { 'Content-Type': 'application/json',
+      headers: { 'Content-Type': 'application/json', 'X-Louise-Client': 'web',
                  'Louise-Reading': r.id + '/' + it.n + (r.ended && it.n === r.items.length - 1 ? '/last' : '') },
       body: JSON.stringify(body) });
     Object.assign(it.t, serverTiming(resp.headers.get('server-timing')));
@@ -1194,7 +1194,7 @@
     if (!account) { try { localStorage.setItem(PHRASES_KEY, on ? 'on' : 'off'); } catch (e) {} return; }
     accountPhrases = on;
     try {
-      const r = await fetch('/ask/voice/phrases', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const r = await fetch('/api/ask/voice/phrases', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Louise-Client': 'web' },
                                                      body: JSON.stringify({ on }) });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
     } catch (e) { say('the choice could not be kept with your account: ' + (e.message || e)); }
@@ -1214,9 +1214,9 @@
       // a spoken question's text goes in the body, never in the URL the
       // access log writes (architecture's read of 535b2f68, 5)
       const r = text
-        ? await fetch('/ask/voice/fillers', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        ? await fetch('/api/ask/voice/fillers', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Louise-Client': 'web' },
                                              body: JSON.stringify({ lang, voice: voice || null, text: text.slice(0, 500) }) })
-        : await fetch('/ask/voice/fillers?lang=' + encodeURIComponent(lang) + (voice ? '&voice=' + encodeURIComponent(voice) : ''));
+        : await fetch('/api/ask/voice/fillers?lang=' + encodeURIComponent(lang) + (voice ? '&voice=' + encodeURIComponent(voice) : ''));
       fillers = r.ok ? ((await r.json()).ready || []) : [];
     } catch (e) { fillers = []; }
   }
@@ -1298,7 +1298,7 @@
     const ids = playedPhrases.splice(0);
     fillers = (fillers || []).filter(f => !ids.includes(f.id)); fillersFor = null;
     try {
-      fetch('/ask/voice/fillers/used', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+      fetch('/api/ask/voice/fillers/used', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Louise-Client': 'web' },
                                          body: JSON.stringify({ ids }) }).catch(() => {});
     } catch (e) { /* never in the way */ }
   }
@@ -1374,7 +1374,7 @@
   }
   async function loadWake() {
     try {
-      const r = await fetch('/ask/voice/name' + (wakeName.browser ? '?asked=' + encodeURIComponent(wakeName.browser) : ''));
+      const r = await fetch('/api/ask/voice/name' + (wakeName.browser ? '?asked=' + encodeURIComponent(wakeName.browser) : ''));
       if (!r.ok) return;
       const d = await r.json();
       wakeName.name = d.wake_name; wakeName.forms = (d.forms || []).map(foldText);
@@ -1387,7 +1387,7 @@
     const v = String(name || '').replace(/\s+/g, ' ').trim();
     if (account) {
       try {
-        const r = await fetch('/ask/voice/name', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        const r = await fetch('/api/ask/voice/name', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Louise-Client': 'web' },
                                                     body: JSON.stringify({ name: v || null }) });
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
       } catch (e) { say('the name could not be kept: ' + (e.message || e)); }
@@ -1444,7 +1444,7 @@
     // new — a passenger's clip then replacing a waiting "Philippe, stop"
     const ctl = window.AbortController ? new AbortController() : null;
     const bound = setTimeout(() => { if (ctl) ctl.abort(); }, HF_CLIP_MAX_MS);
-    fetch('/ask/voice/heard', { method: 'POST', body: fd, ...(ctl ? { signal: ctl.signal } : {}) })
+    fetch('/api/ask/voice/heard', { method: 'POST', headers: { 'X-Louise-Client': 'web' }, body: fd, ...(ctl ? { signal: ctl.signal } : {}) })
       .then(r => r.ok ? r.json() : null).then(d => { if (d && hf === h) hfAct(h, d); })
       .catch(() => {})
       .finally(() => {

@@ -52,6 +52,29 @@ def test_each_hit_says_whether_its_own_list_was_reranked(node, monkeypatch):  # 
     assert out["rerank_withheld"] == why, "the reason travels beside the lists"
 
 
+def test_a_result_a_weight_moved_says_so_and_the_search_says_how_it_merged(node, monkeypatch):  # noqa: F811
+    """Invariant 4 (2), 05 §5.2 and §5.6: `moved_by`, `relevance`, `merged_by`
+    and `merge_withheld`. The page said them; the API, MCP and `ask search`
+    dropped all four until 2026-12-26."""
+    g = SimpleNamespace(name="gutenberg", plugin="gutenberg", codex=None)
+    monkeypatch.setattr(query_service, "resolve_collections", lambda names, **kw: [g])
+    monkeypatch.setattr(results, "_layer", lambda c, h: "verbatim")
+    moved = [{"weight": "catalogue match", "from": 4, "to": 1}]
+    why = [{"collection": "gutenberg", "reason": "reranked by the stand-in"}]
+    hit = {"source_collection": "gutenberg", "leg_ranks": {"text": 1}, "verification": "local",
+           "producer": "local", "title": "T", "lang": "en", "text": "x"}
+
+    def run(names, query, k, mode, translate, **kw):
+        return {"hits": [{**hit, "chunk_id": "gutenberg:1:0:1", "book_id": 1, "moved_by": moved, "relevance": 0.0},
+                         {**hit, "chunk_id": "gutenberg:2:0:1", "book_id": 2}],
+                "translations": {}, "timings": {}, "merged_by": "rank", "merge_withheld": why}
+    out = results.search("whale", limit=3, root=node, run=run)
+    first, second = out["lists"][0]["hits"]
+    assert first["moved_by"] == moved and first["relevance"] == 0.0
+    assert "moved_by" not in second and "relevance" not in second, "absent where nothing moved it"
+    assert out["merged_by"] == "rank" and out["merge_withheld"] == why
+
+
 def test_the_lists_are_per_space_and_a_result_carries_what_5_3_says(node, monkeypatch):  # noqa: F811
     codex, name, d, snap = a_shard(node)                      # pubmed: red, snapshot 2026-08
     red = SimpleNamespace(name=name, plugin="pubmed", codex=codex)

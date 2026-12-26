@@ -5474,7 +5474,10 @@ def cmd_ask_search(a) -> int:
     out = results.search(" ".join(a.query), collections=a.collections or None, space=a.space, filters=filters,
                          limit=a.limit, rerank_depth=a.rerank_depth, as_of=a.as_of, freshness=a.freshness,
                          translate=a.translate, all_languages=a.all_languages, root=getattr(a, "root", None),
-                         history=bool(getattr(a, "history", False)), kind=getattr(a, "kind", "auto"))
+                         versions=bool(getattr(a, "versions", False)), kind=getattr(a, "kind", "auto"),
+                         annotations=getattr(a, "annotations", None), speed=bool(getattr(a, "speed", False)),
+                         quick=bool(getattr(a, "quick", False)), mode=getattr(a, "mode", "hybrid"),
+                         show_in=getattr(a, "show_in", None), search_in=getattr(a, "search_in", "text"))
     _print(out)
     return 0
 
@@ -6293,9 +6296,7 @@ def cmd_collection_ack(a) -> int:
     without printing the terms" — which is the flag a script uses, not
     the default a person gets.
     """
-    import json
-
-    from app.hold import collection as col, shard as shard_mod
+    from app.hold import ack, collection as col
 
     if getattr(a, "web_sources", False):
         return _ack_web_sources(a)
@@ -6310,48 +6311,22 @@ def cmd_collection_ack(a) -> int:
               f"there is nothing to acknowledge (09 §9.13)")
         return 0
 
-    # every terms text the Codex pins (`shard.terms_members`): one, or a
-    # step-sister's two — her source's and her own, ODbL 1.0 — under ONE
-    # acknowledgement whose hash is the Codex's `terms_sha256` (09 §9.13)
-    import hashlib
-    texts: list[tuple[str, Path]] = []
-    for member, pin in shard_mod.terms_members(codex):
-        if not pin:
-            continue
-        terms = a.root / name / "shard" / member
-        if not terms.is_file():
-            raise CodexError(
-                f"{name}: the Codex pins terms {pin[:23]}… and this copy has no "
-                f"shard/{member}. It is one of the members fetchable BEFORE an "
-                f"acknowledgement (04 §4.4), so a copy without it cannot be "
-                f"acknowledged — fetch it first")
-        got = "sha256:" + hashlib.sha256(terms.read_bytes()).hexdigest()
-        if got != pin:
-            raise CodexError(
-                f"{name}: shard/{member} hashes to {got[:23]}… and the Codex "
-                f"pins {pin[:23]}…. Terms are byte-exact and never converted — a "
-                f"CRLF checkout silently invalidates every recorded ack (09 §9.13). "
-                f"Nothing is recorded")
-        texts.append((member, terms))
+    # every terms text the Codex pins, each checked against its own pin: one,
+    # or a step-sister's two, under ONE acknowledgement (app/hold/ack.py)
+    texts = ack.texts(a.root, name, codex)
 
     if not a.yes:
-        for member, terms in texts:
+        for member, body in texts:
             if len(texts) > 1:
                 print(f"== {member} " + "=" * max(0, 68 - len(member)))
-            print(terms.read_text(encoding="utf-8", errors="replace"))
+            print(body.decode("utf-8", errors="replace"))
             print("-" * 72)
         reply = _ask(f"Acknowledge these terms for {name}? [y/N] ")
         if reply not in ("y", "yes"):
             print("not acknowledged; nothing was written", file=sys.stderr)
             return 2
 
-    out = a.root / name / "state" / "ack.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(cx.canonical_json({
-        "kind": "louise-ack", "version": 1,
-        "terms_sha256": want, "time": node_create._utc_now(),
-        "collection_id": codex.collection_id,
-    }))
+    out = ack.record(a.root, name, codex, read=want, now=node_create._utc_now())
     print(f"acknowledged  {want}")
     print(f"  {out}")
     return 0
@@ -11207,12 +11182,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rerank-depth", type=int, default=50)
     p.add_argument("--as-of", help="YYYY-MM-DD: answer from the held snapshot current at that date (05 §5.1)")
     p.add_argument("--freshness", action="store_true", help="ask the origin for the current version of the top five of each list (05 §5.3)")
-    p.add_argument("--history", action="store_true", help="fetch the past versions of a cited EU act's article not held, bounded (05 §5.3 `history`)")
+    p.add_argument("--versions", action="store_true", help="fetch the past versions of a cited EU act's article not held, bounded (05 §5.3 `versions`)")
+    p.add_argument("--annotations", nargs="*", help="the annotations collections consulted; default: every one held; with no name: none")
+    p.add_argument("--speed", action="store_true", help="the reader's Speed (05 §5.6)")
+    p.add_argument("--quick", action="store_true", help="the text leg searches the question's language and English only")
+    p.add_argument("--mode", choices=("hybrid", "fts", "dense", "catalog"), default="hybrid", help="one leg alone, or all")
+    p.add_argument("--show-in", metavar="LANG", help="a work's one hit is shown in this language where an edition in it was found")
     p.add_argument("--translate", action="store_true")
-    p.add_argument("--all-languages", action="store_true")
+    p.add_argument("--all-languages", nargs="?", const="all", default=False, choices=("main", "extended", "all"),
+                   help="the language scope: main (the default), extended, or all; alone: all")
     p.add_argument("--kind", choices=("auto", "facts", "literature", "all"), default="auto",
                    help="facts: no literary work; literature: literary works only; all: every result; "
                         "auto: decided from the query (docs/05 §5.4, amended 2026-11-27)")
+    p.add_argument("--search-in", choices=("text", "images", "both"), default="text",
+                   help="what the search looks in: the records' text, their pictures, or both (05 §5.1)")
     p.add_argument("--filter", action="append", metavar="FACET=VALUE",
                    help="restrict the legs to a facet value (05 §5.2); a range facet takes FROM..TO, "
                         "either end omitted for open; FACET=!VALUE excludes")

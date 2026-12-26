@@ -253,6 +253,7 @@ WAITS: dict[str, tuple[int, str]] = {
     "ask.language_plan:plan:result": (1, "ours"),
     "surfaces.louise:cmd_node_start:wait": (1, "killed"),
     "engines.model_load:_publish_forever:get": (1, "daemon"),
+    "ask.debug_log:_run:get": (1, "daemon"),        # the debug log's writer: its next line
     "pack.build:_held_index.parts_from:result": (1, "threads"),
     "pack.build:writer_answer:result": (1, "OPEN"),
     "pack.build:_spool_in_threads:result": (1, "threads"),

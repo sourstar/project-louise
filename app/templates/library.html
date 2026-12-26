@@ -454,6 +454,9 @@
   <details class="more" data-drawer="options">
     <summary>Options</summary>
     <div class="actions">
+      {% if a.license.needs_ack %}
+      <button class="primary" onclick="ackLicense('{{ a.name }}')">acknowledge license…</button>
+      {% endif %}
       <button title="re-check every claim against the newest snapshot of what it annotates; a claim whose record is gone is withdrawn"
               onclick="updateAnnotations('{{ a.name }}', null)">re-check claims</button>
       <button title="a new claims file is the whole claim set from now on: a claim kept keeps its id, a new one is added, one left out is withdrawn"
@@ -1099,18 +1102,18 @@ async function ackLicense(name){
   try{terms=await getJSON('/admin/library/'+name+'/terms')}
   catch(e){toast('could not load terms: '+e);return}
   showModal(`<h2>License terms — ${esc(name)}</h2>
-    <div class="note">license class <b>${esc(terms.license_class)}</b> — acquisition
-      requires acknowledging these terms.</div>
-    <pre class="cli" style="max-height:300px;overflow-y:auto;white-space:pre-wrap">${esc(terms.terms_text||'(no terms text shipped)')}</pre>
+    <div class="note">license class <b>${esc(terms.license_class)}</b> — nothing of it is used
+      until these terms are acknowledged.</div>
+    ${terms.texts.map(t=>`<pre class="cli" data-terms style="max-height:300px;overflow-y:auto;white-space:pre-wrap">${esc(t.text)}</pre>`).join('')}
     <div class="actions">
-      <button class="primary" onclick="doAck('${esc(name)}')">I acknowledge — enable acquisition</button>
+      <button class="primary" onclick="doAck('${esc(name)}','${esc(terms.terms_sha256)}')">I acknowledge these terms</button>
       <button onclick="hideModal()">Cancel</button>
     </div>`);
 }
-async function doAck(name){
+async function doAck(name,terms_sha256){
   try{
-    const d=await postJSON('/admin/library/'+name+'/ack',{});
-    toast('acknowledged; acquisition enabled');hideModal();location.reload();
+    const d=await postJSON('/admin/library/'+name+'/ack',{terms_sha256});
+    toast('acknowledged: the node uses it within a minute');hideModal();location.reload();
   }catch(e){toast('ack failed: '+e)}
 }
 async function getJSON(url){

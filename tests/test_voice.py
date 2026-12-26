@@ -479,7 +479,7 @@ def test_the_page_sends_a_readings_times_once_when_it_ends():
     from app.surfaces import web
     js = (Path(web.__file__).parents[1] / "static" / "voice.js").read_text(encoding="utf-8")
     block = js[js.index("function reportReading(r)"):js.index("function stopReading()")]
-    assert "r.reported" in block and "'/ask/voice/timeline'" in block and "keepalive: true" in block
+    assert "r.reported" in block and "'/api/ask/voice/timeline'" in block and "keepalive: true" in block
     stop = js[js.index("function stopReading()"):js.index("function play(r, url)")]
     assert stop.index("reportReading(r)") < stop.index("reading = null"), "before the reading is let go"
     sent = set(re.findall(r"(\w+):", block.split("const body = {", 1)[1].split("};", 1)[0]))

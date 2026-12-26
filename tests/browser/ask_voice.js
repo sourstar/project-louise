@@ -70,29 +70,29 @@ const sentenceOf = size => KNOWN[(size - 44 - 8000) / 20 - 1];
       if (fs.existsSync(f)) return req.respond({ status: 200, contentType: f.endsWith('.css') ? 'text/css' : 'application/javascript', body: fs.readFileSync(f, 'utf8') });
       return req.respond({ status: 404, contentType: 'text/plain', body: '' });
     }
-    if (u.pathname === '/ask/voices')
+    if (u.pathname === '/api/ask/voices')
       return req.respond({ status: 200, contentType: 'application/json',
                            body: JSON.stringify(offerVoices ? { ...VOICES, account } : { voices: [], default: null, account: null }) });
     // THE PHRASES THAT COVER THE WAIT, the node's routes (#944) as the page sees them
-    if (u.pathname === '/ask/voice/fillers')
+    if (u.pathname === '/api/ask/voice/fillers')
       return req.respond({ status: 200, contentType: 'application/json',
                            body: JSON.stringify({ lang: u.searchParams.get('lang'), voice: 'v', ready: fillersReady }) });
-    if (u.pathname === '/ask/voice/fillers/used' && req.method === 'POST') {
+    if (u.pathname === '/api/ask/voice/fillers/used' && req.method === 'POST') {
       posted.used = (posted.used || []).concat([JSON.parse(req.postData).ids]);
       return req.respond({ status: 200, contentType: 'application/json', body: '{"removed":0}' });
     }
     if (u.pathname.startsWith('/fill/'))
       return req.respond({ status: 200, contentType: 'audio/wav', body: wavOf(16000 * 0.4) });
-    if (u.pathname === '/ask/voice/phrases' && req.method === 'POST') {
+    if (u.pathname === '/api/ask/voice/phrases' && req.method === 'POST') {
       const b = JSON.parse(req.postData); posted.phrases = (posted.phrases || []).concat([b]);
       account = { ...account, phrases: b.on };
       return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ phrases: b.on }) });
     }
-    if (u.pathname === '/ask/voice/report' && req.method === 'POST') {
+    if (u.pathname === '/api/ask/voice/report' && req.method === 'POST') {
       posted.reports = (posted.reports || []).concat([JSON.parse(req.postData)]);
       return req.respond({ status: 204, contentType: 'text/plain', body: '' });
     }
-    if (u.pathname === '/ask/voice' && req.method === 'POST') {
+    if (u.pathname === '/api/ask/voice' && req.method === 'POST') {
       const b = JSON.parse(req.postData); posted.kept = (posted.kept || []).concat([b]);
       account = { ...account, voice: b.voice };
       return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...VOICES, account }) });

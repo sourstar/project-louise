@@ -1,0 +1,865 @@
+/** What Help says, a panel a section. Prose: change it here, as any text. */
+import type { ReactNode } from 'react';
+import { PAGES } from '../paths';
+
+export const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
+  { id: 'overview', title: "What this is", body: <>
+    <p className="note lead"><b>In short:</b> your node turns document collections into something you can search and ask questions about — and
+      exchanges the expensive part (embeddings) with other nodes, checking everything it receives.</p>
+    <div style={{ overflowX: 'auto' }}>
+      <pre className="cli arch">{`
+     corpus sources                              other peers
+ (Gutenberg, NCBI, dumps…)                  ┌────────┐ ┌────────┐
+          │                                 │ peer B │ │ peer C │
+          │ fetch (profiles,                └───┬────┘ └───┬────┘
+          │  licenses, mirrors)                 │          │
+          ▼                             signed vector bundles ·
+┌── THIS NODE ─────────────────────┐    corpus torrents · genesis
+│                                  │        archives
+│  worker: discover → rdf → fts    │◄───────────┴──────────►
+│              → embed             │
+│     │                  │         │   travels: corpus bytes,
+│     ▼                  ▼         │   vectors, (planned) signed
+│  SQLite manifest    LanceDB      │   corpus enumeration —
+│  (state, FTS)       (vectors)    │   verified, never trusted.
+│     ▲                  ▲         │   stays local: state, FTS
+│     │                  │         │   index — recomputed here
+│     └──── web UI ──────┘         │
+│  Ask · Library · Network · System │
+│                                  │
+│  models over HTTP only:          │
+│  encoders (embed-gpu-*/cpu-*),   │
+│  LLM for answers                 │
+└──────────────▲───────────────────┘
+               │
+          you (browser)`}</pre>
+    </div>
+    <p className="note">louise-rag is a peer-to-peer RAG platform: each node ingests document collections (Project Gutenberg, PubMed, …), indexes them
+      lexically (tantivy FTS) and densely (embeddings in LanceDB), and answers questions over them with a local LLM. Nodes can exchange <i>signed vector
+      bundles</i> so one node's GPU-hours serve many — with cryptographic verification instead of trust. Two processes run per node: the
+      {' '}<b>web</b> process (this UI, the JSON API, the OpenAI-compatible endpoint) and the <b>worker</b> (ingestion pipeline). Both operate on the same
+      SQLite manifest and Lance vector store; state never travels, vectors do.</p>
+  </> },
+  { id: 'models', title: "Models and their terms", body: <>
+    <p className="note lead"><b>In short:</b> the models this node runs for you are open models; what their licences ask of it is said here.</p>
+    <p><b>Built with Llama.</b> The reranker that orders the results of most collections is NVIDIA's <i>llama-nemotron-rerank-1b-v2</i>, fine-tuned
+      from Meta's Llama 3.2 1B. Its use is governed by the <a href="https://openmdw.ai/license/1-1/" rel="noopener">OpenMDW License Agreement 1.1</a>,
+      with the <a href="https://www.llama.com/llama3_2/license/" rel="noopener">Llama 3.2 Community License Agreement</a>. Llama 3.2 is licensed under
+      the Llama 3.2 Community License, Copyright © Meta Platforms, Inc. All Rights Reserved.</p>
+  </> },
+  { id: 'users', title: "Users and tokens", body: <>
+    <p>The operator gives each person or program a token with <code>louise user add {'<'}name{'>'}</code> (<code>--role user|admin</code>,
+      {' '}<code>--expires never|90d|2027-03-31</code>). A <b>user</b> sees Ask, the reader, Connect and Help, and may use <code>/v1</code> and MCP; an
+      {' '}<b>admin</b> sees everything. The token is shown once: a lost one is replaced with <code>louise user reissue {'<'}name{'>'}</code>, which stops
+      the old one at once; <code>revoke</code> stops it and keeps the entry, <code>remove</code> deletes it, <code>role</code> and
+      {' '}<code>expire</code> change it, <code>list</code> shows everyone without their tokens.</p>
+    <p>While no user exists, Ask is open to anyone on the network, as before. After that, a browser logs in once at <a href={PAGES + '/login'}>{PAGES}/login</a>, and a
+      program sends <code>Authorization: Bearer {'<'}token{'>'}</code>. <a href={PAGES + '/connect'}>Connect</a> shows how, filled in for you.</p>
+  </> },
+  { id: 'pages', title: "The pages", body: <>
+    <table className="stack">
+      <tbody>
+        <tr className="head-row">
+          <th>page</th>
+          <th>access</th>
+          <th>what it does</th>
+        </tr>
+        <tr>
+          <td data-label="page"><b>Ask</b></td>
+          <td data-label="access">LAN-open until the first user exists, then a token (read-only)</td>
+          <td data-label="what it does">Search and question-answering across every collection in scope. Hybrid retrieval (FTS + dense + RRF fusion),
+            with per-passage provenance badges: <b>local ✓</b> (computed here), <b>imported ◌</b> (from a bundle, unverified), <b>verified
+            ✓</b> (spot-checked against the local model), <b>⚠ failed</b> (verification failed). A search covers the <b>main languages</b> the
+            collections hold — those with an index of their own; the question is translated into each — and <b>all languages</b> (tick it, or write
+            {' '}<code>lang:all</code>) adds every other one they hold. The question can also limit it: "… only texts in German", "… solo fonti in francese",
+            or <code>lang:de</code> (<code>lang:de,fr</code> for several). A limit is shown as an <b>only: de</b> badge above the hits. <b>Show results
+            in …</b> is the language of the answer and of every entry returned, translated IN FULL — its title, headings and whole text; changing it
+            translates the page as it stands, each entry appearing as it is done (authors, ids and this interface stay as they are; the original text
+            stays in the provenance drawer; a small "translated from" badge says what happened; <b>more</b> opens an entry clamped to a few lines).
+            {' '}<b>results</b> is how many hits a search returns after reranking (10 by default) and <b>reranked from</b> how many candidates of each
+            collection's list the reranker orders first (50 by default); both at most 100, remembered in this browser, and the answer is written from
+            the same list — from as many of its first passages as fit the model. Clicking a hit's title, its snippet, or a <b>[n]</b> citation in the
+            answer opens the <b>reader</b>: the whole document from the index stores with the matched passage highlighted, a reference line, a link to
+            the source, and "open in its own tab" for a separate window. In another language the reader is translated as you read: what is on screen
+            first, then as much text again below and above it, then more in the direction you scroll. A whole book is never sent, only the part around
+            what you read. Hover a passage for its original; the page in its own tab stays in the original.</td>
+        </tr>
+        <tr>
+          <td data-label="page"><b>Library</b></td>
+          <td data-label="access">admin</td>
+          <td data-label="what it does">Per-collection ingestion progress (fetched / parsed / indexed / embedded), worker pause-resume, corpus
+            rescans, stage resets, profile growth, adding collections.</td>
+        </tr>
+        <tr>
+          <td data-label="page"><b>Network</b></td>
+          <td data-label="access">admin</td>
+          <td data-label="what it does">Live bandwidth per transfer class and the temporary "boost bandwidth tonight" override (a runtime verb with an
+            expiry — it is never written into config).</td>
+        </tr>
+        <tr>
+          <td data-label="page"><b>System</b></td>
+          <td data-label="access">admin</td>
+          <td data-label="what it does">Effective configuration by tier, boot-validation report (embedding space pin), model-endpoint health, and the
+            live event log.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p className="note">Admin pages need the node's admin token (set at install — preferably as a file named by <b>ADMIN_TOKEN_FILE</b>, a path; the
+      {' '}<b>ADMIN_TOKEN</b> env value still works). Enter it once at <a href={PAGES + '/login'}>{PAGES}/login</a> — a 30-day cookie keeps the browser session
+      authenticated. If the token is unset, admin areas are locked entirely (fail-closed); Ask keeps working regardless. Navigating to an admin page
+      without a session simply brings you to the login form and returns you afterwards.</p>
+  </> },
+  { id: 'pipeline', title: "Reading the screens", body: <>
+    <p className="note">The pages show numbers and state; the explanations live here. If a reading is not obvious, it is described below rather than
+      in a tooltip.</p>
+    <h3 style={{ marginTop: '14px' }}>Node modes</h3>
+    <table className="stack pairs">
+      <tbody>
+        <tr className="head-row">
+          <th>mode</th>
+          <th>what runs</th>
+        </tr>
+        <tr>
+          <td><b>run everything</b></td>
+          <td>every stage.</td>
+        </tr>
+        <tr>
+          <td><b>download/seeding only</b></td>
+          <td>acquisition and discovery carry on and the node keeps serving peers; the CPU-heavy stages (parse, index, embed) stand down. The two
+            halves cost very differently — moving bytes is nearly free, while rdf/fts/embed run every core hot.</td>
+        </tr>
+        <tr>
+          <td><b>seeding only</b></td>
+          <td>also stops downloads and discovery: the node serves only what it already holds (web UI, torrent seeding).</td>
+        </tr>
+        <tr>
+          <td><b>pause</b></td>
+          <td>stops everything.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p className="note">One node-wide setting, not per-collection: per-collection embed modes are untouched by all of these, so returning to <b>run
+      everything</b> restores exactly what each collection was doing. <b>Rescan all collections</b> is greyed out in pause and seeding-only because the
+      worker returns at the pause gate before it services discovery requests — a rescan would sit queued until the node runs.</p>
+    <h3 style={{ marginTop: '14px' }}>A collection's counters</h3>
+    <ul>
+      <li><b>Counts are cached for two minutes</b> and refreshed in the background. Each is a full scan of that collection's
+        {' '}<code>documents</code> table — about 12 s on pubmed's 24M rows — so computing them per page load made the page a 20-second wait. A backfill
+        moves over days; a two-minute-old count does not mislead.</li>
+      <li><b>counting</b> means the first counter scan since a restart is still running (~25 s on the largest manifests). The bars read 0 until it
+        lands.</li>
+      <li><b>The (…) beside a stage</b> is how long the rest will take, from the rate measured over the last few minutes. It is the proof a stage is
+        moving when the bar barely shows it. <b>Hover it</b> — the tooltip always says where the figure came from, or why there isn't one.</li>
+      <li><b>(-)</b> means work remains and there is no rate worth quoting yet. Three things it can be, and the tooltip says which: <i>no rate
+        yet</i> (nothing measured since this collection last changed), <i>one window so far</i> (measured once, waiting for a second before showing a
+        number that might be revised tenfold), or <i>no progress in the last 30 minutes</i>. It is never an error.</li>
+      <li><b>Nothing at all beside a stage</b> means there is nothing left for it to do — either it is finished, or the only documents left are
+        {' '}<b>blocked</b> and waiting for you.</li>
+      <li><b>waiting for the index</b> on the parsed row is not a stall: parsing has run ahead, the worker gives the thread to indexing while a full
+        batch is ready, and parsing resumes when indexing catches up. The tooltip says how far ahead it is.</li>
+      <li><b>An estimate takes a few minutes to appear</b>, and the clock only runs while this page is open: the rate is sampled when the Library is
+        rendered, so two views at least five minutes apart are needed before the first figure — and a restart, or anything that resets a counter, starts
+        that stage over.</li>
+      <li><b>blocked</b> counts documents that failed a stage or exhausted their retries. No stage picks them up again — which is why the bars stop
+        short — until <b>clear errors &amp; retry</b>.</li>
+      <li><b>not indexable</b> is a corpus fact, not a failure: the source has no usable content for those documents (no text, or retracted upstream).
+        Retrying cannot change it, and the next scan re-applies it, so they are counted separately.</li>
+      <li><b>embedding paused</b> means the backend gate stopped this collection's encoder writes; the reason beside it names the mismatch. See
+        {' '}<i>Embedding safety</i> below.</li>
+      <li><b>Label colour</b> throughout: green = complete, turquoise = running or in the scheduling pool, orange = on-demand only, grey = off or
+        paused.</li>
+    </ul>
+    <h3 style={{ marginTop: '14px' }}>Pre-embedded archives</h3>
+    <ul>
+      <li>The vector archive is its own download, separate from the corpus and behind it — without the corpus the vectors are useless. Each file
+        applies as soon as it lands for the documents already indexed, is revisited as more clear indexing, and is deleted once nothing in its range
+        still waits.</li>
+      <li><b>REJECTED</b> means the archive was not produced by this collection's encoder. Correct the <code>[embed]</code> recipe, then <code>genesis
+        retry {'<'}collection{'>'}</code> puts it back in line.</li>
+      <li>Individual files can fail the same-function check while the rest imports normally; those id ranges simply fall to the local encoder.</li>
+      <li>A collection with <b>acquisition off</b> does not fetch its vector archive either — the archive follows the same acquisition switch and the
+        same licence gate as the corpus.</li>
+      <li><b>pre-embedded (dense)</b> is counted over the archive's declared id range (MedCPT: PMIDs 0–36,999,999): in-scope documents inside it that
+        {' '}<i>hold</i> vectors, over every in-scope document inside it. It counts vectors held, not the import ledger. The ledger counts, per archive file,
+        the documents that file has delivered, each once; it does not drop one the local encoder later re-embeds, and rows counted before 2026-09-14
+        lost the flushes of any pass cut short — <code>louise genesis recount</code> recomputes them from the documents' provenance. Under <code>embed =
+        "all"</code> some of the vectors held can be the local encoder's — nothing records per document which. A gap inside the range is named on the
+        card, split into documents still being indexed and documents past indexing; for the latter, <code>louise health</code> says whether the archive
+        is still serving them. Documents outside the range — past its end, and any in a gap between its files or with an id that is not a number — get
+        nothing from the archive: only the local encoder can embed them, so under <code>off</code> they wait. An archive that declares no coverage shows
+        the ledger's count. A document the archive turns out not to hold (no abstract, a chunk-shape mismatch) is released to the local encoder once its
+        archive file is complete.</li>
+    </ul>
+    <h3 style={{ marginTop: '14px' }}>Ask, and the reader</h3>
+    <ul>
+      <li><b>Pinned facts are not search results.</b> Entity lookups appear as their own blocks above the ranked hits: they are never ranked, never
+        fused with passages, and carry no <b>[n]</b> citation.</li>
+      <li><b>Annotations consulted</b> is the second chip row: one chip per annotations collection held here (02 §2.10), named with the collection it
+        annotates. On, its work claims group a work's editions into one hit ("also in:") and its claims appear beside each hit ("also:"); off, the
+        search runs as if the node did not hold it. An annotations collection is never a search leg of its own. Both chip rows are remembered in this
+        browser between searches: a collection turned off stays off until turned on again, a new one starts on.</li>
+      <li><b>Show results in …</b> translates with the node's own local model, not an external service: the translation model (MADLAD-400,
+        {' '}<code>TRANSLATE_URL</code>) where the node has one — about a second for a question into every main language, six for a whole entry — else the
+        chat model, which takes minutes for a page. Titles and headings come first, then the answer, then the entries by rank.</li>
+      <li><b>A language limit is read from the question by the same model</b> and taken only when the words it names are really in the question and
+        are not the whole of it — so "German history of whaling" is a topic, never a limit. When a limit you wrote was not taken, write
+        {' '}<code>lang:de</code>, which is never guessed.</li>
+      <li><b>No hits</b> usually means the lexical index has not been built for the languages currently in scope — check the collection's <i>indexed
+        (lexical)</i> stage and the scope languages before suspecting the query.</li>
+      <li><b>The microphone and the speaker</b> are there when this node has speech models: tap the microphone beside the question, speak, and tap
+        again (or just stop talking) — what you said is written into the box, and you ask when you are ready. The speaker beside <i>Answer</i> reads the
+        answer aloud, sentence by sentence, without its [n], starting as soon as its first sentence is written; tap it again to stop. A question you
+        spoke has its answer read by itself; a typed one waits for the speaker. The browser opens a microphone only for a page reached over https, or at
+        localhost on the node itself. The models are the node's (<code>louise node speech show</code>).</li>
+      <li><b>The reader shows a header and nothing else</b> when a document has not passed the fts stage: it renders only what the index stores hold.
+        It never falls back to the raw corpus file, because opening one container to reach a single document costs ~15 s on a PubMed
+        {' '}<code>xml.gz</code>.</li>
+    </ul>
+    <h3 style={{ marginTop: '14px' }}>Network</h3>
+    <ul>
+      <li><b>Traffic: both processes</b> means the worker is publishing bandwidth samples. <b>web process only — worker silent</b> means no worker
+        sample arrived within the maximum sample age: the worker is stopped, paused before its first loop, or cannot write the control table.</li>
+      <li>A bandwidth override <b>expires on its own</b> and is never written to <code>platform.toml</code>.</li>
+      <li><b>The collection magnet</b> is the only thing a peer needs to take a whole collection — the member torrents hang off it.</li>
+      <li>Panels marked <b>not yet available</b> are placeholders until the transfer manager and the bundle format plus coordinator land. They show
+        nothing rather than fabricated data.</li>
+    </ul>
+    <h3 style={{ marginTop: '14px' }}>System</h3>
+    <p className="note">An endpoint that pings <b>unreachable</b> does not break search: dense retrieval degrades gracefully and lexical search is
+      unaffected. The health table is a liveness indicator only — no pipeline decision consults it.</p>
+    <p className="note"><b>The GPU panel.</b> The bar says <i>whose</i> the card's memory is: <span className="swatch louise"></span>Louise's models,
+      {' '}<span className="swatch others"></span>LocalAI's other models, <span className="swatch unattributed"></span>what is outside LocalAI's models
+      (other processes, the driver's own buffers); the rest is free. Without LocalAI's figures it says what the processes shown hold and what the driver
+      counts and no process shown holds. A card that shows <b>pushed off the card</b>, with the models named, has had most of their buffers moved to
+      host RAM: the card was overcommitted and the driver moved them out, silently.</p>
+    <h2>Ingestion pipeline</h2>
+    <p className="note lead"><b>In short:</b> every document climbs four steps — found, described, searchable, embedded — and any step can be safely
+      interrupted and re-run.</p>
+    <p className="note">Per document, in order: <b>discover</b> (corpus scan; also at startup and every DISCOVER_INTERVAL_MIN) → <b>rdf</b> (metadata)
+      → <b>fts</b> (chunking, lexical index, entity tagging) → <b>embed</b> (dense vectors, when the embed mode says so). Every write is
+      delete-then-insert keyed on the document uid, so any stage can be interrupted and re-run safely; a worker stop (SIGTERM) finishes the current
+      document, commits, and exits cleanly. Each stage carries a version (CHUNK_VERSION, FTS_VERSION, ENTITY_VERSION, EMBED_VERSION); bumping one
+      re-processes exactly the documents behind it — never silently.</p>
+  </> },
+  { id: 'scope', title: "Scope & embed modes", body: <>
+    <p className="note lead"><b>In short:</b> scope decides <i>which</i> documents are in play; embed mode decides how much encoder time they get.</p>
+    <p className="note">The scope (languages, explicit ids, caps) decides which documents are in play. The <b>embed mode</b> decides encoder spending:
+      {' '}<b>off</b> — never embed; <b>on-demand</b> — embed only what queries actually touch (a priority queue fed by search misses; stored as
+      {' '}<code>"lazy"</code> in the TOML and API, kept for compatibility); <b>all</b> ("all local") — background-backfill everything in scope, whoever
+      leads a part, its duplicates becoming checks; <b>all p2p</b> (stored as <code>"p2p"</code>) — embed only the parts rendezvous gives this node
+      among the live peers (04 §4.5) and <i>publish as it goes</i>: the worker's <b>publisher</b> bundles and announces each part as its vectors
+      complete, every five minutes, for every <i>shared</i> collection whatever its mode — so all p2p needs sharing on, and the Library asks before
+      writing either. The priority queue always outranks the backfill, so a user-requested document embeds first. Set the mode via the collection's
+      drop-down (written to its file) or <code>POST /api/scope</code> (see <a href="#api">HTTP API</a>).</p>
+    <h2 style={{ marginTop: '14px' }}>What the mode actually controls</h2>
+    <p className="note">The knob touches <b>one thing only: local encoder spending on dense vectors</b>. Fetching, parsing and indexing never depend
+      on it — they follow the node-wide worker state. Archive import (pre-embedded data) never depends on it either — it runs whenever the worker
+      runs.</p>
+    <div style={{ overflowX: 'auto' }}>
+      <table className="stack">
+        <tbody>
+          <tr className="head-row">
+            <th>operation</th>
+            <th>off</th>
+            <th>on-demand / fix on demand</th>
+            <th>all / fix</th>
+          </tr>
+          <tr>
+            <td data-label="operation"><b>fetched</b> (acquisition)</td>
+            <td colSpan={3} data-label="off">runs regardless — governed only by the node-wide worker state (<i>run everything</i> and <i>download
+              only</i> fetch; <i>pause</i> stops it)</td>
+          </tr>
+          <tr>
+            <td data-label="operation"><b>parsed (rdf)</b></td>
+            <td colSpan={3} data-label="off">runs regardless under <i>run everything</i>; stands down under <i>download only</i> and <i>pause</i></td>
+          </tr>
+          <tr>
+            <td data-label="operation"><b>indexed (lexical)</b></td>
+            <td colSpan={3} data-label="off">same as parsed — never gated by the embed mode</td>
+          </tr>
+          <tr>
+            <td data-label="operation"><b>embedded (dense)</b> — no archive</td>
+            <td data-label="off">never embeds; documents stay without vectors</td>
+            <td data-label="on-demand / fix on demand">embeds only documents queries actually touch (the priority queue); no background work</td>
+            <td data-label="all / fix">background-backfills everything in scope, queue first</td>
+          </tr>
+          <tr>
+            <td data-label="operation"><b>embedded (dense)</b> — pre-embedded archive declared</td>
+            <td data-label="off">the archive imports anyway (it is free); what it cannot cover stays without vectors (and post-quarantine re-embeds
+              never run)</td>
+            <td data-label="on-demand / fix on demand">the archive imports anyway; the encoder embeds only what a query touches</td>
+            <td data-label="all / fix">the archive imports anyway and goes first; the encoder background-embeds only the documents the archive
+              {' '}<i>cannot</i> cover — outside its declared id ranges, or left uncovered once an archive file is complete</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p className="note">The Library's embed-mode control is <b>persistent</b>: it writes <code>embed_mode = "off" | "lazy" | "all"</code> into
+      {' '}<code>collections/{'<'}name{'>'}.toml</code> (Tier-2 desired state, the same way collection-create and the license ack write it) and applies
+      immediately — it survives restarts. A runtime-only override is still possible via <code>POST /api/scope</code>; that one lasts until the worker
+      next applies the TOML. A collection whose TOML is silent defaults to <b>on-demand</b> (stored value <code>lazy</code>). A collection with a
+      pre-embedded archive has the <b>same knob with the same three values</b> — one knob, not two. The archive imports in every mode (it costs no
+      encoder time and always goes first); the mode says what the <i>local encoder</i> does with the rest. Under <b>all</b> it embeds only what the
+      archive cannot cover: documents outside the archive's declared id ranges (PubMed articles newer than the MedCPT snapshot, ~3M of 40M) and, once an
+      archive file is complete, the few inside its range the archive did not hold (no abstract, a chunk-shape mismatch). Until that file is complete
+      those wait for it — never a duplicate, never a wrong import. <b>off</b> leaves the uncovered documents without dense vectors — and note that after
+      a quarantine, <b>off</b> also means the affected documents are never re-embedded.</p>
+    <p className="note">Node-wide, the Library page offers three modes. <b>run everything</b> is the normal state. <b>download only</b> keeps
+      acquisition and discovery going while parse, index and embed stand down — the two halves cost very differently, and this is the switch for when
+      the node's heat or CPU matters more than its progress. Per-collection embed modes are left untouched, so switching back restores exactly what each
+      collection was doing. <b>pause</b> stops everything, including starting new fetches.</p>
+    <p className="note">Each Library card names <b>which processor</b> that spending lands on — <span className="badge lapis">GPU</span> for a
+      collection served by the shared GPU encoder (one collection at a time, serial by design) and <span className="badge brass">CPU</span> for one
+      served by a CPU encoder container, which runs beside the GPU without competing for it. Declare it explicitly with <code>device =
+      "gpu"|"cpu"</code> in the collection's <code>[embed]</code> block; otherwise it is inferred from <code>concurrency</code>. The device is
+      descriptive only and never part of the embedding space — the same model on a different device computes the same function.</p>
+    <p className="note">Each card also names its <b>embedder</b> — <span className="badge lapis">embedder: qwen3-embedding-4b · Q4_K_M</span> — the
+      model the collection's encoder is served as, resolved as the worker resolves it, without the model server's <code>vega-</code> prefix; the
+      weights' quantization follows where the collection's Codex states it. The tooltip gives the full served name. A collection with no encoder shows
+      none. On every page the longer explanations wait behind a closed line (<i>Details</i>, <i>What this means</i>, <i>Command line</i> …): a tap opens
+      it.</p>
+    <p className="note">Under <b>all</b>, the card reports the <i>dense backfill</i> still awaiting the encoder rather than the on-demand queue, which
+      is empty by definition in that mode: backfill selects straight from the manifest and never touches the queue.</p>
+  </> },
+  { id: 'safety', title: "Embedding safety", body: <>
+    <p className="note lead"><b>In short:</b> two vectors are only comparable when the exact same machinery produced them — everything in this section
+      defends that one rule.</p>
+    <p className="note">Vectors are only comparable inside one <b>embedding space</b>: same model weights, dtype, normalization, pooling, chunking and
+      cleaning versions. The space is pinned per collection at first boot and checked on every boot — a confirmed mismatch <b>refuses to boot</b> rather
+      than silently mixing spaces.</p>
+    <p className="note">Because an HTTP embedding endpoint can change behind a stable name, the worker additionally runs a <b>behavioral backend
+      gate</b>: on first use it embeds fixed probe texts and records the vectors; before writing any new vectors it re-embeds the probes and requires
+      cosine ≥ 0.995 against that baseline. If the endpoint stops reproducing itself (model swap, build change, pooling change), embedding pauses —
+      documents are never marked errored, search and lexical indexing continue — until an operator fixes the endpoint or accepts the new backend by
+      removing its baseline file, which the next check records afresh (which implies re-embedding).</p>
+    <p className="note"><b>EMBED_BATCH=1 is load-bearing.</b> llama-server corrupts long sequences when a single embeddings request carries multiple
+      texts (verified live 2026-08-17: batch-of-8 → cosine 0.32 against the same text embedded alone), and its prompt cache can replay corrupted results
+      afterwards. Parallel <i>single-text</i> requests are verified safe — use EMBED_CONCURRENCY for throughput, never EMBED_BATCH. Also pin the
+      embedding server's image by digest: a moving tag is how a backend changes identity silently.</p>
+  </> },
+  { id: 'bundles', title: "Bundles & the P2P plane", body: <>
+    <p className="note lead"><b>In short:</b> nodes share finished embeddings so one GPU serves many — and every import is checked, never trusted.</p>
+    <p className="note">A <b>bundle</b> is a signed, portable set of vectors: header + Parquet vectors + per-document possession hashes,
+      Ed25519-signed by the producing node's key. Importing one lets a document reach <i>embedded</i> without local GPU work. Every import passes
+      admission checks regardless of who signed it (structure, isotropy, chunk-overlap invariant, sample re-embedding, degenerate-vector detection),
+      producer keys denied or burned on the trust list (<code>louise hold key trust</code>) are refused, and imported chunks can be verified on use —
+      each verification is permanent per chunk. The verification ladder (T0 structural → T3 spot recompute against the local model) records evidence for
+      every decision, and <code>louise hold vectors check</code> re-checks a sample of what is held.</p>
+    <h2 style={{ marginTop: '14px' }}>What travels, what stays local</h2>
+    <p className="note">The dividing rule: a peer shares what is <b>expensive to make and cheap to verify</b>, and recomputes what is the reverse.</p>
+    <table className="stack">
+      <tbody>
+        <tr className="head-row">
+          <th>artifact</th>
+          <th>travels?</th>
+          <th>why</th>
+        </tr>
+        <tr>
+          <td data-label="artifact"><b>corpus bytes</b></td>
+          <td data-label="travels?">yes (torrents, mirrors)</td>
+          <td data-label="why">expensive to move from origin, trivially verified by hash.</td>
+        </tr>
+        <tr>
+          <td data-label="artifact"><b>vectors</b></td>
+          <td data-label="travels?">yes (signed bundles, genesis archives)</td>
+          <td data-label="why">the GPU-hours are the whole cost; verifiable by sampled re-embedding against the local encoder.</td>
+        </tr>
+        <tr>
+          <td data-label="artifact"><b>corpus enumeration</b> (which documents exist in a snapshot)</td>
+          <td data-label="travels?">designed, not built</td>
+          <td data-label="why">discovery over millions of files is slow and every peer repeats it identically — a signed listing in the snapshot
+            manifest would let a peer skip it and still verify what lands. The plan is recorded; no wire format exists yet.</td>
+        </tr>
+        <tr>
+          <td data-label="artifact"><b>FTS index</b></td>
+          <td data-label="travels?">no — deliberately</td>
+          <td data-label="why">cheap to recompute locally (~1 ms/doc), <i>expensive</i> to verify received (the only check is rebuilding it, which
+            costs the recompute anyway), and coupled to local versions and config — a shared index would import another node's chunking decisions
+            unverifiably.</td>
+        </tr>
+        <tr>
+          <td data-label="artifact"><b>SQLite state</b> (manifest, progress, settings)</td>
+          <td data-label="travels?">never</td>
+          <td data-label="why">it describes <i>this node's</i> pipeline position and choices; on any other node it is meaningless or wrong.</td>
+        </tr>
+        <tr>
+          <td data-label="artifact"><b>extra formats</b> (e.g. epubs)</td>
+          <td data-label="travels?">never</td>
+          <td data-label="why">local convenience only — peers exchange the data that fulfils Louise's purpose (see Acquisition → Extra formats).</td>
+        </tr>
+      </tbody>
+    </table>
+  </> },
+  { id: 'genesis', title: "Reusing published embeddings (genesis import)", body: <>
+    <p className="note lead"><b>In short:</b> when someone already paid the GPU-hours for a corpus, this node reuses their vectors — after checking
+      they came from the same encoder.</p>
+    <p className="note">If someone already paid the GPU-hours for a corpus, this node reuses that work instead of re-embedding: NCBI publishes MedCPT
+      vectors for essentially all of PubMed (public domain), and any third party can publish a compatible dataset. The import is <b>admission, not
+      trust</b>: only documents this node actually holds receive vectors; every vector is converted (f32→f16, L2-normalized) on the way in; and a sample
+      is re-encoded through the collection's own <code>[embed]</code> endpoint — if the archive was not produced by the <i>same function</i>, the shard
+      is refused whole, however well-formed. Provenance is ledgered per shard, imports resume mid-archive, and the worker gap-fills whatever the archive
+      lacks (newer documents) through the same endpoint, so the space stays coherent forever.</p>
+    <p className="note"><b>Default-on.</b> A collection whose TOML declares <code>genesis_archive = "medcpt-pubmed"</code> (written automatically by
+      the create dialog when the plugin has a known archive; delete the line to opt out) is drained by the worker on its own — one shard per round,
+      before any local GPU embedding — and the Library card shows the coverage over the archive's declared id range, and how many documents lie past it.
+      An archive is split by its producer into numbered <b>archive files</b> ("shards": NCBI publishes MedCPT's vectors as 37 files of ~3 GB; the
+      pre-embedded Wikipedia corpus IS its 1,447 parquet files). A <i>remote</i> archive is a <b>second download stream of the collection</b>, beside
+      the corpus fetch and behind it on the link (the corpus wins: without it the vectors are useless — that is the <i>archive</i> class of the
+      bandwidth budget). Files land a few at a time (a bounded cache on disk, <code>GENESIS_CACHE_BYTES</code>, and a disk preflight), and each one
+      {' '}<b>applies as soon as it lands</b> for the documents already indexed, is revisited as more of them clear indexing (a revisit that finds nothing
+      backs off, per file), and is deleted once nothing in its id range still waits. MedCPT's files are exact PMID ranges (file <i>i</i> = PMIDs
+      {' '}<i>i</i>·10⁶ …), so the worker knows from the id alone which documents the archive can cover — the local encoder never spends a GPU-hour on one. A
+      {' '}<i>local</i> archive is read file by file as its documents pass indexing. The CLI does the same thing on demand:</p>
+    <p className="note"><b>Why some pre-embedded data is combined with a collection and some stands alone.</b> The rule follows what the data
+      {' '}<i>is</i>. Pre-embedded data that is a <b>corpus in its own right</b> — text and vectors together, like the wikivec parquet files — stands alone
+      as its own collection, with its own documents, ids and embedding space. Pre-embedded data that is <b>vectors <i>for</i> another collection's
+      documents</b> — MedCPT for pubmed: same document ids, no text of its own, computed in the very space the collection is pinned to — must live
+      {' '}<i>inside</i> that collection, shown as the light-green sub-box on its Library card. Split out, it would be a "collection" owning vectors but no
+      documents: it could not search lexically, could not verify possession (hashes bind to document bytes it would not have), and retrieval would
+      double-count the same documents across two fused legs. So: corpus-with-vectors → own card; vectors-for-your-documents → sub-box.</p>
+    <pre className="cli">{`# NCBI MedCPT vectors into the pubmed collection (resumable):
+louise hold vectors import pubmed --archive medcpt-pubmed
+
+louise hold vectors show <collection>     # coverage, producers`}</pre>
+    <p className="note">This cuts both ways: a collection filled from a genesis archive (or embedded locally) can be exported as a signed bundle from
+      its Library card — publishing embeddings other nodes (and other projects) can verify and reuse is exactly how a platform earns visibility.
+      MedCPT's encoders run under LocalAI like every other model, behind VeGa (<code>deploy/localai/backends/louise-medcpt-*</code>).</p>
+  </> },
+  { id: 'packs', title: "Packs — the distribution format", body: <>
+    <p className="note lead"><b>In short:</b> a pack is a corpus repackaged into exactly what the platform searches — parsed text, sliced by language
+      or year, shard by shard — with a signed manifest, so any node can take the part it wants, check it against the origin, and run it with no origin
+      files and no parser. The design is <code>docs/pack-format.md</code>.</p>
+    <p className="note"><b>What is in one.</b> A directory: <code>manifest.json</code> (what the collection is: id, snapshot, slicing scheme, chunker
+      layers, license, every shard with its hash — signed with the node key), <code>validation.json</code> (which checks to run),
+      {' '}<code>TERMS.txt</code> (the license terms, byte-exact), and <code>records/{'<'}slice{'>'}/NNNNN.jsonl.zst</code> — the corpus as JSON Lines, one
+      record per line, in independent zstd frames of 1,000 records with an index at the end. <code>zstd -d shard.jsonl.zst | less</code> prints the
+      records: nothing in a pack needs our tools to be read. A <b>slice</b> is the human-facing part (Gutenberg <code>lang=it</code>, PubMed
+      {' '}<code>year=1975-1979</code>, Wikipedia <code>lang=de/pages=2M</code>); a <b>shard</b> is the transfer unit inside it (~50 books, 30,000 abstracts,
+      2,000 articles), closed once written. Vectors and the text index are planned as separate members; today a node builds both itself from the
+      records.</p>
+    <p className="note"><b>A pack is a closed snapshot.</b> The procedure: the origin collection finishes fetching, parsing and indexing up to a
+      cutoff date; the pack is built from it with <code>louise hold records build {'<'}collection{'>'} --snapshot ID</code> — records that existed at
+      the origin on that date and nothing later (Gutenberg by release date, PubMed by <i>DateRevised</i>, Wikipedia by the dump's date; the rule is
+      recorded in the manifest, and a resume under another cutoff is refused). Later content is an <i>update</i>: derived from the previous manifest and
+      the origin by fixed rules, so two honest updaters produce the same bytes and there is nothing to reconcile (not built yet; see the design,
+      §6.1).</p>
+    <p className="note"><b>Building one.</b> From an existing collection: <code>hold records build</code> above (two passes over the collection's
+      manifest — plan the slices, then write shards — resumable, state in <code>DIR/.build/</code>, logs one line per 30 s). Only useful data enters a
+      pack: parsed text and metadata, never epubs, XML markup or dump indexes.</p>
+    <p className="note"><b>The license is the origin's:</b> a yellow-class pack carries the origin's terms text byte-exact, so the same
+      acknowledgement (same sha256) covers corpus, pre-embeddings and pack.</p>
+    <p className="note"><b>Checking one.</b> <code>louise hold check {'<'}collection{'>'} [--checks roots,records,chunks,license,signature] [--sample
+      0.05]</code> runs the pack's validation plan with platform code — every shard's bytes against the manifest's hashes, every record's content hash
+      against its own text, re-chunking against the declared counts, the terms text byte-for-byte, the signature. Nothing shipped in a pack is ever
+      executed. <code>louise hold collection show</code>, <code>louise hold records show {'<'}collection{'>'} {'<'}uid{'>'}</code> (one record and its
+      chunks as JSON) and <code>louise hold records show {'<'}collection{'>'} --shard {'<'}slice{'>'}/{'<'}n{'>'}</code> (plain JSONL) are the
+      inspection tools.</p>
+    <p className="note"><b>Sharing one.</b> <code>louise share {'<'}collection{'>'}</code> serves the SHARD's members, one torrent per file — a peer
+      takes “PubMed before 1980” as the members of those slices (see <a href="#acquire">Fetching from peers</a>).</p>
+    <p className="note"><b>Chunker layers.</b> A collection normally has one chunker. Where a pre-embedded archive fixed the chunking of the documents
+      it covers and a better one is wanted for the rest (the "MedCPT case"), a collection may declare <b>layers</b> in its TOML — <code>[[layers]]
+      chunker = "verbatim" rule = "archive:{'<'}id{'>'}"</code> … then <code>[[layers]] chunker = "cdc"</code> (the last is the default) — every
+      document belongs to exactly one layer by that rule, all under one encoder. Declaring more than one layer changes the collection's space id (a new
+      collection, <code>louise hold collection derive</code>); one layer changes nothing.</p>
+    <p className="note"><b>The vector index.</b> Without one, every semantic query scans the whole vector table (13 s on 16 million rows, measured).
+      The worker builds a local IVF index on its own once a collection's table holds <code>VECTOR_INDEX_MIN_ROWS</code> (100,000) rows — off the GPU
+      loop, minutes to an hour on a large table, queries keep working meanwhile — and folds new rows in as they arrive. Search then probes a few buckets
+      and re-ranks against the stored vectors (<code>VECTOR_INDEX_NPROBES</code> / <code>VECTOR_INDEX_REFINE</code>); the default type is
+      {' '}<code>ivf_pq</code> (compact codes), <code>ivf_flat</code> keeps a full copy of the vectors for the best recall. <code>index vector status|build
+      {' '}{'<'}collection{'>'}</code> shows or forces it. The index is local, built over the vectors a node holds; the pack design's shared bucket index is
+      a later step.</p>
+    <p className="note"><b>Using every core.</b> Parsing and chunking documents is pure Python, and all collections' pipelines share one interpreter —
+      so the worker used one core however many it had. The <b>parse pool</b> (<code>PARSE_PROCESSES</code>, default cores−1) computes each batch's
+      fetch/parse/chunk, metadata and pack records in low-priority child processes while the worker keeps every writer (index, vectors, manifest).
+      Encoders, queries and the UI keep priority; set <code>PARSE_PROCESSES=1</code> for the serial in-process path on a small node.</p>
+  </> },
+  { id: 'plugins', title: "The plugins", body: <>
+    <p className="note lead"><b>In short:</b> a plugin knows one source — where its documents live, how to fetch them, and how to cut them into
+      chunks.</p>
+    <div style={{ overflowX: 'auto' }}>
+      <table className="stack">
+        <tbody>
+          <tr className="head-row">
+            <th>plugin</th>
+            <th>what it ingests</th>
+            <th>layout &amp; unit</th>
+            <th>license</th>
+            <th>notes</th>
+          </tr>
+          <tr>
+            <td data-label="plugin"><b>gutenberg</b></td>
+            <td data-label="what it ingests">Project Gutenberg books — the official <code>cache/epub</code> generated collection, fetched over rsync
+              from structure-verified mirrors (benchmarked, with failover).</td>
+            <td data-label="layout & unit">one directory per book (text + RDF metadata); one book = one document, chunked by chapters.</td>
+            <td data-label="license">green (public domain)</td>
+            <td data-label="notes">immutable; the catalogue grows, existing texts do not change. Offers <code>epub</code> as an extra format (local
+              only — see <i>Extra formats</i> under Acquisition).</td>
+          </tr>
+          <tr>
+            <td data-label="plugin"><b>pubmed</b></td>
+            <td data-label="what it ingests">PubMed baseline + update files from NCBI's FTP.</td>
+            <td data-label="layout & unit">compressed container archives (<code>.xml.gz</code>, ~30k records each) — one abstract = one document, one
+              chunk.</td>
+            <td data-label="license">yellow (publisher copyright on text; ack required)</td>
+            <td data-label="notes">revisions and DeleteCitation tombstones honored; md5 sidecars verified; a genesis archive (NCBI's MedCPT vectors)
+              applies once the corpus settles.</td>
+          </tr>
+          <tr>
+            <td data-label="plugin"><b>wikipedia</b></td>
+            <td data-label="what it ingests">Wikimedia's official multistream dumps, per wiki, optionally pinned to a dated snapshot.</td>
+            <td data-label="layout & unit">compressed containers (bz2 dump + index) — one article = one document, content-defined chunking (stable
+              under edits).</td>
+            <td data-label="license">yellow (CC BY-SA; ack required)</td>
+            <td data-label="notes">offers the <b>wikivec sub-plugin</b> at install (see below) — the offer is made once, at creation.</td>
+          </tr>
+          <tr>
+            <td data-label="plugin"><b>wikivec</b> <span className="badge">plugin id: embedded</span></td>
+            <td data-label="what it ingests">a published PRE-EMBEDDED corpus — today the Upstash Wikipedia 2024-06 / bge-m3 dataset: text and vectors
+              travel together.</td>
+            <td data-label="layout & unit">parquet shards; one article = one document; the producer's chunk boundaries are preserved verbatim (that is
+              what makes their vectors attach).</td>
+            <td data-label="license">yellow (content stays CC BY-SA; ack required)</td>
+            <td data-label="notes">vectors are imported (genesis), not computed — dense search at zero GPU cost; the embed-mode knob only gap-fills
+              what the archive cannot cover. The internal plugin id stays <code>embedded</code>: it is minted into every document uid and can never be
+              renamed.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </> },
+  { id: 'collections', title: "Adding a collection", body: <>
+    <p className="note lead"><b>In short:</b> a collection is a Codex plus one small file saying what this node holds of it — <code>hold collection
+      create</code> writes both.</p>
+    <p className="note"><b>1. The recipe — once, by an operator.</b> A TOML with every Codex field the plugin does not default: at least its
+      {' '}<code>[space]</code> and <code>[work]</code> blocks, or <code>--space-from</code> a collection already held for the space (06 §6.6). Saved as
+      {' '}<code>config/recipes/{'<'}plugin{'>'}.toml</code>, it is this node's recipe for that plugin.</p>
+    <p className="note"><b>2. Create it.</b> On the Library page, <i>Add a collection</i>: pick the source and give it a name — nothing else is asked.
+      The node uses its recipe for the source, finds on its model server the model whose stated run loads the recipe's encoder weights (a model's name
+      never decides), takes every slice and embeds on demand; where no model there runs the encoder, it says which to install and creates nothing. The
+      same from a shell, where every choice can be named:</p>
+    <pre className="cli">{`louise hold collection create <plugin> --recipe FILE --name <name> [--encoder URL --api A --embed-model M --query-model M] [--space-from <collection>]`}</pre>
+    <p className="note"><b>The annotations type</b> (02 §2.10) is in the same drop-down and takes no recipe: a name and the claims file (JSON Lines,
+      one claim per line). The node reads from the claims which held collections they are about, checks them against each one's newest snapshot, derives
+      the title and summary and credits the claims' contributor. <i>Check claims</i> runs the check and writes nothing; <i>Create</i> runs the same
+      check, refuses with the reason on a failing claim, and queues the create for the worker, which signs the first snapshot. Such a collection has no
+      space and no encoder: it is held, checked and shared like any other, and its card in the Library shows what it annotates and how many claims it
+      holds.</p>
+    <pre className="cli">{`louise hold collection create annotations --claims FILE --name <name> [--annotates <collection> --from-snapshot <id>] [--title T] [--summary S] [--annotator A] [--dry-run]`}</pre>
+    <p className="note">It embeds the calibration set with the encoder the recipe names, writes the Codex into the collection's SHARD, prints its id,
+      and writes the collection's file, <code>collections/{'<'}name{'>'}.toml</code> (07 §7.8) — the file existing is the collection being held:</p>
+    <pre className="cli">{`codex  = "sha256:…"            # the collection this name holds, for its life
+slices = []                    # "all" to fetch everything (the Library's create writes "all")
+kinds  = ["records", "vectors"]
+embed  = "off"                 # off | on-demand | all: what this node spends (the Library's: on-demand)
+share  = false
+# title = "…"                  # this node's own listing name, never published
+
+[encoder]                      # REQUIRED: where this node reaches the Codex's encoder
+url = "http://…"               # (+ query_url for a bi-encoder). There is no default:
+                               # a file that names none is refused (System page)
+embed_model = "…"              # REQUIRED: the model documents are embedded with
+query_model = "…"              # REQUIRED: the model questions are embedded with (the same
+                               # model named twice when one does both); on a model-container URL
+                               # (…/upstream/<model>) each must be the model it names
+
+[reranker]                     # optional: this node's reranker for this collection
+url = "http://…/v1/rerank"     # the full endpoint; else RERANK_URL, else none
+api = "jina"                   # jina ({query, documents}: llama.cpp) | tei ({query, texts})
+rerank_model = "…"             # REQUIRED with the block: the body's model`}</pre>
+    <p className="note">Each collection's results are reranked by its own reranker, then fused by rank (05 §5.6). A reranker that is down, refuses, or
+      exceeds <code>platform.toml</code>'s <code>[ask] latency_budget_ms</code> (8000 by default) leaves that collection's results in their fused order,
+      and the search says so (<code>reranked: false</code>).</p>
+    <p className="note">Nothing else goes in the file. The plugin, layers, space, archive and pinned dump are the Codex's, and the origin files live
+      at <code>{'<'}LOUISE_ROOT{'>'}/collections/{'<'}name{'>'}/origin/</code> — the bytes may sit on other storage, mounted there. Files written before
+      this shape still load; a rewrite keeps their older keys (<code>profile</code>, <code>corpus_dir</code>, …) only where they differ from what the
+      Codex and the tree say.</p>
+    <p className="note"><b>3. Acknowledge, then fill it.</b> A yellow- or red-class source is withheld from every use until <code>louise hold
+      collection ack {'<'}collection{'>'}</code> records the acknowledgement. Then set <code>slices = "all"</code> in the file: the worker re-reads it
+      between rounds and starts fetching, discovering and parsing — no restart. Origin files already on disk at the origin path are adopted, not fetched
+      again.</p>
+    <p className="note"><b>Managing it.</b> A collection card keeps its status, its embed mode and its share box in sight; what it explains is under
+      {' '}<i>Details</i> and its buttons under <i>Options</i>. The buttons that discard work — <i>clear errors &amp; retry…</i>, <i>reprocess lexical
+      index…</i>, <i>rescan…</i>, <i>remove…</i> — first say what they will do and what it costs, and act only from the button that names the action.
+      Options also offers: <i>export bundle</i> — download this collection's vectors as a signed bundle (tar.gz) another node can import; <i>import
+      bundle…</i> — upload a bundle into the collection's inbox, where the worker verifies and imports it next round (the full admission ladder applies
+      — an upload is delivery, never trust); <i>remove…</i> — retire the collection's TOML (renamed aside, restorable) while its manifest, index and
+      vectors stay on disk untouched, or forget it: this node's copy is deleted, which cannot be undone (the default for a copy taken from peers).
+      Removing the synthesized default collection (a node that never declared a TOML) switches the node to TOML mode with zero collections; a node can
+      have none. Create and remove both take effect live — the worker hot-reloads collections every round.</p>
+  </> },
+  { id: 'acquire', title: "Acquisition, profiles & licenses", body: <>
+    <p className="note lead"><b>In short:</b> a profile says how much of a source to fetch; a license gate stands before the first byte; everything
+      downloads through one shared bandwidth budget.</p>
+    <p className="note">Collections can fetch their own corpus (opt-in per collection). Sources have license classes; a <i>yellow</i>-class source
+      requires a recorded acknowledgement of its terms (timestamp + hash of the terms text) before the first byte moves. All transfers draw from one
+      node-wide bandwidth budget with an optional schedule — there are no per-tool rate limits, and the Network page's override is temporary by
+      construction.</p>
+    <h2 style={{ marginTop: '14px' }}>What a profile is</h2>
+    <p className="note">A <b>profile</b> is a named corpus-size preset defined by the source's acquisition spec — a filter (file patterns, max files,
+      max bytes) with a size estimate. It controls <i>how much of the source</i> this node fetches and keeps; it changes nothing about processing. Every
+      current source defines the same four:</p>
+    <table className="stack">
+      <tbody>
+        <tr className="head-row">
+          <th>profile</th>
+          <th>meaning</th>
+          <th>gutenberg (est.)</th>
+          <th>pubmed (est.)</th>
+        </tr>
+        <tr>
+          <td data-label="profile"><b>demo</b></td>
+          <td data-label="meaning">a couple of files — proves the pipeline end-to-end in minutes</td>
+          <td data-label="gutenberg (est.)">~2 MB (3 files)</td>
+          <td data-label="pubmed (est.)">~5 MB (2 files)</td>
+        </tr>
+        <tr>
+          <td data-label="profile"><b>starter</b></td>
+          <td data-label="meaning">a useful small corpus</td>
+          <td data-label="gutenberg (est.)">500 files / ~2 GB</td>
+          <td data-label="pubmed (est.)">50 files / ~500 MB</td>
+        </tr>
+        <tr>
+          <td data-label="profile"><b>recent</b></td>
+          <td data-label="meaning">a substantial slice</td>
+          <td data-label="gutenberg (est.)">5,000 files / ~20 GB</td>
+          <td data-label="pubmed (est.)">200 files / ~5 GB</td>
+        </tr>
+        <tr>
+          <td data-label="profile"><b>full</b></td>
+          <td data-label="meaning">everything the source offers</td>
+          <td data-label="gutenberg (est.)">~80 GB</td>
+          <td data-label="pubmed (est.)">~150 GB</td>
+        </tr>
+      </tbody>
+    </table>
+    <p className="note"><b>Changing it afterwards: yes, any time.</b> Use the collection card's <i>grow profile…</i> button (it previews
+      files/bytes/ETA as a dry run before fetching) or <code>louise hold records fetch {'<'}name{'>'} --profile recent</code>. Acquisition is resumable
+      and only fetches what's missing, so growing demo → starter → full costs no re-downloading. Also update <code>profile</code> in the collection's
+      TOML — that's what the worker's periodic acquisition maintains from then on. Switching to a <i>smaller</i> profile stops future fetching but never
+      deletes files already on disk — pruning a corpus is a manual, deliberate act.</p>
+    <p className="note"><b>Not every source's profiles form a ladder.</b> Gutenberg, PubMed and the Wikipedia dumps are <i>incremental</i> (demo ⊂
+      starter ⊂ full), and grow offers the current profile and larger. The pre-embedded corpus is <i>additive</i>: each profile is a language, they
+      combine freely (<code>profile = "tr,it,en"</code>), and grow is a checklist where what you already hold stays checked and checking another
+      {' '}<b>adds</b> it rather than replacing it. A source may also be <i>exclusive</i>: each profile an alternative that never combines with another (a
+      second would mint the same document ids), so grow offers nothing. Hand-populated collections (<code>acquire_enabled = false</code>) ignore
+      profiles entirely; the Library card shows theirs as <i>(hand-populated)</i>.</p>
+    <h2 style={{ marginTop: '14px' }}>Fetching from peers, and seeding</h2>
+    <p className="note">The create panel's <b>Acquisition</b> drop-down offers three sources: <b>off</b> (hand-populated — you fill the corpus
+      folder), <b>from the source</b> (the origin: rsync/https/hf-hub as the plugin declares), or <b>from peers</b>: paste a magnet URI or a
+      {' '}<code>.torrent</code> path and the SAME acquisition engine fetches the corpus over BitTorrent — same profiles and filters, same license gate, same
+      disk preflight; the torrent's own piece hashes replace the origin's checksum sidecars. Stored as <code>peer_source</code> in the collection's
+      TOML. Without peer discovery (not built) the magnet carries a direct-peer hint, <code>&amp;x.pe=host:port</code>.</p>
+    <p className="note"><b>Seeding</b> is the other direction: <code>louise share {'<'}collection{'>'}</code> records that it is shared; from then on
+      the worker seeds it whenever the node runs, is in <i>download/seeding only</i>, or <i>seeding only</i> — <i>pause</i> stands it down. Every
+      uploaded byte is credited to the Network page's <i>seeding</i> class, and its Seeding table lists what is served, to how many peers, and how much
+      has gone out. Deleting the <code>.torrent</code> file stops seeding. <code>--subdir</code> matters for layout: the hashed directory's name becomes
+      the torrent root, so a peer's <code>corpus_dir/{'<'}subdir{'>'}/…</code> lands exactly where the plugin expects it (the pre-embedded corpus lives
+      under <code>data/</code>).</p>
+    <p className="note"><b>The offer</b> (04 §4.2): the Library's <i>Offered by peers</i> lists the collections live neighbours announce and this node
+      does not hold — its catalogue minus what it holds — with each one's plugin, licence class and the peers serving it. <b>take…</b> is <code>louise
+      share fetch {'<'}collection id{'>'}</code> queued for the worker: the Codex and its snapshots are pulled and verified, the collection is held with
+      the slices and kinds you chose, and its records (and, if asked, the bundles peers accepted) follow at the worker's next fetch beat; a yellow or
+      red collection then asks for its acknowledgement before any member moves. A peer chooses what it fetches; nothing is fetched that was not chosen.
+      {' '}<code>louise share offer</code> prints the same list.</p>
+    <h2 style={{ marginTop: '14px' }}>Extra formats (local only)</h2>
+    <p className="note">Some sources publish the same documents in <b>more than one format</b>. Louise needs exactly one of them — for Gutenberg that
+      is the plain <code>.txt</code>, which is what gets cleaned, chunked, indexed and embedded. The others (for Gutenberg: <code>.epub</code>, nice for
+      an e-reader) are offered as <b>extra formats</b>: tick them when creating the collection or in <i>grow profile…</i>, and Louise downloads them
+      from the corpus source into the same per-book folders, purely as a local convenience. Unticking one stops future fetching but never deletes files
+      already on disk.</p>
+    <p className="note"><b>Policy — peers exchange only the data that fulfils Louise's purpose.</b> Extra formats are a local download from the corpus
+      source and are <b>never</b> part of the peer-to-peer exchange: not published in corpus torrents, not in snapshot manifests, not counted as
+      possession material. They also never inflate the pipeline numbers — parsed/indexed/embedded see only Louise's own format.</p>
+    <p className="note"><b>Reading the stage labels.</b> Every stage label on a Library card — <i>fetched</i>, <i>parsed</i>, <i>indexed</i>,
+      {' '}<i>embedded / pre-embedded</i>, <i>fetched (vectors)</i> — keeps a constant name and speaks its state through one color scheme:
+      {' '}<b>green</b> completed; <b>turquoise</b> (the collection-name accent) running or in the scheduling pool — the worker is on it or will reach it on
+      its own; <b>orange</b> runs only on-demand (a query triggers it); <b>grey</b> off or paused. The fetch row reads <i>fetched (compressed)</i> for
+      container sources and <i>fetched</i> otherwise; extra formats are counted apart in its numbers; the denominator is what the origin's listing held
+      at pass start. A collection whose records carry images shows two lines under <i>embedded</i>, <i>txt embedded</i> above and <i>img
+      embedded</i> below, and its bar is split the same way: text vectors in its upper half, image vectors in its lower half, each read done / total. A
+      collection that also carries a pre-embedded vector archive shows it as a light-green <b>sub-box</b> with its own <i>fetched (vectors)</i> and
+      {' '}<i>pre-embedded (dense)</i> rows (the latter over the archive's declared id range). The embed-mode knob stays in the main box, one per card, and
+      the sub-box repeats no space badge: it is the same embedding space as the main box, because that is precisely what import admission verifies.</p>
+    <p className="note"><b>Reading the fetched counter.</b> The card keeps it bare: <code>fetched D_done/D_total (f_done/f_total) (+
+      e_done/e_total)</code>. The first pair is <b>documents</b> — the unit parsed/indexed use — for sources whose layout makes documents countable (one
+      directory = one book); the plain parenthesized pair is the underlying <b>files</b> (gutenberg: text + RDF metadata, so roughly two per book).
+      Container sources cannot know document counts before unpacking, so their single pair counts archives and the card says <i>fetched
+      (compressed)</i>. The <code>(+ …)</code> pair appears only with extras opted in and counts the extra-format files, kept apart precisely because
+      they are not Louise data.</p>
+  </> },
+  { id: 'config', title: "Configuration tiers", body: <>
+    <p className="note lead"><b>In short:</b> three layers that never mix — who the node <i>is</i> (env), what you <i>want</i> (files), what is
+      {' '}<i>temporarily</i> overridden (DB, gone at restart).</p>
+    <table className="stack">
+      <tbody>
+        <tr className="head-row">
+          <th>tier</th>
+          <th>where</th>
+          <th>meaning</th>
+        </tr>
+        <tr>
+          <td data-label="tier">1 — identity</td>
+          <td data-label="where">environment variables</td>
+          <td data-label="meaning">who this node is: paths, endpoints, ADMIN_TOKEN, NODE_KEY_PATH, pipeline versions. Set in the deployment
+            (compose/app YAML).</td>
+        </tr>
+        <tr>
+          <td data-label="tier">2 — desired state</td>
+          <td data-label="where">collections/*.toml, platform.toml</td>
+          <td data-label="meaning">versioned files: collection definitions, bandwidth policy, transfer tuning, trusted space authors.</td>
+        </tr>
+        <tr>
+          <td data-label="tier">3 — runtime</td>
+          <td data-label="where">control table (DB)</td>
+          <td data-label="meaning">pause/resume, scope, temporary overrides. Never survives as desired state; never written back into files.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p className="note">Secrets are referenced by filesystem path only (e.g. the node key) — never in env values, config values, logs, or error
+      messages.</p>
+  </> },
+  { id: 'cli', title: "CLI reference", body: <>
+    <p className="note lead"><b>In short:</b> everything the UI does has a command-line twin — same code path, scriptable.</p>
+    <p className="note"><code>louise</code> is <code>python -m app.louise</code>; the whole tree is docs/07-commands.md. The previous <code>python -m
+      app.cli</code> names were retired on 2026-10-08.</p>
+    <pre className="cli">{`louise hold records fetch <collection> [--profile P] [--dry-run]
+louise hold collection ack <collection>          # record the licence acknowledgement
+louise hold collection show <collection>
+louise hold config show|apply [<collection>]
+
+louise hold key create                           # this node's signing key (prints the PUBLIC key only)
+louise hold key trust <key> [--deny | --remove | --restore]
+louise hold key show
+louise hold vectors export <collection> --shard <slice>/<n> --out DIR
+louise hold vectors import <collection> (--bundle DIR | --archive ID [--retry])
+louise hold vectors show <collection>           # coverage, producers
+louise hold vectors check <collection> [--drop]
+
+louise hold embedder check <collection>         # the calibration gate
+louise share contribute [<collection>] [--once]
+
+louise hold records build <collection>
+louise hold check <collection> [--checks …] [--sample F]
+louise hold records show <collection> (<uid> | --shard <slice>/<n>) [--raw]
+
+louise hold index build <collection> --vector
+louise hold index show <collection>
+
+louise share <collection> [--stop]
+louise hold collection derive <codex> …         # a new space: a sister, never a re-pin
+
+louise node health [<collection>]
+louise dev migrate schema [<collection>]
+louise dev embedder-profile --url <URL> [--concurrency 1,2,3,4]`}</pre>
+  </> },
+  { id: 'api', title: "HTTP API", body: <>
+    <p className="note lead"><b>In short:</b> the same operations over HTTP — open for searching and asking, token-gated for anything that changes
+      state.</p>
+    <table className="stack">
+      <tbody>
+        <tr className="head-row">
+          <th>endpoint</th>
+          <th>auth</th>
+          <th>purpose</th>
+        </tr>
+        <tr>
+          <td data-label="endpoint">GET /api/status</td>
+          <td data-label="auth">open</td>
+          <td data-label="purpose">worker state, scope, pipeline counts, config summary</td>
+        </tr>
+        <tr>
+          <td data-label="endpoint">POST /api/search</td>
+          <td data-label="auth">open</td>
+          <td data-label="purpose">retrieval without generation</td>
+        </tr>
+        <tr>
+          <td data-label="endpoint">POST /v1/chat/completions</td>
+          <td data-label="auth">open</td>
+          <td data-label="purpose">OpenAI-compatible RAG chat (usable as a model provider)</td>
+        </tr>
+        <tr>
+          <td data-label="endpoint">POST /api/control</td>
+          <td data-label="auth">admin</td>
+          <td data-label="purpose"><code>{'{'}"state": "running"|"paused"{'}'}</code> — the worker toggle</td>
+        </tr>
+        <tr>
+          <td data-label="endpoint">POST /api/mode</td>
+          <td data-label="auth">admin</td>
+          <td data-label="purpose"><code>{'{'}"mode": "embed"|"chat"{'}'}</code> — the node's mode of use, for a cron job: embed (the small chat
+            model, everything runs) or chat (the large chat model; download/seeding, seeding or pause); <code>GET</code> reads it</td>
+        </tr>
+        <tr>
+          <td data-label="endpoint">POST /api/scope</td>
+          <td data-label="auth">admin</td>
+          <td data-label="purpose">set languages/limits/<b>embed_mode</b>; send the full scope object (read it from /api/status first)</td>
+        </tr>
+        <tr>
+          <td data-label="endpoint">POST /api/reset</td>
+          <td data-label="auth">admin</td>
+          <td data-label="purpose">re-run a stage: <code>{'{'}"stage": "rdf"|"fts"|"embed"|"errors", "book_ids": []{'}'}</code></td>
+        </tr>
+        <tr>
+          <td data-label="endpoint">POST /api/discover</td>
+          <td data-label="auth">admin</td>
+          <td data-label="purpose">rescan the corpus now</td>
+        </tr>
+      </tbody>
+    </table>
+    <p className="note">Admin calls take the token as an <code>X-Admin-Token</code> header, or ride the login cookie in a browser session.</p>
+  </> },
+  { id: 'trouble', title: "Troubleshooting", body: <>
+    <p className="note lead"><b>In short:</b> most "stuck" states are deliberate safety stops — find the symptom, the fix is next to it.</p>
+    <table className="stack pairs">
+      <tbody>
+        <tr className="head-row">
+          <th>symptom</th>
+          <th>likely cause / fix</th>
+        </tr>
+        <tr>
+          <td>worker shows <b>paused</b>, nothing processes</td>
+          <td>the control-table toggle — press <i>start</i> on the Library page.</td>
+        </tr>
+        <tr>
+          <td>event log: <b>embedding PAUSED</b> (backend-gate)</td>
+          <td>the embedding endpoint stopped reproducing its baseline. Check what changed (image tag? model file? pooling flags?). Restore it, or
+            accept the new backend by removing its baseline file (the next check records it afresh) and plan a re-embed.</td>
+        </tr>
+        <tr>
+          <td>process exits with <b>BOOT VALIDATION FAILED</b></td>
+          <td>the pinned embedding space mismatches current config (invariant: never mix spaces silently). Restore the previous config, or wipe the
+            collection's Lance directory and re-embed under the new recipe.</td>
+        </tr>
+        <tr>
+          <td>401 on admin API calls</td>
+          <td>missing/wrong X-Admin-Token header, or ADMIN_TOKEN unset on the node (fail-closed).</td>
+        </tr>
+        <tr>
+          <td><b>N not indexable</b> on a Library card</td>
+          <td>the source has no usable content for them — a Gutenberg entry with metadata but no text file, an upstream retraction. Retrying cannot
+            change that (the next scan re-applies it), which is why they are counted apart from failures. Empty book directories are not documents at
+            all: they are transfer stubs (rsync creates the directory, then copies only the files the profile matches) and are reported once per scan
+            instead.</td>
+        </tr>
+        <tr>
+          <td><b>N blocked</b> on a Library card</td>
+          <td>documents that failed a stage or exhausted their retries — these are the ones "clear errors &amp; retry" puts back in the pipeline.</td>
+        </tr>
+        <tr>
+          <td>a progress bar stops short of 100%</td>
+          <td>the two counts above explain the gap; between them they account for every document no stage will pick up again.</td>
+        </tr>
+        <tr>
+          <td><b>embedding paused</b> on a Library card</td>
+          <td>the backend gate stopped this collection's encoder writes because the endpoint no longer reproduces its recorded baseline. Fix the
+            endpoint, or accept the new backend deliberately by removing its baseline file — knowing existing vectors came from a different
+            function.</td>
+        </tr>
+        <tr>
+          <td>a book answers with stale/odd passages</td>
+          <td>ask with <code>verify: true</code> or POST its chunk ids to /api/verify — failed verification quarantines the producing key and
+            re-queues honest re-embedding.</td>
+        </tr>
+      </tbody>
+    </table>
+  </> },
+];

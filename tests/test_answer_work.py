@@ -282,7 +282,7 @@ def test_the_other_answer_path_frames_a_source_alike(monkeypatch):
     hit = {**WAR_AND_PEACE, "work": retrieval.work_verdict(WAR_AND_PEACE)}
     ctx = {"collection_id": "c", "lineage_id": "l", "snapshot_id": "s", "trust_level": "local",
            "certification": None, "figures": [], "red": False}
-    out = results.result_of(SimpleNamespace(plugin="gutenberg"), ctx, hit, 1, own_key=None, reranked=True)
+    out = results.result_of(SimpleNamespace(name="gutenberg", plugin="gutenberg"), ctx, hit, 1, own_key=None, reranked=True)
     assert out["work"] == {"kind": "a literary work", "basis": "by its subject headings"}
     assert "a literary work (by its subject headings)" in out["work_said"]
     shown = chat.shown_search("Napoleon", {"lists": [{"hits": [out]}]}, chat.Sources(), translated=False)

@@ -280,7 +280,7 @@ def shown_search(query: str, result: dict[str, Any], sources: Sources, *,
                       f"{w.get('collection') or w.get('collection_id')} ({w.get('reason')})")
     if result.get("unresolved"):
         blocks.append("No reference row for: " + ", ".join(map(str, result["unresolved"])))
-    fetches = (result.get("history") or {}).get("fetches") or []
+    fetches = (result.get("versions") or {}).get("fetches") or []
     for f in fetches:
         if f.get("status") not in ("fetched", "limit"):   # never silent (app/ask/history.py)
             blocks.append(f"History not fetched: {f.get('version') or f.get('act')} ({f.get('language')}): "
@@ -288,7 +288,7 @@ def shown_search(query: str, result: dict[str, Any], sources: Sources, *,
     over = [str(f.get("version")) for f in fetches if f.get("status") == "limit"]
     if over:
         blocks.append(f"History not fetched, {len(over)} more version(s) past the limit of a question "
-                      f"({(result.get('history') or {}).get('limit')}): " + ", ".join(over))
+                      f"({(result.get('versions') or {}).get('limit')}): " + ", ".join(over))
     return "\n\n".join(blocks)
 
 
@@ -327,7 +327,7 @@ def compact(name: str, result: Any) -> Any:
             lists.append({"space_id": lst.get("space_id"), "hits": hits})
         out: dict[str, Any] = {"lists": lists}
         for k in ("facts", "facts_withheld", "unresolved", "withheld", "legs_withheld", "rerank_withheld",
-                  "as_of", "filtered", "history"):
+                  "as_of", "filtered", "versions"):
             v = result.get(k)
             if v:
                 out[k] = v

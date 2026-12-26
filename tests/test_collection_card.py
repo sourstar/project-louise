@@ -170,7 +170,7 @@ def test_show_card_of_a_tree_this_node_does_not_run_says_so(node, tmp_path):
 # --- the pages render that function's result -------------------------------------------
 
 def _calls(path: Path) -> dict[str, list[str]]:
-    """{function: [`x.y(` it calls]} for every function of a module, nested
+    """{function: [what it calls: `x.y(`, `f(`]} for every function of a module, nested
     ones under their outermost function's name."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
     out: dict[str, list[str]] = {}
@@ -178,16 +178,18 @@ def _calls(path: Path) -> dict[str, list[str]]:
         if not isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         for n in ast.walk(top):
-            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):
+            if isinstance(n, ast.Call) and isinstance(n.func, (ast.Attribute, ast.Name)):
                 out.setdefault(top.name, []).append(ast.unparse(n.func))
     return out
 
 
 def test_the_pages_render_the_one_functions_result():
     web = _calls(APP / "surfaces" / "web.py")
-    for page in ("library_page", "user_library_page"):
-        assert "collection_card.cards" in web[page], page
-    assert "collection_card.annotations_card" in web["library_page"]
+    # the page and the API's route of the same cards go through one function (07 §7.4)
+    for page, cards in (("library_page", "library_cards"), ("user_library_page", "reader_library")):
+        assert cards in web[page] and "collection_card.cards" in web[cards], page
+    assert "web.library_cards" in _calls(APP / "surfaces" / "admin_api.py")["cards"]
+    assert "collection_card.annotations_card" in web["library_cards"]
     inside = ("collection_card._collection_shelf", "collection_card._shelves",
               "collection_card._annotations_shelf", "collection_card._worker_stats",
               "collection_card._genesis_state", "collection_card._document_counts")
@@ -206,6 +208,7 @@ def test_the_pages_render_the_one_functions_result():
 QUERIES = {
     "surfaces/web.py": {"_recent_events_all", "_recent_events", "collection_embed_mode", "collection_resume",
                "collection_unfreeze", "collection_share", "collection_bundle_export"},
+    "surfaces/admin_api.py": set(),
     "surfaces/api.py": {"stats", "status", "_langs_of", "events", "books", "book_detail", "reindex"},
 }
 SQL = ("execute", "executemany", "executescript")
