@@ -143,18 +143,119 @@ a minute, so ~13 h for the whole archive.
 | `native_id` | the OAI identifier after `oai:www.internetculturale.it/metaoaicat:` |
 | `origin` | the OAI identifier; `GetRecord` in both formats re-fetches it |
 | `origin_hash` | over the two `<metadata>` elements' bytes, `mag` then `pico`. The headers stay out: one record of 1,200 had different datestamps in the two formats |
-| title, authors, date, language, subjects | `mag`; the language code from `pico` |
+| title, authors, date, language, subjects | `mag`, then `pico`, by the catalogue card's rules below |
 | `extra` | everything else in either format, nothing dropped (invariant 11): library, shelfmark, inventory number, year and issue, image list, structure, OCR links, thesaurus, IIIF, sets, access |
 
 - A record with one format so far is **deferred**, never an error.
-- 100 of the 1,200 are `access_rights 0` ("accesso privato"), all from one
-  sound-archive repository. Their metadata is public and is kept; the hit says
+- Some are `access_rights 0` ("accesso privato"): in the 25,600-record sample all
+  2,600 sound recordings, 397 images, 109 books and 100 of sheet music. Their metadata is public and is kept; the hit says
   the object is not openly accessible.
-- That repository's ids contain a private address (`192.168.10.31`). It is the
+- The sound archive's ids contain a private address (`192.168.10.31`). It is the
   origin's identifier and is kept as it is.
 - `origin_versions = "replaces"`, `mutability = mutable`, `erasure =
   retractable`, `native_id_order = "bytes"`.
-- Slices by holding library (the OAI set), so a node may hold some of them.
+- Slices by kind (below).
+
+### The catalogue card: fixed rules only
+
+(Operator, 2026-12-26: "Fixed rules only".) Every record, whatever its kind,
+carries the same fields, filled by the written tables below from its own `mag`
+and `pico` metadata. No model writes any of it and no outside source is asked.
+Three rules hold for every field:
+
+- **The origin's words are kept beside the tidied value**, in `extra`, so a
+  wrong table row is seen and corrected against them.
+- **What no rule reads is "not stated"**, never guessed, and is counted by the
+  build: a new type word or language spelling shows as a number.
+- **The tables are part of the parser**: changing one bumps its version
+  (invariant 3).
+
+Counts below: 25,600 records, 100 at every 5,000th place of the list. Neighbours
+are alike, so they show what exists, not exact shares. **Every table is re-counted
+on the whole harvest before the collection is created**, because the kinds are its
+slices and `extra`'s keys are fixed for its life.
+
+| field | held in | rule | stated |
+|---|---|---|---|
+| kind | `extra.kind` | the kinds table | 99.3 % |
+| level | `extra.level` | `mag`'s `bib level`: `m` whole work, `s` issue, `a` part, `d` document, `f` archive unit, `c` collection | all but 6 |
+| belongs to | `extra.part_of` | `dc:relation` "'fa parte di:' title (year: issue) {id}", split into title, year, issue, id; for an issue, its title's catalogue identifier (§6) | 7,765 of 8,129 parts |
+| collection | `extra.collection` | `mag`'s `collection`; where that is a web address, `pico`'s; where both are, the names table | missing chiefly at the National Library in Florence |
+| library | `extra.library` | the OAI set, one name each, with the ISIL code ending `dcterms:rightsHolder` (`IT-MI0185`) | all; the code 80.9 % |
+| date | `date`, `extra.date_span` | the dates table | 80.7 %; 97.5 % with the articles' |
+| language | `lang`, `extra.languages` | the languages table | 62.7 % |
+| people | `creators`, `extra.people` | name, life dates and role split: `Verdi, Giuseppe <1813-1901>`, `Cave, Nick [autore]`. The role is read only from a closed list (`autore`, `interprete`, `fotografo principale`…), because brackets also hold parts of a name (`Aristidis`). `Anonimo`, `Anonymus`, `Anonymo`, `s.a.` read "anonymous" | 42.9 % |
+| subjects, places | `subjects`, `extra.places` | as the library wrote them, not merged | 28.1 %, 7.9 % |
+
+**Kinds**: the first row that fits, on `pico`'s type word, `mag`'s where `pico`
+has none.
+
+| kind | type word | level | in the sample |
+|---|---|---|---|
+| `sound` | `registrazione sonora …` | any | 2,600 |
+| `sheet-music` | `musica manoscritta`, `musica a stampa`, `libretto per musica` | any | 729 |
+| `maps` | `cartografia a stampa`, `cartografia manoscritta` | any | 796 |
+| `manuscripts` | `manoscritto`, `manoscritti` | any | 1,261 |
+| `images` | `materiale grafico` | any | 3,586 |
+| `periodicals` | `testo a stampa` | `s` | 8,961 |
+| `articles` | `testo a stampa` | `a` | 4,294, all the Braidense's |
+| `books` | `testo a stampa`, `materiale a stampa`, `testo digitale` | the rest | 3,195 |
+| `not-stated` | none (82 of the 178 are the Marciana's, 50 Andreotti's papers) | any | 178 |
+
+**Languages**: `ita`, `it`, `IT`, `ITA`, `italiano` read `it`; so for Latin,
+French, English, German, Spanish, Portuguese, Dutch and Greek, in any case and as
+code or Italian name. `lang` is the first stated, `extra.languages` all of them.
+A code is read only if it is in the table, **never because it exists in ISO 639**:
+the sound archive and the Naples conservatory use codes of their own. `NPI` is on 95 sound records
+such as "Voce 'e notte" and is Neapolitan, where ISO's `npi` is Nepali; `pico`
+copies the code, and turns `RMI`, `SRI`, `SII` and `MII` into `ita`.
+
+| own code | read as | from |
+|---|---|---|
+| `NPI` | `nap` Neapolitan | titles |
+| `SII` | `scn` Sicilian | titles |
+| `MII` | `lmo` Lombard (Milanese) | titles |
+| `GEI` | `lij` Ligurian (Genoese) | titles |
+| `PII` | `pms` Piedmontese | `pico`: "piemontese" |
+| `RMI`, `SRI`, `EMI`, `ABI`, `FLI`, `abs`, `mis` | `und`, the code kept | too few or mixed; `abs` is on 22 scores, mostly instrumental |
+
+The rows read from titles are confirmed on the whole harvest, title by title for a
+sample of each.
+
+**Dates**: `extra.date_span` is the first and last year, `YYYY/YYYY` (EDTF, ISO
+8601-2); `date` is the stated date, or a range's first year, and null where only
+a century is known. The first source that reads wins: `mag`, then `pico`, then, for an
+article, the year in its "part of" line (4,294 of 4,294; articles state no date
+of their own).
+
+| written | span |
+|---|---|
+| `1906`, `1906-01-19`, `19/01/1906`, `18681216` | that year |
+| `1877-1923` | `1877/1923` |
+| `1877-`, `1877-?` | `1877/..` |
+| `sec. XVI`, `16. sec.`, `1501-1600` | `1501/1600` |
+| `prima metà 18. sec.` · `seconda metà 18. sec.` | `1701/1750` · `1751/1800` |
+| `inizio`, `fine`, `metà` of a century | the whole century: the origin gives no years |
+| `s.d.`, `191951-5-1`, `seconda metà 06. sec.` | not read; the words kept |
+
+`mag` goes first for a reason: `pico` gives some 1971 issues the date `VI` or
+`VII`, which `mag` has as 1971.
+
+**What the links give**: an article opens from its issue, an issue from its title,
+a song from its record, so a search shows a title once with its issues beneath.
+
+**Slices are the kinds** (nine, replacing "by holding library"): one slice key
+`kind`, a rule over the record as LEGI's (`app/pack/slicing.py`), so no format
+change. A reader ticks kinds in the grow dialog and what each embeds. Library
+and collection are search filters. Cons: the harvest is whole either way, as the
+origin selects by library only; and a kind is fixed when a record is first
+published, so a later correction to its type moves nothing.
+
+Standards used: the origin's own type words and MAG levels, ISO 639, ISIL, EDTF.
+Not used: one subject vocabulary (Nuovo Soggettario, Dewey). 2,989 different
+subjects are on 28 % of the records, and merging them is a judgement per term. If
+wanted later, subject tags are an annotations collection with a measured
+reliability, and nothing here is rebuilt.
 
 ## 6. What is embedded
 
@@ -185,6 +286,8 @@ The encoder is the default, Nemotron (invariant 7). Token counts are measured on
 | licence | CC BY-NC-SA 3.0 IT, non-commercial; no AI-training condition |
 | newspaper issues | every issue held, one text embedded per title: the catalogue description only |
 | newspaper contents | a second stage: OCR, as a step-sister (§8) |
+| the catalogue | fixed rules only; no model, no outside source (§5) |
+| slices | by kind, nine (§5); proposed to the operator, who did not object |
 | scanned text pages | never embedded as images (§8) |
 
 None is open.
@@ -226,8 +329,8 @@ harvest is needed.
 3. `app/plugins/internetculturale/`: `source.py`, `oai.py`, `pairing.py`
    (`terms.py` and `TERMS.txt` are in). Fixtures are real records: a manuscript, a
    newspaper issue with OCR, a sound recording with private access, an IIIF
-   object, the record with two datestamps, the one with no title. A coverage
+   object, a song in Neapolitan, an article, a record of each kind, the record with two datestamps, the one with no title. A coverage
    test: every field of both formats reaches the record.
 4. The harvest on the node, under `deploy/supervise-pass.sh`.
-5. Counts on the whole harvest (issues and what they share, OCR, IIIF, tokens),
+5. Counts on the whole harvest (the card's tables re-counted, §5; issues and what they share, OCR, IIIF, tokens),
    then one vector per periodical title (§6), then `hold collection new`.
