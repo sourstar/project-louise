@@ -155,6 +155,9 @@ def result_of(collection, ctx: dict[str, Any], hit: dict[str, Any], rank: int, *
         "work_said": _work_said(hit),
         "figures": ctx["figures"], "reranked": reranked,
         "credits": ctx.get("credits") or [],
+        # invariant 4 (2), 05 §5.2: a result a weight moved says what moved it
+        # and by how much. Only the page said it until 2026-12-26
+        **{k: hit[k] for k in ("moved_by", "relevance") if hit.get(k) is not None},
     }
     if ctx["red"]:
         out["origin_url"] = _origin_url(collection, hit) or hit.get("origin_url")
@@ -503,6 +506,11 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
         "kind_by": result.get("kind_by", "the reader"),
         **({"left_out": result["left_out"]} if "left_out" in result else {}),
     }
+    # 05 §5.6: how several collections' lists were merged, and which list
+    # stopped a configured calibration being used
+    for k in ("merged_by", "merge_withheld"):
+        if result.get(k):
+            out[k] = result[k]
     if space_as_collection:
         out["space_read_as_collections"] = space_as_collection
     if result.get("rerank_withheld"):
