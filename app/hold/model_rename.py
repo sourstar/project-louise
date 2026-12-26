@@ -26,8 +26,10 @@ from typing import Any
 
 from . import admission
 
-#: the state records keyed by `server|model`, under <LOUISE_ROOT>/state
-KEYED = ("gate-twin/loads.json", "model-pins.json", "model-unloads.json")
+#: the state records keyed by `server|model`, under <LOUISE_ROOT>/state (the
+#: budget's sizes and rest since 2026-12-26: left behind, the renamed models read
+#: as unmeasured until each was seen again — the first rename, on the node)
+KEYED = ("gate-twin/loads.json", "model-pins.json", "model-unloads.json", "resident-budget.json")
 #: a record under state/ larger than this is not read for mentions
 MENTION_MAX_BYTES = 8 << 20
 #: a served name: what LocalAI takes as a configuration's `name:`
@@ -83,9 +85,23 @@ def _quoted(text: str, pairs: list[tuple[str, str]]) -> tuple[str, list[str]]:
 
 
 def _rekey(node: Any, pairs: dict[str, str], what: list[str], at: str = "") -> Any:
-    """Every dict key that is OLD, or ends in `|OLD`, renamed; values kept."""
+    """Every dict key that is OLD, or ends in `|OLD`, renamed, and every
+    `server|OLD` entry of the budget's `elsewhere` list (a set of loads, not a
+    history); other values kept."""
     if isinstance(node, list):
-        return [_rekey(v, pairs, what, at) for v in node]
+        out_list = []
+        for v in node:
+            if (at.endswith("/elsewhere") and isinstance(v, str) and "|" in v
+                    and v.rpartition("|")[2] in pairs):
+                head, bar, tail = v.rpartition("|")
+                nv = f"{head}{bar}{pairs[tail]}"
+                if nv in node:
+                    raise RenameError(f"{at or '/'}: both {v!r} and {nv!r} are held; nothing was written")
+                what.append(f"entry {v} -> {nv}")
+                out_list.append(nv)
+            else:
+                out_list.append(_rekey(v, pairs, what, at))
+        return out_list
     if not isinstance(node, dict):
         return node
     out: dict[str, Any] = {}

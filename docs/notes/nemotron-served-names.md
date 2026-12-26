@@ -46,6 +46,14 @@ Read in the code, not assumed.
     load until a new gate. So it is carried.
   - `state/model-pins.json`, `state/model-unloads.json`: records of pins and of
     our own unloads. Carried, so nothing reads as new.
+  - `state/resident-budget.json`: the keeper's measured sizes and rest per
+    load, and the loads seen on another card. Carried (added after the first
+    rename on the node, 2026-12-26, which left them behind: the four models read
+    as unmeasured until each was seen again).
+- **Kept as they were, records of what was done:** a collection's
+  `calibration.json` (`cpu_model`: the twin a calibration was measured
+  against; nothing reads it back), `state/new/<name>.json` (a finished `new`
+  run's request), the qualification records.
 - **History: not rewritten.** Query traces and model-use rows keep the name
   they were written under. The timings the profiler derived from them are in
   the repo (`app/model_loads.json`, `app/model_costs.json`) and carried there

@@ -34,6 +34,10 @@ def _node(tmp_path: Path) -> tuple[Path, Path]:
         {"pins": {f"{SERVER}|{OLD}": {"pinned": True}},
          "failures": {"count": 1, "recent": [{"model": OLD}]}}))
     (root / "state" / "elsewhere.json").write_text(json.dumps({"last": f"{SERVER}|{OLD}"}))
+    (root / "state" / "resident-budget.json").write_text(json.dumps(
+        {"margin_peaks": {"1766750400": 1 << 30}, "sizes": {f"{SERVER}|{FIG_OLD}": 6 << 30},
+         "rest": {f"{SERVER}|{FIG_OLD}": 5 << 30, f"{SERVER}|vega-bge-m3": 1 << 30},
+         "elsewhere": [f"{SERVER}|{OLD}-cpu"], "history": [f"{SERVER}|{OLD}"]}))
     return cfg, root
 
 
@@ -45,7 +49,8 @@ def test_a_dry_plan_writes_nothing_and_names_what_it_leaves(tmp_path):
     cfg, root = _node(tmp_path)
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     plan = mr.plan(_pairs(), config_dir=cfg, louise_root=root)
-    assert {e.path.name for e in plan.edits} == {"gutenberg-nemo.toml", "loads.json", "model-pins.json"}
+    assert {e.path.name for e in plan.edits} == {"gutenberg-nemo.toml", "loads.json", "model-pins.json",
+                                                 "resident-budget.json"}
     assert plan.mentions == [root / "state" / "elsewhere.json"], "named, left alone"
     assert before == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
 
@@ -62,6 +67,11 @@ def test_apply_renames_the_quoted_values_and_the_keys_and_nothing_else(tmp_path)
     pins = json.loads((root / "state" / "model-pins.json").read_text())
     assert list(pins["pins"]) == [f"{SERVER}|{NEW}"]
     assert pins["failures"]["recent"] == [{"model": OLD}], "history keeps the name it was written under"
+    budget = json.loads((root / "state" / "resident-budget.json").read_text())
+    assert budget["sizes"] == {f"{SERVER}|{FIG_NEW}": 6 << 30}, "measured on the same weights and engine"
+    assert budget["rest"] == {f"{SERVER}|{FIG_NEW}": 5 << 30, f"{SERVER}|vega-bge-m3": 1 << 30}
+    assert budget["elsewhere"] == [f"{SERVER}|{NEW}-cpu"]
+    assert budget["history"] == [f"{SERVER}|{OLD}"], "only the budget's set of loads is a list carried"
     assert (cfg / "collections" / "bge.toml").read_bytes() == b'[encoder]\nmodel = "vega-bge-m3"\n'
     assert mr.plan(_pairs(), config_dir=cfg, louise_root=root).edits == [], "a second run finds nothing"
 
