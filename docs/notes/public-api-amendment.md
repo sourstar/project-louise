@@ -5,16 +5,17 @@ the decisions of 2026-12-25 ([client-interfaces.md](client-interfaces.md)):
 strict API only, the whole GUI in React replacing today's, the phone client in
 React Native. The routes are those of [gui-api-audit.md](gui-api-audit.md).*
 
-DECIDED (operator, 2026-12-26, verbatim: "A2,B1,C1"). Written into docs/07; NO
+DECIDED (operator, 2026-12-26, verbatim: "A2,B1,C1"; then, of A, "Use the same
+LocalAI 's approach"). Written into docs/07; NO
 ROUTE IS BUILT.
 
 ## 0. What changes, in five lines
 
 1. 07 §7.4 says of the GUI's routes that "no client outside the node should
    rely on them". It says the opposite from now on: every route is public.
-2. Each of the GUI's routes gets a public address under `/api/v1`.
-3. Once in production, a change that would break a client opens a new version
-   beside the old one; until then `/api/v1` is changed in place.
+2. Each of the GUI's routes gets a public address under `/api`.
+3. No version in the address: a route is changed in place, and an address that
+   goes says for one release what replaces it.
 4. An error has one shape. Today there are three.
 5. A request made with the login cookie must show that it comes from Louise's
    own page.
@@ -22,7 +23,7 @@ ROUTE IS BUILT.
 Not here: the search options the API lacks, and the new name for the EU act's
 `history`. They are 05's, with 07 §7.3's `--history`, in a draft of their own.
 
-## 1. The operator's decisions (2026-12-26: A2, B1, C1)
+## 1. The operator's decisions (2026-12-26: LocalAI's approach, B1, C1)
 
 ### A. How firm is the promise to other clients?
 
@@ -32,12 +33,19 @@ under it?
 | Choice | Pros | Cons |
 |---|---|---|
 | A1. Additions any time; anything else raises a number the node states (`api` in `/api/me`), and the app says "update me" | One set of routes; an old app fails with a clear message; almost nothing to build | An old app stops working until it is updated |
-| **A2. Versions side by side** (`/api/v1`, `/api/v2`) | An old app keeps working | Two sets of routes to keep and test; every address changes now |
+| A2. Versions side by side (`/api/v1`, `/api/v2`) | An old app keeps working | Two sets of routes to keep and test; every address changes now |
 | A3. No promise (status quo) | Nothing to do | An old app breaks with no reason given |
 
-**DECIDED: A2** (the draft had recommended A1), **from production on**. Until
-then `/api/v1` alone, changed in place (operator, 2026-12-26, verbatim: "This is
-a development system keep /api/v1/ until we switch to production").
+**DECIDED, in three steps the same day:** A2; then `/api/v1` alone until
+production; then, **in force**, verbatim: "Use the same LocalAI 's approach".
+LocalAI's own source (master, read 2026-12-26, `core/http/routes/`): `/api/…`
+carries no version; `/v1/…` is OpenAI's and Anthropic's address, not its own
+version; `GET /version` states the program's; a route that goes answers 410 Gone
+for one release and points at its replacement (`ui_api.go`).
+
+| | Pros | Cons |
+|---|---|---|
+| LocalAI's approach | One set of routes, short addresses, nothing already under `/api` moves | A phone app not updated breaks at a change; a version added later leaves today's routes without a number |
 
 ### B. A button and a command of the same name
 
@@ -72,18 +80,10 @@ them; Help still describes four.
 The text and the tables of addresses are in 07 §7.4 since 2026-12-26 ("Every
 route is public", "What is not JSON") and are not repeated here.
 
-What A2 fixed beyond the draft, so that it can be kept:
-
-- every GUI route is `/api/v1/…`; `/api/versions` lists what the node answers;
-- a new version answers every route, so a client uses one version throughout;
-- commands with no explicit route are outside the promise, in production too:
-  they follow the command line, which old clients would otherwise freeze;
-- clients that are not the GUI's kind keep their unversioned addresses: OpenAI's,
-  MCP, LocalAGI, the peers, cron's `/api/mode`, and `/api/control`, `/api/search`,
-  `/api/verify`.
-
-A2 also softens B1's cost: the nine queued routes keep answering 202 at their old
-addresses until the old GUI goes.
+Commands with no explicit route follow the command line, so the GUI and the
+phone client do not call them. The nine routes marked † change from 202 to 200
+each on the day its explicit route is built: the scripts that wait for the job
+change that day.
 
 ## 3. What is left
 

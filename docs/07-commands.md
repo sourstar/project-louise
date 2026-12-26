@@ -1996,7 +1996,7 @@ rest:
   it did not (above).
 
 **Every route is public** (*amended 2026-12-26, NOT YET BUILT*; operator,
-2026-12-25: strict API only, for the whole GUI; 2026-12-26: "A2,B1,C1",
+2026-12-25: strict API only, for the whole GUI; decisions of 2026-12-26:
 docs/notes/public-api-amendment.md). The web interface is a client like any
 other: it calls the explicit routes of this section and nothing else on the
 node, and whatever it can do, a script or the phone client can do the same way.
@@ -2005,8 +2005,7 @@ the application's shell and carry no data. Until a route is built, the address
 of before is the one that answers, and it is the one the rest of this document
 writes; the change of address is made there with the route.
 
-**The names.** A public route is `/api/v1/…`, the tree's names after the
-version. An act that is a command has the command's name (above). One that is
+**The names.** An act that is a command has the command's name (above). One that is
 not is named under the same tree. A collection is named by the `collection`
 key, in the query of a `GET` and in the body otherwise, never in the path; a raw
 or multipart body leaves it in the query.
@@ -2014,39 +2013,28 @@ or multipart body leaves it in the query.
 **At once, or queued.** An explicit route answers when the act is written (200),
 and the worker takes it up at its next round; sent a key that only its command
 knows, it is queued as that command. What signs, or outlives a request, is
-queued (202) and followed at `/api/v1/jobs/<id>`. A command with no explicit
+queued (202) and followed at `/api/jobs/<id>`. A command with no explicit
 route is queued as above. `/openapi.json` describes the explicit routes.
 
-**One version until production** (operator, 2026-12-26: "This is a development
-system keep /api/v1/ until we switch to production"). Until the operator says
-that Louise is in production, `/api/v1/` is the only version: a change that would
-break a client is made in it, named and dated in this section, the web interface
-and the phone client changed with it. No `/api/v2/` is opened and no old form is
-kept. What follows binds from that switch on.
+**No version in the address, as LocalAI** (operator, 2026-12-26: "Use the same
+LocalAI 's approach"; it replaces the choice of `/api/v1` made the same day). A
+route, a key a request may leave out and a key of an answer may be ADDED at any
+time, and a client ignores the keys it does not know. Removing or renaming one,
+giving it another meaning, or requiring a new one changes the route in place: it
+is named and dated in this section, and the web interface and the phone client
+are changed with it. An address that goes answers 410 for one release, its
+`detail` naming the address that replaces it. `GET /version`, open, states what
+the node runs: the platform image (`{"version": "sha256:…"}`), so that a client
+can tell that the node changed under it. A command with no explicit route is
+the command line over HTTP and changes with the command: the web interface and
+the phone client do not call one.
 
-**Versions side by side** (from production on). Within a version a route, a key a request may leave
-out and a key of an answer may be ADDED at any time, and a client ignores the
-keys it does not know. Nothing else changes in it. Removing or renaming a route
-or a key, giving one another meaning, or requiring a new one is an amendment of
-this section and opens the next version: `/api/v2/…` then answers EVERY route,
-the changed ones in their new form and the others by the same function, and
-`/api/v1/…` keeps answering as it did, so an older phone client keeps working. A
-version is removed only on the operator's word, once the node's access log shows
-no caller. `GET /api/versions`, open, lists those the node answers
-(`{"versions": [1]}`). A refusal the invariants or a licence impose holds in every
-version from the day it is made. A command with no explicit route is the command
-line over HTTP: it changes with the command and is outside this promise, so the
-web interface and the phone client do not call one.
-
-**Without a version**, for callers that are not the web interface's kind of
-client: `/v1/…` (OpenAI's), `/api/ask/mcp` (the protocol states its own
-version), `/api/collections/…` (LocalAGI's), the peers' messages under
-`/api/share/` (09 §9.9), `/api/mode` (cron jobs), and three routes from before the
-tree, each the same as a command: `/api/control` (`node pause` / `resume`),
-`/api/search` (`ask search`) and `/api/verify` (T4 on demand, 03 §3.5). The
-web interface calls the mode and the run mode as `/api/v1/mode` and
-`/api/v1/control`. Every other unversioned address goes with the old web
-interface.
+**Kept for the clients that call them**, whatever becomes of the old web
+interface: `/v1/…` (OpenAI's), `/api/ask/mcp`, `/api/collections/…` (LocalAGI's),
+the peers' messages under `/api/share/` (09 §9.9), `/api/mode` (cron jobs), and
+three routes from before the tree, each the same as a command: `/api/control`
+(`node pause` / `resume`), `/api/search` (`ask search`) and `/api/verify` (T4 on
+demand, 03 §3.5).
 
 **Errors.** Every answer that is not a success is JSON with `detail`: the reason,
 in words a reader can be shown. 400 and 422, the request does not read (at 422
@@ -2061,72 +2049,71 @@ ask again; 500, it failed. A command's answer keeps `exit` and `message`, and an
 header without the node's permission, which it never gives. `SameSite=Lax` alone
 does not stop another service on the same host at another port: to a browser
 that is the same site. It is OWASP's custom-header defence. A bearer token or
-`X-Admin-Token` needs no such header. The old pages send none: the `/api/v1/`
-addresses ask for it from the start, the old ones never.
+`X-Admin-Token` needs no such header. The old pages send none: the new
+addresses of the tables ask for it from the start, every other from the day the
+old pages go.
 
-**Who.** Every route under `/api/v1/ask/` is for a reader the node admits, and
+**Who.** Every route under `/api/ask/` is for a reader the node admits, and
 obeys what is hidden from them, the deposit and the licence, by its row of
-`app/reader_gives.toml`. `/api/versions`, `/api/v1/login`, `/api/v1/logout` and
-`/api/v1/me` are open. Every other `/api/v1/` route takes the admin token or an
-admin's. *Enforced, once built, by test: the application calls no route outside
-this section; every `/api/v1/` route is in one of these three groups; a cookie
+`app/reader_gives.toml`. `/version`, `/api/login`, `/api/logout` and
+`/api/me` are open. The routes kept above have the rule they have. Every other
+`/api` route takes the admin token or an admin's. *Enforced, once built, by test: the application calls no route outside
+this section; every `/api` route is in one of these groups; a cookie
 request without the header is refused.*
 
 **The addresses.** The old address answers too until the old web interface goes;
-then neither it nor the template behind it stays. **†**: a command of that name
-is queued at the unversioned address today, and the `/api/v1/` route answers at
-once. An explicit route that is under `/api` already and is not in the tables
-(`/api/ask/search`, `chat`, `lookup`, `traverse`, `facets`, `figure`; the creates,
-`/api/share/fetch`, `/api/share/offer/show`, `/api/refs`, `/api/encoders/suggest`,
-`/api/jobs/<id>`, …) takes the same name under `/api/v1/`.
+then neither it nor the template behind it stays. **†**: a command route
+of that name exists and is queued today (202); it answers at once (200) from the
+day its explicit route is built. An explicit route that is under `/api` already
+and is not in the tables stays where it is.
 
 **Reader**
 
 | new | today | what it does |
 |---|---|---|
-| `/api/v1/ask/<rest>`, same method | `/ask/<rest>`: `relay`, `relay/<id>`, `relay/<id>/events`, `active`, `followups`, `suggest`, `translate`, `translate/stream`, `voice`, `voices`, `voice/name`, `voice/phrases`, `voice/heard`, `voice/fillers`, `voice/fillers/<id>`, `voice/fillers/used`, `voice/report`, `voice/timeline`, `voiceprint` | as today, but `relay`'s `result` event gives the hits as JSON, not HTML |
-| `POST /api/v1/ask/pdf` | `POST /ask/pdf` | one body: the page's `mode`, `results` and `reranked_from` are added to it |
-| `GET /api/v1/ask/options` | `GET /ask` | what the page offers: collections, annotations, languages, limits, voice |
-| `GET /api/v1/ask/document?collection=&id=` | `GET /read/<c>/<id>` | the text, its highlights, footnotes, plates and credits |
-| `GET /api/v1/ask/document/screen` | `GET /read/<c>/<id>/screen` | its first screen, to translate ahead |
-| `GET /api/v1/ask/library` | `GET /library` | the reader's Library |
-| `GET /api/v1/ask/connect` | `GET /connect` | how to reach the node, with the caller's own token |
-| `GET /api/v1/ask/skill.md`, `skill.zip` | `/connect/louise-skill.md`, `.zip` | the agent skill |
-| `POST /api/v1/login`, `POST /api/v1/logout` | `POST /login`, `POST /admin/login`, `POST /logout` | one login: it takes the admin token too |
-| `GET /api/v1/me` | `GET /api/me` | who the caller is |
+| `/api/ask/<rest>`, same method | `/ask/<rest>`: `relay`, `relay/<id>`, `relay/<id>/events`, `active`, `followups`, `suggest`, `translate`, `translate/stream`, `voice`, `voices`, `voice/name`, `voice/phrases`, `voice/heard`, `voice/fillers`, `voice/fillers/<id>`, `voice/fillers/used`, `voice/report`, `voice/timeline`, `voiceprint` | as today, but `relay`'s `result` event gives the hits as JSON, not HTML |
+| `POST /api/ask/pdf` | `POST /ask/pdf` | one body: the page's `mode`, `results` and `reranked_from` are added to it |
+| `GET /api/ask/options` | `GET /ask` | what the page offers: collections, annotations, languages, limits, voice |
+| `GET /api/ask/document?collection=&id=` | `GET /read/<c>/<id>` | the text, its highlights, footnotes, plates and credits |
+| `GET /api/ask/document/screen` | `GET /read/<c>/<id>/screen` | its first screen, to translate ahead |
+| `GET /api/ask/library` | `GET /library` | the reader's Library |
+| `GET /api/ask/connect` | `GET /connect` | how to reach the node, with the caller's own token |
+| `GET /api/ask/skill.md`, `skill.zip` | `/connect/louise-skill.md`, `.zip` | the agent skill |
+| `POST /api/login`, `POST /api/logout` | `POST /login`, `POST /admin/login`, `POST /logout` | one login: it takes the admin token too |
+| `GET /api/me` | the same | who the caller is |
 
 **Library and Archive** (admin)
 
 | new | today, under `/admin/library/<name>/` | what it does |
 |---|---|---|
-| `GET /api/v1/hold/collection/cards[?collection=]` | `GET /admin/library`, `GET /admin/archive` | every card, or one |
-| `POST /api/v1/hold/config/apply` † `{collection, set: {key: value}}` | `embed-mode`, `embed-slices`, `embed-kinds`, `embed-select`, `share`, `hidden`, `title`, `method` | writes the file's keys; `null` takes one out. A list of `KEY=VALUE` is still taken |
-| `POST /api/v1/hold/collection/lock` †, `unlock` † | `lock` | |
-| `POST /api/v1/hold/collection/state` † `{collection, state, apply}` | `state/plan`, `state` | without `apply`, the plan, as the command does |
-| `POST /api/v1/hold/collection/ask-again` † | `ask-again` | |
-| `GET /api/v1/hold/collection/terms` | `terms` | the terms to read, and their hash |
-| `POST /api/v1/hold/collection/ack` † `{collection, terms_sha256}` | `ack` | of the text read, by its hash. With the command's `yes`, `web_sources` or `origin_unchecked`: queued, as today |
-| `POST /api/v1/node/resume` †, `/api/v1/node/unfreeze` † | `resume`, `unfreeze` | |
-| `POST /api/v1/hold/collection/grow/plan`, `grow/run`, `grow/read` | the same | |
-| `POST /api/v1/hold/collection/discover`, `reset` | the same | look at the corpus again; clear a stage |
-| `POST /api/v1/hold/collection/remove` `{collection, mode}` | `remove` | `retire` or `forget` |
-| `POST /api/v1/hold/bundle/export`, `GET …/export/<job>`, `POST /api/v1/hold/bundle/import` | `bundle/export`, `bundle/export/<job>`, `bundle/import` | |
+| `GET /api/hold/collection/cards[?collection=]` | `GET /admin/library`, `GET /admin/archive` | every card, or one |
+| `POST /api/hold/config/apply` † `{collection, set: {key: value}}` | `embed-mode`, `embed-slices`, `embed-kinds`, `embed-select`, `share`, `hidden`, `title`, `method` | writes the file's keys; `null` takes one out. A list of `KEY=VALUE` is still taken |
+| `POST /api/hold/collection/lock` †, `unlock` † | `lock` | |
+| `POST /api/hold/collection/state` † `{collection, state, apply}` | `state/plan`, `state` | without `apply`, the plan, as the command does |
+| `POST /api/hold/collection/ask-again` † | `ask-again` | |
+| `GET /api/hold/collection/terms` | `terms` | the terms to read, and their hash |
+| `POST /api/hold/collection/ack` † `{collection, terms_sha256}` | `ack` | of the text read, by its hash. With the command's `yes`, `web_sources` or `origin_unchecked`: queued, as today |
+| `POST /api/node/resume` †, `/api/node/unfreeze` † | `resume`, `unfreeze` | |
+| `POST /api/hold/collection/grow/plan`, `grow/run`, `grow/read` | the same | |
+| `POST /api/hold/collection/discover`, `reset` | the same | look at the corpus again; clear a stage |
+| `POST /api/hold/collection/remove` `{collection, mode}` | `remove` | `retire` or `forget` |
+| `POST /api/hold/bundle/export`, `GET …/export/<job>`, `POST /api/hold/bundle/import` | `bundle/export`, `bundle/export/<job>`, `bundle/import` | |
 
 **Network, System, Users** (admin)
 
 | new | today | what it does |
 |---|---|---|
-| `GET /api/v1/node/bandwidth/stream`, `POST /api/v1/node/bandwidth/override` | `/admin/network/bandwidth/…` | |
-| `GET /api/v1/share/seeding/show?collection=` | `/admin/network/seeding/members` | one collection's torrents |
-| `GET /api/v1/node/identity/show`, `POST /api/v1/node/identity/set` † | `/admin/network/identity` | |
-| `GET /api/v1/node/show` | `GET /admin/system` | gains the settings in force, health, refusals, the boot report and pins |
-| `GET /api/v1/node/log`, `GET /api/v1/node/cards` | `/admin/system/log`, `/admin/system/gpu` | the log; the cards, their models and memory |
-| `POST /api/v1/node/models/set`, `/api/v1/node/modes/set`, `/api/v1/node/pins/clear` | `/admin/system/models`, `/modes`, `/pins/clear-failures` | JSON in and out, where a form was |
-| `GET /api/v1/users` | `GET /admin/users`, `GET /admin/api/users` | gains the collections, annotations and voices to choose from |
-| `/api/v1/users…`, `/api/v1/guest`, same methods | `/admin/api/users…`, `/admin/api/guest` | |
+| `GET /api/node/bandwidth/stream`, `POST /api/node/bandwidth/override` | `/admin/network/bandwidth/…` | |
+| `GET /api/share/seeding/show?collection=` | `/admin/network/seeding/members` | one collection's torrents |
+| `GET /api/node/identity/show`, `POST /api/node/identity/set` † | `/admin/network/identity` | |
+| `GET /api/node/show` | `GET /admin/system` | gains the settings in force, health, refusals, the boot report and pins |
+| `GET /api/node/log`, `GET /api/node/cards` | `/admin/system/log`, `/admin/system/gpu` | the log; the cards, their models and memory |
+| `POST /api/node/models/set`, `/api/node/modes/set`, `/api/node/pins/clear` | `/admin/system/models`, `/modes`, `/pins/clear-failures` | JSON in and out, where a form was |
+| `GET /api/users` | `GET /admin/users`, `GET /admin/api/users` | gains the collections, annotations and voices to choose from |
+| `/api/users…`, `/api/guest`, same methods | `/admin/api/users…`, `/admin/api/guest` | |
 
 **Not carried over.** `POST /ask/query` (the relay does it),
-`/admin/library/new/preview` and `new/create` (dead), `/admin/system/mode` (`/api/v1/mode` does it), and the routes of one
+`/admin/library/new/preview` and `new/create` (dead), `/admin/system/mode` (`/api/mode` does it), and the routes of one
 collection per node: `/api/status`, `/api/stats`, `/api/events`, `/api/scope`,
 `/api/discover`, `/api/reset`, `/api/books…`. They are removed with the old GUI,
 once the node's access log shows no caller.
@@ -2149,19 +2136,19 @@ choice with it. In query mode, and only there, `/api/control` refuses
 `running` (409, saying to switch to embed or custom mode). `/api/status`
 states the mode beside the run mode.
 
-**What is not JSON** (*amended 2026-12-26; the `/api/v1/` addresses not yet
-built*). Bytes travel as bytes, never base64 inside JSON, and a stream as a
+**What is not JSON** (*amended 2026-12-26; the addresses the
+tables call new are not yet built*). Bytes travel as bytes, never base64 inside JSON, and a stream as a
 stream. These routes, and no other:
 
 | route | answers |
 |---|---|
-| `/api/v1/ask/figure` | an image, or its file (below) |
-| `/api/v1/ask/pdf`, `/api/v1/ask/pdf/<id>` | a PDF |
-| `/v1/audio/speech`, `/api/v1/ask/voice/fillers/<id>` | audio |
-| `/api/v1/ask/skill.md`, `/api/v1/ask/skill.zip` | the agent skill |
-| `/api/v1/hold/bundle/export/<job>` | the bundle, once its job has made it (JSON until then) |
-| `/api/v1/ask/relay/<id>/events`, `/api/v1/node/bandwidth/stream` | Server-Sent Events, each event's data JSON |
-| `/api/v1/ask/translate/stream` | one JSON object per line |
+| `/api/ask/figure` | an image, or its file (below) |
+| `/api/ask/pdf`, `/api/ask/pdf/<id>` | a PDF |
+| `/v1/audio/speech`, `/api/ask/voice/fillers/<id>` | audio |
+| `/api/ask/skill.md`, `/api/ask/skill.zip` | the agent skill |
+| `/api/hold/bundle/export/<job>` | the bundle, once its job has made it (JSON until then) |
+| `/api/ask/relay/<id>/events`, `/api/node/bandwidth/stream` | Server-Sent Events, each event's data JSON |
+| `/api/ask/translate/stream` | one JSON object per line |
 | `/v1/chat/completions` with `stream` | OpenAI's stream |
 
 Taken as raw bytes: a claims file and a bundle. Taken as multipart: audio clips.
