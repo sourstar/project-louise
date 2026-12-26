@@ -9,7 +9,9 @@ import { told, type Heading, type Position } from './place.ts';
 export interface Mark { x: number; y: number; name: string; kind: 'now' | 'new' | 'known' }
 /** `x`, `y`: from the middle, 1 being `radius_m`; `y` grows downwards. `north`: where it lies, clockwise from above;
  *  `ahead`: whether above is the way the reader goes. */
-export interface Drawing { radius_m: number; ahead: boolean; north: number; marks: Mark[]; ground?: Ground & Named }
+export interface Drawing { radius_m: number; ahead: boolean; north: number; marks: Mark[]; ground?: Ground & Named;
+  /** The way to where the reader goes, what is left of it: lines as `Ground`'s. `goal`: its end, where it is on the map. */
+  way?: number[][]; goal?: { x: number; y: number; name: string } }
 
 /** What `/api/ask/streets` gives: metres east and north of where it was asked for, a line `[e, n, e, n, …]`. `names`: which
  *  lines of `main` and of `streets` each is of; an older node says none. */
@@ -22,6 +24,8 @@ export type Ground = Pick<Streets, 'main' | 'streets' | 'rivers' | 'water' | 'cr
 export interface Named { here?: string; roads: { name: string; along: [number, number, number, number] }[] }
 export interface Held { from: Where; streets: Streets }
 interface Where { latitude: number; longitude: number }
+/** `[latitude, longitude]` each, from where the reader is on. */
+export interface Ahead { line: [number, number][]; name: string }
 
 const RADII = [250, 500, 1000, 2000, 4000, 8000];
 const MARKS = 12, EVERY = 5_000, ASK_AGAIN = 15_000, ASK_LONG = 15_000, STREETS_AGAIN = 60_000;
@@ -145,7 +149,36 @@ export function named(held: Held, at: Where, heading: number | null, radius_m: n
     .filter(r => !seen.has(r.name) && seen.add(r.name)).slice(0, ROADS).map(({ name, along }) => ({ name, along })) };
 }
 
-export function draw(at: NonNullable<ReturnType<typeof told>>, speed: number | null, places: Near[], now: string | null, known: (key: string) => boolean, was = 0, held: Held | null = null): Drawing {
+/** The way on the drawing, cut to its square; its end where it lies in the circle. */
+export function way(to: Ahead, at: Where, heading: number, radius_m: number): Pick<Drawing, 'way' | 'goal'> {
+  const cos = Math.cos(heading * rad), sin = Math.sin(heading * rad), k = 1000 / radius_m, out: number[][] = [];
+  const spots = to.line.map(([latitude, longitude]) => { const [e, n] = offset(at, { latitude, longitude }); return [(e * cos - n * sin) * k, -(e * sin + n * cos) * k] as const; });
+  let run: number[] = [];
+  for (let i = 0; i + 1 < spots.length; i++) {
+    const [ax, ay] = spots[i]!, [bx, by] = spots[i + 1]!;
+    // the part of the piece in a square a little wider than the picture (Liang and Barsky): a motorway's is kilometres long
+    let s = 0, e = 1;
+    for (const [d, a] of [[bx - ax, ax], [by - ay, ay]] as const) {
+      if (!d) { if (Math.abs(a) > 1100) e = -1; continue; }
+      const p = (-1100 - a) / d, q = (1100 - a) / d;
+      s = Math.max(s, Math.min(p, q)); e = Math.min(e, Math.max(p, q));
+    }
+    if (s >= e) { if (run.length) out.push(run); run = []; continue; }
+    const spot = (t: number) => [Math.round(ax + t * (bx - ax)) + 0, Math.round(ay + t * (by - ay)) + 0];
+    if (s > 0 && run.length) { out.push(run); run = []; }
+    if (!run.length) run.push(...spot(s));
+    run.push(...spot(e));
+    if (e < 1) { out.push(run); run = []; }
+  }
+  if (run.length) out.push(run);
+  const end = spots.at(-1);
+  return { way: out, ...(end && Math.hypot(...end) <= 1000 && { goal: { x: Math.round(end[0] / 10) / 100 + 0, y: Math.round(end[1] / 10) / 100 + 0, name: to.name } }) };
+}
+
+/** Its name is written once, where it is among the places too. */
+const ending = (w: ReturnType<typeof way>, marks: Mark[]) => (w.goal && marks.some(m => m.name === w.goal!.name) ? { ...w, goal: { ...w.goal, name: '' } } : w);
+
+export function draw(at: NonNullable<ReturnType<typeof told>>, speed: number | null, places: Near[], now: string | null, known: (key: string) => boolean, was = 0, held: Held | null = null, to: Ahead | null = null): Drawing {
   const seen = places.flatMap(p => {
     if (p.latitude === undefined || p.longitude === undefined) return [];
     const [east, north] = offset(at, { latitude: p.latitude, longitude: p.longitude });
@@ -158,7 +191,7 @@ export function draw(at: NonNullable<ReturnType<typeof told>>, speed: number | n
   const order = { now: 0, new: 1, known: 2 };
   // the node's order within a kind: near and well known first
   return { radius_m: r, ahead: at.heading !== null, north: Math.round((360 - (at.heading ?? 0)) % 360), marks: marks.sort((a, b) => order[a.kind] - order[b.kind]).slice(0, MARKS),
-    ...(held && { ground: { ...ground(held, at, at.heading ?? 0, r), ...named(held, at, at.heading, r) } }) };
+    ...(held && { ground: { ...ground(held, at, at.heading ?? 0, r), ...named(held, at, at.heading, r) } }), ...(to && ending(way(to, at, at.heading ?? 0, r), marks)) };
 }
 
 interface Does {
@@ -171,6 +204,8 @@ interface Does {
   /** The guide: on, held, and the place told of. */
   guide(): { on: boolean; held: boolean; place: Near | null };
   known(key: string): boolean;
+  /** Where the reader goes, if anywhere. */
+  way?(): Ahead | null;
   now?: () => number;
 }
 
@@ -210,7 +245,7 @@ export class CarMap {
     if (!this.from || (now - this.drawn < EVERY && place === this.place)) return;
     this.drawn = now; this.place = place;
     const all = g.place && !this.places.some(p => p.key === place) ? [g.place, ...this.places] : this.places;
-    const d = draw(where, position.speed, all, place, k => this.does.known(k), this.radius, this.held);
+    const d = draw(where, position.speed, all, place, k => this.does.known(k), this.radius, this.held, this.does.way?.() ?? null);
     this.radius = d.radius_m;
     this.lay(where, now);
     this.does.show(d);

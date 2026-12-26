@@ -164,6 +164,13 @@ class CarTest {
     assertEquals("an island", 0x0E141B, at(-400, 600))
     assertEquals("a street", 0x25313C, at(0, -850))
     assertEquals("a main street, in the circle alone", listOf(0x465867, 0x0E141B), listOf(at(-300, 900), at(-880, 900)))
+    // where the reader goes: over the streets, and its end is written
+    val led = MapPicture.png(said.replaceFirst("{", """{"way":[[0,0,0,-850,-600,-850],[-1100,0,-900,-400]],"goal":{"x":-0.6,"y":-0.85,"name":"Colmar"},"""))
+    System.getenv("LOUISE_MAP_OUT")?.let { java.io.File("$it.way.png").writeBytes(led) }
+    val shown = BitmapFactory.decodeByteArray(led, 0, led.size)
+    fun over(x: Int, y: Int) = shown.getPixel((360 + x * 0.3168f).toInt(), (360 + y * 0.3168f).toInt()) and 0xFFFFFF
+    assertEquals("the way over a street, not outside the circle", listOf(0x2F8F88, 0x0E141B), listOf(over(0, -850), over(-1030, -130)))
+    assertTrue(MapPicture.names.toString(), "Colmar" in MapPicture.names)
     Car.draw(picture); settle()
     assertNull("no guide, no map", player.mediaMetadata.artworkData)
     Car.show(Car.Shown("telling", "Frauenkirche", "")); Car.draw(picture); settle()

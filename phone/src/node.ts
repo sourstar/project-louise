@@ -5,6 +5,7 @@
 import type { Me, Options } from '../../gui/src/types';
 import type { Around } from './guide.ts';
 import type { Streets } from './map.ts';
+import type { Route } from './way.ts';
 
 export class Refused extends Error {
   readonly status: number;
@@ -31,6 +32,9 @@ export interface Voiceprint {
 export type JobKind = 'search' | 'answer';
 
 const job = (id: string) => '/api/ask/relay/' + encodeURIComponent(id);
+
+/** The language alone: a phone's says its week and its thermometer too, "en-DE-u-fw-mon-mu-celsius", and is refused as too long. */
+const plain = (lang: string) => lang.replace(/-[a-z0-9]-.*$/i, '');
 
 export class Node {
   readonly address: string;
@@ -70,10 +74,14 @@ export class Node {
   streets(p: { latitude: number; longitude: number; radius_m: number }, signal: AbortSignal) {
     return this.request('POST', '/api/ask/streets', { type: 'application/json', data: JSON.stringify(p) }, signal).then(r => r.json() as Promise<Streets>);
   }
+  /** The way to a place, by its name or where it lies, on the node's own roads. A long one takes it a minute. */
+  route(from: { latitude: number; longitude: number }, to: { name: string } | { latitude: number; longitude: number }, lang: string, signal: AbortSignal) {
+    const data = { latitude: from.latitude, longitude: from.longitude, lang: plain(lang), ...('name' in to ? { to: to.name.slice(0, 200) } : { to_latitude: to.latitude, to_longitude: to.longitude }) };
+    return this.request('POST', '/api/ask/route', { type: 'application/json', data: JSON.stringify(data) }, signal).then(r => r.json() as Promise<Route>);
+  }
   /** What is around a position, by the node's own collections: `said` is one sentence of it. */
   places(p: { latitude: number; longitude: number; accuracy: number | null; heading: number | null; lang?: string; limit?: number }, signal: AbortSignal) {
-    // the language alone: a phone's says its week and its thermometer too, "en-DE-u-fw-mon-mu-celsius", and is refused as too long
-    const lang = p.lang?.replace(/-[a-z0-9]-.*$/i, '');
+    const lang = p.lang && plain(p.lang);
     return this.request('POST', '/api/ask/places', { type: 'application/json', data: JSON.stringify({ ...p, lang }) }, signal).then(r => r.json() as Promise<Around & { said: string | null }>);
   }
   /** The microphone is open: the node keeps the question's models ready. */

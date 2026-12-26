@@ -22,6 +22,8 @@ import { useStore } from './store.ts';
 import { choicesFile, toldFile } from './told.ts';
 import { Button, Note, Panel } from './ui.tsx';
 import { VoicePanel } from './VoicePanel.tsx';
+import { ended, goal, unknown, wayTo } from './goal.ts';
+import { Way } from './way.ts';
 
 function Source({ hit, label }: { hit: Hit; label: string }) {
   const [open, setOpen] = useState(false);
@@ -50,8 +52,8 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
   useEffect(() => () => ear.end(), [ear]);
   const reading = useMemo(() => new Reading(node, play, v => { setVoice(v); if (v.failed) ear.tone('failed'); }), [node, ear]);
   const [options, setOptions] = useState<Options | null>(null);
-  const [here, setHere] = useState(false), [guided, setGuided] = useState(false), company = useMemo(() => new Company(toldFile, me), [me]), [giving, setGiving] = useState(false), waits = useRef(false), atWork = useRef<() => boolean>(() => false), { others } = useStore(company.shown), guide = useRef<Guide | null>(null), map = useRef<CarMap | null>(null);
-  const place = usePlace(here || guided, guided ? (p, h) => { ear.rest(atWork.current()); guide.current?.at(p, h); map.current?.at(p, h); } : null, options?.voice.input.available ?? true), [lost, setLost] = useState('');
+  const [here, setHere] = useState(false), [guided, setGuided] = useState(false), company = useMemo(() => new Company(toldFile, me), [me]), [giving, setGiving] = useState(false), waits = useRef(false), atWork = useRef<() => boolean>(() => false), { others } = useStore(company.shown), guide = useRef<Guide | null>(null), map = useRef<CarMap | null>(null), way = useRef<Way | null>(null), aloud = useRef('');
+  const place = usePlace(here || guided, guided ? (p, h) => { ear.rest(atWork.current()); way.current?.at(p); guide.current?.at(p, h); map.current?.at(p, h); } : null, options?.voice.input.available ?? true), [lost, setLost] = useState('');
   const now = useRef({ here: here || guided, place }); now.current = { here: here || guided, place };
   const session = useMemo(() => {
     const where: Where = async stop => {
@@ -80,8 +82,20 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
   const [text, setText] = useState(''), [wrong, setWrong] = useState(''), [writing, setWriting] = useState(false);
   const ask = (question: string, how: { spoken?: boolean } = {}) => { setText(''); setWrong(''); void session.ask(question, how).then(did => { if (did === 'failed' || did === 'nothing') ear.tone('failed'); }); };
   const missed = (why: string) => { setWrong(why); ear.tone('failed'); };
-  /** Something said aloud: while guided, who is there, taken and said back; else a question. */
+  const startGuide = () => { if (!guide.current?.shown.get().on) { company.begin(); setGuided(true); guide.current?.set(true); } };
+  /** "Take me to Colmar", "stop the route": done, and said back where it was spoken. False: it is none of these. */
+  const go = (words: string, spoken: boolean): boolean => {
+    const g = goal(words, locale().split('-')[0]!);
+    if (!g || (g.kind === 'end' && !way.current?.shown.get().name)) return false;
+    setText(''); setWrong(''); session.stop(); reading.stop();
+    if (g.kind === 'end') { way.current?.end(); if (spoken) reading.read(ended(g.lang)); return true; }
+    aloud.current = spoken ? g.lang : '';
+    startGuide(); way.current?.to(g.names);
+    return true;
+  };
+  /** Something said aloud: where to; while guided, who is there, taken and said back; else a question. */
   const say = (words: string, by: Heard | null = null) => {
+    if (go(words, true)) return;
     const back = guide.current?.shown.get().on ? company.told(words, locale().split('-')[0]!, by) : null;
     if (back === null) { ask(words, { spoken: true }); return; }
     setText(''); setWrong(''); session.stop(); reading.read(back);
@@ -116,7 +130,11 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
   const busy = s.phase === 'searching' || s.phase === 'answering';
   const recording = useRef(false); recording.current = mic !== 'off' || writing || giving;
   const guiding = useMemo(() => new Guide({
-    around: async (p, stop) => { const got = await node.places({ ...p, lang: locale(), limit: GUIDE_PLACES }, stop); map.current?.took(p, got.places); return got; },
+    around: async (p, stop) => {
+      const got = await node.places({ ...p, ...way.current?.ahead(p), lang: locale(), limit: GUIDE_PLACES }, stop);
+      map.current?.took(p, got.places);
+      return way.current?.sorted(got, p) ?? got;
+    },
     tell: tale => session.tell(tale, locale().split('-')[0]!),
     stop: () => { reading.stop(); session.stop(); }, memory: company,
     // read where it is, not as last drawn: a locked screen is not drawn
@@ -130,11 +148,23 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
     if (on) { reading.stop(); session.stop(); if (!guiding.shown.get().held) { guiding.hold(true); waits.current = guiding.shown.get().held; } }
     else if (waits.current) { waits.current = false; guiding.hold(false); }
   };
+  const going = useMemo(() => new Way({
+    route: (from, to, stop) => node.route(from, to, locale(), stop).catch((e: unknown) => { throw e instanceof Refused && e.status === 404 ? new Error('it is too old for this') : e; }),
+    answered: a => {
+      const lang = aloud.current;
+      aloud.current = '';
+      if (!lang || atWork.current()) return;          // the panel says it
+      reading.read('unknown' in a ? unknown(a.unknown, lang) : 'why' in a ? a.why : wayTo(a.to, a.length_m, a.seconds, lang));
+    },
+  }), [node, reading]);
+  way.current = going;
+  useEffect(() => () => going.end(), [going]);
   const drawing = useMemo(() => new CarMap({
     around: (p, stop) => node.places({ ...p, lang: locale(), limit: GUIDE_PLACES }, stop),
     streets: (p, stop) => node.streets(p, stop),
     show: car.map, car: car.connected, guide: () => guiding.shown.get(), known: k => company.of(k) !== null,
-  }), [node, guiding, company]);
+    way: () => { const line = going.rest(); return line && { line, name: going.shown.get().name }; },
+  }), [node, guiding, company, going]);
   map.current = drawing;
   useEffect(() => () => { guiding.set(false); drawing.gone(); }, [guiding, drawing]);
   useEffect(() => {
@@ -162,7 +192,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
         {options && !giving && <ChoicesPanel choices={choices} offered={options} />}
         <VoicePanel node={node} lang={locale().split('-')[0]!} guided={guided} others={others.map(o => o.name)} busy={give} />
         {!guided && !giving && <PlacePanel on={here} setOn={setHere} place={place} />}
-        {!giving && <GuidePanel guide={guiding} company={company} start={() => { company.begin(); setGuided(true); guiding.set(true); }} stop={() => { guiding.set(false); drawing.gone(); setGuided(false); }} />}
+        {!giving && <GuidePanel guide={guiding} way={going} company={company} start={startGuide} stop={() => { going.end(); guiding.set(false); drawing.gone(); setGuided(false); }} />}
         {guided && !!place.why && <Note wrong>{place.why}</Note>}
         {!!s.question && <Text style={[S.text, S.bold]}>{s.question}</Text>}
         {!!s.near && <Note>{s.near}</Note>}
@@ -186,7 +216,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
       {!giving && <View style={S.bar}>
         <TextInput style={S.input} multiline accessibilityLabel="Your question" placeholder={session.follows ? 'Ask more about it' : 'Ask Louise'} placeholderTextColor="#7f909d" value={text} onChangeText={setText} />
         {options?.voice.input.available && !text.trim() && <Button says={mic === 'off' ? 'Speak' : 'Done'} kind={mic === 'recording' ? 'recording' : 'primary'} disabled={writing} press={() => speak()} />}
-        {busy ? <Button says="Stop" press={() => session.stop()} /> : !!text.trim() && <Button says="Ask" kind="primary" press={() => (guided && company.told(text, locale().split('-')[0]!, null) !== null ? setText('') : ask(text))} />}
+        {busy ? <Button says="Stop" press={() => session.stop()} /> : !!text.trim() && <Button says="Ask" kind="primary" press={() => (go(text, false) ? undefined : guided && company.told(text, locale().split('-')[0]!, null) !== null ? setText('') : ask(text))} />}
         {!busy && session.follows && !text.trim() && mic === 'off' && <Button says="New" label="Start a new conversation" press={() => { reading.stop(); session.forget(); }} />}
       </View>}
     </KeyboardAvoidingView>

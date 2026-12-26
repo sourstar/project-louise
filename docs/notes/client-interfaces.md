@@ -401,7 +401,7 @@ and the compass value".
       text to search, and nothing of it is embedded or shared. Pros: no other
       service, no region to choose, one resumable download. Cons: 70 GB (twice
       that while a newer one comes); renewed by hand (`node streets get`); the
-      cutting is Protomaps', so a street is as they draw it; no route is shown.
+      cutting is Protomaps', so a street is as they draw it.
     - **The streets' names** (operator, 2026-12-26: "start the street names on
       the car map"). The street the reader is on is written level at the
       bottom: ahead being up, along its line it would stand on end. It is the
@@ -414,17 +414,30 @@ and the compass value".
       Pros: a glance says where one is. Cons: answers ~20 % larger; more to
       read while driving; the picture is drawn every five seconds, so after a
       turn the old name stands that long.
-    - **A route: PROPOSED, NOT BUILT** (operator, 2026-12-26: "start the route on
-      the car map"). No service may be told where the reader goes, so the node
-      works it out. BRouter (MIT, one jar) with its ready road files: 1,142
-      files, 10.1 GB for the world, made again weekly (counted 2026-12-26).
-      Tried in the cloud container, one search each: 149 km in 2.5 s, 359 km in
-      14 s, ~300 MB of memory (`car-fast`). Release 1.6.3 needs the
-      `lookups.dat` its server publishes today (version 11). An end no car
-      reaches (a park) is refused, so an end is moved to the nearest street
-      first. No traffic and no closures are known. Valhalla was not tried: no
-      ready files for the world were found, and its build takes days by its
-      users' reports.
+    - **The way to a place** (operator, 2026-12-26: "yes, build the route to a
+      destination with BRouter"). "Take me to Colmar", said or written, in the
+      thirteen languages (`goal.ts`, by pattern: a sentence that is none is a
+      question). The guide starts, the node finds the place in its own place index
+      and the way on its own roads (`POST /api/ask/route`, 06 §6.5), and the place,
+      the length and the time are said back. Of several places of the name the
+      likeliest is taken and up to four others can be tapped.
+      - On the map: what is left of the way, and its end.
+      - The guide looks half a minute ahead ALONG the way, not around the reader,
+        and tells of the best places within 1.5 km of it in the order they are
+        passed (`way.ts` `sorted`).
+      - 80 m off it (and the phone's own error) for 8 s, the way is found again
+        from there, at most every 30 s. 120 m from its end it is over.
+      - Where the reader goes is kept nowhere on the phone, and never in a log of
+        the node.
+      - BRouter (MIT, one jar) with its ready road files, 10 GB for the world.
+        Measured in the cloud container: 1.2 s in a town, 21 s for 425 km, 32 s for
+        781 km, bounded at 100 s.
+      Pros: nobody is told where the reader goes; the stories come in the order of
+      the way. Cons: no turn is announced; no traffic and no closures are known; a
+      long way takes half a minute, and as long again after leaving it; a name is
+      found only as Wikidata writes it (no street addresses); a bent name in Polish,
+      Russian and Turkish is unbent by rule, and may be missed. NOT TRIED on a road.
+      Valhalla was not tried: no ready files for the world were found.
     - **A real map app** (Car App Library) needs Google's store besides, as above.
     - Pros: it works in the media app that is there, and nobody is told anything
       new. Cons: it is a picture, not to be moved or touched; its size and

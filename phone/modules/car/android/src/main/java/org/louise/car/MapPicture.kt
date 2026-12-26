@@ -36,6 +36,7 @@ object MapPicture {
   private const val IVORY = 0xFFDBE4EA.toInt()
   private const val MUTED = 0xFF7F909D.toInt()
   private const val ROAD = 0xFFA3B2BE.toInt()
+  private const val WAY = 0xFF2F8F88.toInt()
   private const val ACCENT = 0xFF43BFB4.toInt()
 
   /** The names written, first to last: what a test can read. */
@@ -57,15 +58,25 @@ object MapPicture {
 
   fun distance(m: Int) = if (m < 1000) "$m m" else if (m % 1000 == 0) "${m / 1000} km" else "${m / 1000.0} km"
 
+  private fun Path.add(line: JSONArray) {
+    for (i in 0 until line.length() - 1 step 2) {
+      val x = MIDDLE + line.getInt(i) / 1000f * EDGE
+      val y = MIDDLE + line.getInt(i + 1) / 1000f * EDGE
+      if (i == 0) moveTo(x, y) else lineTo(x, y)
+    }
+  }
+
+  /** The way still to go: over every street and under every mark. */
+  private fun lead(c: Canvas, way: JSONArray) {
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 13f; color = WAY; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    c.save()
+    c.clipPath(Path().apply { addCircle(MIDDLE, MIDDLE, EDGE, Path.Direction.CW) })
+    c.drawPath(Path().apply { for (i in 0 until way.length()) add(way.getJSONArray(i)) }, paint)
+    c.restore()
+  }
+
   /** The streets and waters, inside the circle: under everything, and quieter than any mark. */
   private fun lay(c: Canvas, ground: JSONObject) {
-    fun Path.add(line: JSONArray) {
-      for (i in 0 until line.length() - 1 step 2) {
-        val x = MIDDLE + line.getInt(i) / 1000f * EDGE
-        val y = MIDDLE + line.getInt(i + 1) / 1000f * EDGE
-        if (i == 0) moveTo(x, y) else lineTo(x, y)
-      }
-    }
     fun each(all: JSONArray, does: (JSONArray) -> Unit) = (0 until all.length()).forEach { does(all.getJSONArray(it)) }
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     c.save()
@@ -129,6 +140,7 @@ object MapPicture {
     val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     val ground = d.optJSONObject("ground")
     if (ground != null) lay(c, ground)
+    d.optJSONArray("way")?.let { lead(c, it) }
     c.drawCircle(MIDDLE, MIDDLE, EDGE, line)
     c.drawCircle(MIDDLE, MIDDLE, EDGE / 2, line)
     val taken = mutableListOf<RectF>()
@@ -163,6 +175,14 @@ object MapPicture {
       c.drawCircle(x, y, if (now) 20f else 11f, fill)
       if (now) c.drawCircle(x, y, 32f, line.apply { color = ACCENT })
     }
+    // where the reader goes: a flag's worth of its own, named before any place but the one told of
+    val goal = d.optJSONObject("goal")
+    val end = goal?.let { (MIDDLE + it.getDouble("x").toFloat() * EDGE) to (MIDDLE + it.getDouble("y").toFloat() * EDGE) }?.also { (x, y) ->
+      c.drawCircle(x, y, 24f, fill.apply { color = WAY })
+      c.drawCircle(x, y, 13f, fill.apply { color = INK })
+      c.drawCircle(x, y, 7f, fill.apply { color = IVORY })
+      taken += RectF(x - 24, y - 24, x + 24, y + 24)
+    }
     // the street the reader is on runs up the picture: its name is written level, where it is read at a glance,
     // over a place's dot
     here = ground?.optString("here")?.ifEmpty { null }?.let { said ->
@@ -179,21 +199,25 @@ object MapPicture {
 
     val written = mutableListOf<String>()
     val text = TextPaint(Paint.ANTI_ALIAS_FLAG)
-    for (i in marks.indices) {
+    val named = marks.indices.map { Triple(marks[it].getString("name"), marks[it].getString("kind"), spots[it]) }.toMutableList()
+    if (goal != null && end != null && goal.getString("name").isNotEmpty()) named.add(named.count { it.second == "now" }, Triple(goal.getString("name"), "goal", end))
+    for ((said, kind, spot) in named) {
       if (written.size == NAMES) break
-      val now = marks[i].getString("kind") == "now"
+      val now = kind == "now"
       text.textSize = if (now) 42f else 32f
-      text.color = when (marks[i].getString("kind")) { "now" -> ACCENT; "new" -> IVORY; else -> MUTED }
-      text.typeface = if (now) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-      val name = TextUtils.ellipsize(marks[i].getString("name"), text, if (now) 440f else 280f, TextUtils.TruncateAt.END).toString()
+      text.color = when (kind) { "now" -> ACCENT; "new", "goal" -> IVORY; else -> MUTED }
+      text.typeface = if (now || kind == "goal") Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+      val name = TextUtils.ellipsize(said, text, if (now) 440f else 280f, TextUtils.TruncateAt.END).toString()
       val wide = text.measureText(name)
       val high = text.textSize
-      val gap = if (now) 38f else 18f
-      val (x, y) = spots[i]
+      val gap = if (now) 38f else if (kind == "goal") 30f else 18f
+      val (x, y) = spot
       // under it, over it, to the right, to the left: the first that is free; the one told of is written all the same
       val places = listOf(x - wide / 2 to y + gap, x - wide / 2 to y - gap - high, x + gap to y - high / 2, x - gap - wide to y - high / 2)
         .map { (l, t) -> l.coerceIn(8f, SIZE - 8 - wide).let { left -> RectF(left, t, left + wide, t + high) } }
       val at = places.firstOrNull { b -> b.top > 4 && b.bottom < SIZE - 4 && taken.none { RectF.intersects(it, b) } } ?: if (now) places[if (y > MIDDLE) 1 else 0] else continue
+      // an edge of the ground's own colour: a name over the way is read all the same
+      c.drawText(name, at.left, at.bottom - high * 0.2f, Paint(text).apply { style = Paint.Style.STROKE; strokeWidth = 9f; strokeJoin = Paint.Join.ROUND; color = INK })
       c.drawText(name, at.left, at.bottom - high * 0.2f, text)
       taken += at
       written += name

@@ -7,6 +7,7 @@ import { Node, Refused, type Fetch } from '../src/node.ts';
 import { Reading } from '../src/reading.ts';
 import { RATE, Recording } from '../src/recording.ts';
 import { Session } from '../src/session.ts';
+import { Way } from '../src/way.ts';
 
 const [address, token] = process.argv.slice(2) as [string, string];
 const ask: Fetch = (url, init) => fetch(url, init);
@@ -71,6 +72,14 @@ assert.equal(session.shown.get().phase, 'done', session.shown.get().notice);
 // the streets under a car's map: this node holds none, and says so
 const ground = await node.streets({ latitude: 48.1373, longitude: 11.5755, radius_m: 1000 }, new AbortController().signal);
 assert.deepEqual([ground.main, ground.credit, /holds no street map/.test(ground.why ?? '')], [[], '© OpenStreetMap', true]);
+// where to: the place is found by its name; this node holds no roads, and says so; a name it does not know
+const goes: object[] = [], way = new Way({ route: (from, to, stop) => node.route(from, to, 'de-DE-u-mu-celsius', stop), answered: a => { goes.push(a); } });
+for (const to of ['Frauenkirche', 'Atlantis']) {
+  way.to([to]);
+  way.at({ latitude: 48.1373, longitude: 11.5755, accuracy: 5, altitude: null, speed: 0, at: Date.now() });
+  for (const t0 = Date.now(), n = goes.length; goes.length === n && Date.now() - t0 < 10_000;) await new Promise(r => setTimeout(r, 20));
+}
+assert.deepEqual(goes[1], { unknown: 'Atlantis' }); assert.match((goes[0] as { why: string }).why, /road/);
 // the guide: the place beside, told of in the reader's language; nothing where no source speaks of it
 const told = new Map<string, { level: 1 | 2; at: number }>();
 const guide = new Guide({ around: (p, stop) => node.places({ ...p, lang: 'de-DE', limit: 40 }, stop), tell: t => session.tell(t, 'de'), stop: () => session.stop(),

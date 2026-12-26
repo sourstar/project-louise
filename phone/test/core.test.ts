@@ -5,6 +5,8 @@ import { Node, type Answer, type Asked } from '../src/node.ts';
 import { nodeOf } from '../src/pair.ts';
 import { Guide, next, reach, tale, type Around, type Did, type Memory, type Near, type Tale } from '../src/guide.ts';
 import { Company } from '../src/company.ts';
+import { far, goal, wayTo } from '../src/goal.ts';
+import { Way, type Route } from '../src/way.ts';
 import { CarMap, draw, ground, named, offset, radius, joined, stretch, type Drawing, type Streets } from '../src/map.ts';
 import { listeners, presence } from '../src/present.ts';
 import { Session, speaks } from '../src/session.ts';
@@ -352,4 +354,78 @@ test('the map follows the positions, for a car alone, and asks for places only w
   await at(48.02); assert.deepEqual(drawn.at(-1)?.ground?.main.length, 1, 'there at the next position'); await at(48.0205, 6_000); assert.equal(laid.length, before + 1, 'still on them');
   const r = drawn.at(-1)!.radius_m; await at(48.02 + 1.2 * r / 111_195, 6_000); assert.deepEqual([laid.length, laid.at(-1)], [before + 2, 2 * r], 'past their edge');
   m.gone(); assert.equal(drawn.at(-1), null); g.on = false; await at(48, 20_000); assert.equal(drawn.at(-1), null);
+});
+
+test('where to: said in the languages, whole or not at all', () => {
+  const to = (t: string, l = 'en') => { const g = goal(t, l); return g?.kind === 'to' ? g.names[0] : g?.kind ?? null; };
+  for (const [t, name] of [['Take me to Colmar.', 'Colmar'], ['Can you take us to Frauenkirche in Munich, please?', 'Frauenkirche in Munich'], ['Navigate to the Louvre', 'the Louvre'], ['I want to go to Bad Ischl', 'Bad Ischl'],
+    ['Bring mich nach Colmar', 'Colmar'], ['Bitte fahren Sie uns zum Chiemsee', 'Chiemsee'], ['Navigiere nach Freiburg im Breisgau!', 'Freiburg im Breisgau'], ['Ich möchte nach Ulm fahren', 'Ulm'],
+    ['Portami a Colmar', 'Colmar'], ["Portaci all'Abbazia di Novacella", 'Abbazia di Novacella'], ['Vorrei andare a Orvieto per favore', 'Orvieto'], ['Emmène-moi à Colmar', 'Colmar'], ["Emmenez-nous à l'abbaye de Murbach", 'abbaye de Murbach'],
+    ['Je voudrais aller à Eguisheim', 'Eguisheim'], ['Llévame a Toledo', 'Toledo'], ['Quiero ir a Ávila', 'Ávila'], ['Leva-me a Évora', 'Évora'], ['Me leve para Ouro Preto', 'Ouro Preto'], ['Breng ons naar Delft', 'Delft'],
+    ['Colmarまで連れて行ってください', 'Colmar'], ['コルマールに行きたい', 'コルマール'], ['带我去科尔马', '科尔马'], ['导航到斯特拉斯堡', '斯特拉斯堡'], ['مرا به کولمار ببر', 'کولمار']] as const) assert.equal(to(t), name, t);
+  const names = (t: string) => { const g = goal(t, 'en'); return g?.kind === 'to' ? g.names : []; };
+  assert.ok(names('Zawieź mnie do Krakowa').includes('Kraków') && names('Jedźmy do Warszawy').includes('Warszawa') && names('Отвези меня в Москву').includes('Москва') && names("Beni Ankara'ya götür").includes('Ankara') && names('маршрут до Казани').includes('Казань'));
+  for (const t of ['What happened here?', 'Who took Napoleon to Elba?', 'The way to Rome', 'Tell me about the route to India', 'Was ist hier passiert?', 'Andiamo a mangiare', 'Take me', '']) assert.equal(goal(t, 'en'), null, t);
+  for (const t of ['Stop the route', 'Route beenden', 'Annulla il percorso', "Arrête l'itinéraire", 'Cancela la ruta', '停止导航']) assert.equal(to(t), 'end', t);
+  assert.equal(wayTo('Colmar', 425_226, 13_676, 'en'), 'The route to Colmar: 425 kilometers, about 3 hours 50 minutes.');
+  assert.match(wayTo('Colmar', 425_226, 13_676, 'de'), /^Die Route nach Colmar: 425 Kilometer, etwa 3 Stunden 50 Minuten\.$/);
+  assert.deepEqual([far(420, 50, 'en'), far(2340, 200, 'en')], ['400 m, about 1 min', '2.3 km, about 3 min']);
+});
+
+const east = (m: number, n = 0) => ({ latitude: 48 + n / 111_195, longitude: 11 + m / (111_195 * Math.cos(48 * Math.PI / 180)) });
+const fix = (m: number, n = 0, speed: number | null = 20) => ({ ...east(m, n), accuracy: 5, altitude: null, speed, at: 0, course: 90 });
+const line = (...p: [number, number][]) => p.map(([m, n]) => { const w = east(m, n); return [w.latitude, w.longitude] as [number, number]; });
+const colmar = { key: 'c', name: 'Colmar', inside: ['Alsace'], ...east(10_000), distance_m: 10_000 };
+const settle = () => new Promise(r => setTimeout(r, 0));
+
+test('the way: found by name at a position, followed, found again off it, and over at its end', async () => {
+  let now = 1_000_000; const asked: unknown[] = [], said: unknown[] = [];
+  let gives = (): Route => ({ line: line([0, 0], [6000, 0], [10_000, 0]), length_m: 10_000, seconds: 600, to: colmar, others: [{ ...colmar, key: 'd', name: 'Colmar', inside: ['Pennsylvania'] }] });
+  const w = new Way({ route: async (from, to) => { asked.push(to); return gives(); }, answered: a => { said.push(a); }, now: () => now }), g = () => w.shown.get();
+  w.at(fix(0)); assert.equal(asked.length, 0, 'nothing is asked for nobody');
+  w.to(['Colmar']); assert.equal(asked.length, 0, 'before a position'); assert.equal(g().name, 'Colmar');
+  w.at(fix(0)); w.at(fix(0)); await settle();
+  assert.deepEqual([asked, said], [[{ name: 'Colmar' }], [{ to: 'Colmar', length_m: 10_000, seconds: 600 }]]);
+  now += 5_000; w.at(fix(5000, 20)); assert.deepEqual([g().left_m, g().left_s, g().others.length], [5000, 300, 1]);
+  assert.equal(w.rest()!.length, 3); w.at(fix(7000)); assert.equal(w.rest()!.length, 2, 'what was driven is not drawn');
+  // off it: not at once, and then from there
+  now += 30_000; w.at(fix(7000, 400)); w.at(fix(7100, 400)); assert.equal(asked.length, 1);
+  now += 9_000; gives = () => ({ line: line([7100, 400], [10_000, 0]), length_m: 3000, seconds: 200 }); w.at(fix(7100, 400)); await settle();
+  assert.deepEqual([asked.length, Object.keys(asked[1] as object).sort(), g().left_s, said.length, g().to?.name], [2, ['latitude', 'longitude'], 200, 1, 'Colmar']);
+  // no way from there: the one there was stays
+  now += 40_000; gives = () => ({ line: [], why: 'No road.' }); w.at(fix(8000, 900)); now += 9_000; w.at(fix(8000, 900)); await settle(); assert.ok(w.rest() && g().says === 'No road.');
+  w.at(fix(9950)); assert.deepEqual([w.rest(), g().says], [null, 'You are there: Colmar.']);
+});
+
+test('the way: a name nobody knows, a bent one, another of the name, and a node that fails', async () => {
+  let now = 1_000_000, fail = true; const said: object[] = [], asked: { name?: string }[] = [];
+  const w = new Way({ route: async (_f, to) => { asked.push(to as { name?: string }); if (fail) throw new Error('no line'); return 'name' in to && to.name !== 'Kraków' ? { line: [], to: null, why: 'No place called so.' } : { line: line([0, 0], [900, 0]), length_m: 900, seconds: 60, to: 'name' in to ? colmar : null, others: [] }; },
+    answered: a => { said.push(a); }, now: () => now });
+  w.to(['Krakowa', 'Kraków']); w.at(fix(0)); await settle(); assert.match(w.shown.get().says, /no line.*asked again/);
+  w.at(fix(0)); await settle(); assert.equal(asked.length, 1); fail = false; now += 31_000; w.at(fix(0)); await settle();
+  assert.deepEqual(asked.map(a => a.name), ['Krakowa', 'Krakowa', 'Kraków']); assert.deepEqual(Object.keys(said[0]!), ['to', 'length_m', 'seconds']);
+  w.to({ ...colmar, key: 'd', inside: ['Pennsylvania'] }); assert.deepEqual(w.shown.get().others.map(o => o.key), ['c']); w.at(fix(0)); await settle(); assert.equal(w.shown.get().to?.key, 'd');
+  w.to(['Atlantis']); w.at(fix(0)); await settle(); assert.deepEqual([said.at(-1), w.shown.get().name, w.rest()], [{ unknown: 'Atlantis' }, '', null]);
+  // ended while it was looked for: nothing comes of it
+  w.to(['Kraków']); w.at(fix(0)); w.end(); await settle(); assert.deepEqual([w.shown.get().found, w.rest(), said.length], [false, null, 3]);
+});
+
+test('along the way: the best places ahead, in the order they are passed, on the side they lie', async () => {
+  const w = new Way({ route: async () => ({ line: line([0, 0], [10_000, 0]), length_m: 10_000, seconds: 600, to: colmar }), answered: () => {}, now: () => 1 });
+  const p = (key: string, m: number, n: number) => ({ key, name: key, distance_m: 1, side: null, ...east(m, n) });
+  const got = { inside: [], places: [p('far', 2300, 200), p('near', 1300, -300), p('behind', 200, 0), p('off', 1500, 2500), p('on', 1700, 10)] };
+  assert.equal(w.sorted(got, east(1000)), got, 'without a way, as the node gave them'); assert.deepEqual(w.ahead(east(5)), east(5));
+  w.to(['Colmar']); w.at(fix(0)); await settle(); w.at(fix(1000));
+  assert.deepEqual(w.sorted(got, east(1000)).places.map(x => [x.key, x.side, x.distance_m]), [['near', 'to the right', 420], ['on', 'ahead', 700], ['far', 'to the left', 1320]]);
+  assert.ok(Math.abs(offset(east(0), w.ahead(east(1000)))[0] - 1600) < 2, 'looked for half a minute ahead');
+});
+
+test('the way on the map: what is left of it, cut to the picture, and its end', () => {
+  const at = { ...east(0), accuracy: 5, heading: 90 };
+  const d = draw(at, 0, [], null, () => false, 0, null, { line: line([0, 0], [100, 0], [100, 50_000], [200, 0]), name: 'Colmar' });
+  assert.equal(d.radius_m, 250); assert.deepEqual(d.way, [[0, 0, 0, -400, -1100, -400], [-1100, -798, 0, -800]].map(l => l), 'the way ahead is up');
+  assert.deepEqual(d.goal, { x: 0, y: -0.8, name: 'Colmar' });
+  const seen = draw(at, 0, [{ key: 'c', name: 'Colmar', distance_m: 200, side: null, ...east(200) }], null, () => false, 0, null, { line: line([0, 0], [200, 0]), name: 'Colmar' });
+  assert.equal(seen.goal?.name, '', 'named once');
+  assert.equal(draw(at, 0, [], null, () => false).way, undefined);
 });
