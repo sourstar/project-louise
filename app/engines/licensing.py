@@ -316,7 +316,7 @@ def web_source_refusal(url: str) -> str | None:
 #: this peer (`_peer_acknowledged`) counts, as it does for a collection.
 REF_TERMS, REF_ACK = "TERMS.txt", "ack.json"
 #: a source with an acknowledging command of its own
-REF_ACK_BY = {"streets": "louise node streets ack"}
+REF_ACK_BY = {"streets": "louise node streets ack", "roads": "louise node roads ack"}
 
 
 def ref_held_back(base: Path, source_id: str) -> str | None:

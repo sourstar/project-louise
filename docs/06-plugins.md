@@ -884,6 +884,12 @@ number, which a position gives. Yellow, under the ODbL 1.0: nothing is fetched
 or shown before its acknowledgement, and `© OpenStreetMap` is written wherever
 it is drawn. It never enters a ranking or a prompt, and no peer is given it.
 
+*Amended 2026-12-26* (operator: "yes, build the route to a destination with
+BRouter"): **the roads** (app/refs/roads.py) are held the same way and under the
+same licence, `<LOUISE_ROOT>/roads/`: BRouter's segments of the whole world,
+~10 GB, and the words they are written in. A route is found on them by BRouter
+itself, a program in the image, run on the node.
+
 ## 6.6 From a plugin to a collection
 
 1. The plugin is added to the platform and released; the release image

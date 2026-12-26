@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.ask import auth, condense
 from app.hold.codex import CodexError
@@ -268,6 +268,33 @@ def streets(body: StreetsBody) -> JSONResponse:
     from app.ask import streets as streets_mod
     from app.store import config
     return _answer(streets_mod.around, config.louise_root(), body.latitude, body.longitude, body.radius_m)
+
+
+class RouteBody(BaseModel):
+    """Where the reader is and where they go: a name, or a position (one taken from `others`, or the same again
+    from another place on the way). In the body, as `PlacesBody`'s."""
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    to: str | None = Field(None, min_length=1, max_length=200)
+    to_latitude: float | None = Field(None, ge=-90, le=90)
+    to_longitude: float | None = Field(None, ge=-180, le=180)
+    lang: str | None = Field(None, max_length=128)
+
+    @model_validator(mode="after")
+    def _one_end(self) -> "RouteBody":
+        at = (self.to_latitude is not None, self.to_longitude is not None)
+        if at[0] != at[1] or (self.to is None) != at[0]:
+            raise ValueError("name the place in `to`, or give `to_latitude` and `to_longitude`")
+        return self
+
+
+@router.post("/route", dependencies=[Depends(auth.require_named_client)])
+def route(body: RouteBody) -> JSONResponse:
+    """The way a car drives to a place (app/ask/route.py). Not traced, as `places`."""
+    from app.ask import results, route as route_mod
+    from app.store import config
+    return _answer(route_mod.to, config.louise_root(), results._root(), body.latitude, body.longitude, name=body.to,
+                   at=None if body.to_latitude is None else (body.to_latitude, body.to_longitude), lang=body.lang)
 
 
 class TraverseBody(BaseModel):

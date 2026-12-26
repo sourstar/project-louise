@@ -644,6 +644,7 @@ louise node
                                                                        voice is no longer offered; nothing given is exit 2, and a file the result would not load is
                                                                        refused, unchanged (exit 2)
   streets show | ack | get                                             the street map a car's map is drawn on: OpenStreetMap's, of the whole world, held by this node (added 2026-12-26)
+  roads show | ack | get                                               the roads a route is found on: OpenStreetMap's, as BRouter reads them, of the whole world, held by this node (added 2026-12-26)
   pins                                                                 the models Louise holds pinned in LocalAI now, with their holders, the restores left failing and the pin failures (state/model-pins.json); read-only (added 2026-11-09)
   resident show                                                        the models the worker preloads on the card for Ask (a trial): `[models] keep_ask_resident`
                                                                        and `preload_speech` (§7.8), the node's mode and whether it preloads, the budget (the line,
@@ -1629,6 +1630,14 @@ reader needs at the command line:
   disk free, or is exit 2: `<LOUISE_ROOT>/streets` may be a link to a larger
   disk. The whole world is fetched, never a region, so the origin learns nothing
   of where a reader is. It is not renewed by itself.
+- **`node roads show`, `node roads ack`, `node roads get`.** *Added 2026-12-26*
+  (operator: "yes, build the route to a destination with BRouter"; 06 §6.5). The
+  roads behind `/api/ask/route`, ~10 GB in 1,142 files, under
+  `<LOUISE_ROOT>/roads`. As `node streets` in everything else: `ack` before the
+  first byte, `get` resumed where it stopped, the ones before kept until the new
+  are whole, 20 GB of the disk left free, no region, not renewed by itself. They
+  are made anew every week; ones that change while they are fetched are fetched
+  again.
 - **`node identity show`, `node identity set TEXT`, `node identity reset`.**
   *Added 2026-12-08* (operator: "Implement the default peer id identity and
   the customized identity"; 06 §6.2). The name this node declares to an
@@ -2125,6 +2134,7 @@ and is not in the tables stays where it is.
 | `/api/ask/<rest>`, same method | `/ask/<rest>`: `relay`, `relay/<id>`, `relay/<id>/events`, `active`, `followups`, `suggest`, `translate`, `translate/stream`, `voice`, `voices`, `voice/name`, `voice/phrases`, `voice/heard`, `voice/fillers`, `voice/fillers/<id>`, `voice/fillers/used`, `voice/report`, `voice/timeline`, `voiceprint` | as today, but `relay`'s `search` is the body of `/api/ask/search` and its `result` event that route's answer, as JSON, not HTML |
 | `POST /api/ask/places {latitude, longitude, heading, accuracy, lang, limit}` | none | what is around a position (*added 2026-12-26*, operator: "use the GPS position in questions"): `places`, near and well known first, each with the names sources may call it (`names`, 12 at most), its distance, its bearing and, where a heading is given, its side; `inside`, what the reader is in; `said`, the two in one sentence, which a client sends as an earlier turn of the conversation; `why`, in words, where there is nothing. From the collections whose records say where they are (wikidata); no other service is asked, and the position is neither kept nor logged |
 | `POST /api/ask/streets {latitude, longitude, radius_m}` | none | the streets and waters to draw around a position (*added 2026-12-26*, operator: "add the streets from OpenStreetMap"), from the node's own street map (`node streets`, §7.3): `main`, `streets`, `rivers`, lines `[e, n, e, n, …]` in metres east and north of it; `water`, areas, each its rings; `names`, of `main` and of `streets`, which of their lines each name is of (a motorway by its number, a road without a name by its); `credit`, to be written on what is drawn; `as_of`; `why`, in words, where the node holds no map. Small streets up to 4 km. No other service is asked, and the position is neither kept nor logged |
+| `POST /api/ask/route {latitude, longitude, to, to_latitude, to_longitude, lang}` | none | the way a car drives to a place (*added 2026-12-26*, operator: "yes, build the route to a destination with BRouter"), on the node's own roads (`node roads`, §7.3), by BRouter in the image. Where to: a name (`to`: "Colmar", "Frauenkirche in Munich"), found among the places of `/api/ask/places`, or a position. `line`, `[latitude, longitude]` each; `length_m`; `seconds`, without traffic; `to`, the place taken, and `others`, up to 4 more of its name, near and well known first; `credit`, `as_of`; `why`, in words, where there is no line. An end no car reaches is taken from the nearest road around it, up to 1 km. Bounded at 100 s, two at once (measured 2026-12-26 on four cores: 425 km 21 s, 781 km 32 s). No turn is announced. No other service is asked, and neither end is kept or logged |
 | `POST /api/ask/pdf` | `POST /ask/pdf` | one body: the page's `mode`, `results` and `reranked_from` are added to it |
 | `GET /api/ask/options` | `GET /ask` | what the page offers: collections, annotations, languages, limits, voice, and whether a collection can be searched by its images (`image_search`) |
 | `GET /api/ask/document?collection=&id=` | `GET /read/<c>/<id>` | the text, its highlights, footnotes, plates and credits |
@@ -3701,6 +3711,7 @@ collection is another name.
 │       └── origin/          the origin files the records are parsed from — 06 §6.2's corpus directory, kept for records-vs-origin; the bytes may live on other storage, mounted here
 ├── state/                   node.sqlite: the catalogue, coverage maps (09 §9.10), peers seen, runtime overrides, and the node's own telemetry — the query log, the node-wide events, the worker's published samples (*amended 2026-11-28*, operator's choice A: never the first collection's manifest, which a damaged header took down with it; the log copied once from the manifests at the worker's boot); trust.json; web-sources-ack.json (09 §9.13); working-state.json (`node checkpoint`, §7.3); resident-budget.json (the resident budget's measured margin, at-rest and largest model sizes, card total and eviction penalty, written by the worker, read by `node resident show`; §7.3, 2026-11-08)
 ├── streets/                 the street map (`node streets`), its terms and their acknowledgement; may be a link to a larger disk
+├── roads/                   the roads a route is found on (`node roads`), their terms and their acknowledgement; may be a link to a larger disk
 └── keys/                    the peer key, at NODE_KEY_PATH
 ```
 

@@ -4851,25 +4851,28 @@ def cmd_node_title(a) -> int:
 
 
 def cmd_node_streets(a) -> int:
-    """`node streets show|ack|get` (07 §7.3): the street map a car's map is
-    drawn on, OpenStreetMap's, held by this node (app/refs/streets.py)."""
+    """`node streets show|ack|get` and `node roads show|ack|get` (07 §7.3): the
+    street map a car's map is drawn on, and the roads a route is found on,
+    OpenStreetMap's, held by this node (app/refs/streets.py, app/refs/roads.py)."""
     from app.acquire.spec import TransportError
-    from app.refs import streets
+    from app.refs import roads, streets
     from app.store import config
-    base = streets.base_of(config.louise_root())
+    what = roads if a.verb == "roads" else streets
+    said = f"louise node {what.SOURCE_ID}"
+    base = what.base_of(config.louise_root())
     try:
         if a.streets_verb == "ack":
-            _print({"terms": str(streets.lay_terms(base)), **streets.acknowledge(base)})
+            _print({"terms": str(what.lay_terms(base)), **what.acknowledge(base)})
         elif a.streets_verb == "get":
-            _print(streets.get(base))
+            _print(what.get(base))
         else:
-            _print({**streets.held(base).about, "at": str(base)})
+            _print({**(roads.held(base)[1] if what is roads else streets.held(base).about), "at": str(base)})
         return 0
     except streets.NotHeld as e:
-        print(f"louise node streets {a.streets_verb}: {e}", file=sys.stderr)
+        print(f"{said} {a.streets_verb}: {e}", file=sys.stderr)
         return 2
     except TransportError as e:
-        print(f"louise node streets get: {e}; run it again, it goes on where it stopped", file=sys.stderr)
+        print(f"{said} get: {e}; run it again, it goes on where it stopped", file=sys.stderr)
         return 1
 
 
@@ -9759,6 +9762,16 @@ def build_parser() -> argparse.ArgumentParser:
     q = sverbs.add_parser("ack", help="acknowledge its licence, the ODbL 1.0, before anything is fetched")
     q.set_defaults(fn=cmd_node_streets)
     q = sverbs.add_parser("get", help="fetch the newest, ~70 GB, under the node's budget, and remove the one before; "
+                                      "stopped, it goes on where it was")
+    q.set_defaults(fn=cmd_node_streets)
+
+    p = nverbs.add_parser("roads", help="the roads a route is found on: OpenStreetMap's, as BRouter reads them, held by this node")
+    sverbs = p.add_subparsers(dest="streets_verb", required=True)
+    q = sverbs.add_parser("show", help="the roads held: their day, their bytes, where they are")
+    q.set_defaults(fn=cmd_node_streets)
+    q = sverbs.add_parser("ack", help="acknowledge their licence, the ODbL 1.0, before anything is fetched")
+    q.set_defaults(fn=cmd_node_streets)
+    q = sverbs.add_parser("get", help="fetch the newest, ~10 GB, under the node's budget, and remove the ones before; "
                                       "stopped, it goes on where it was")
     q.set_defaults(fn=cmd_node_streets)
 

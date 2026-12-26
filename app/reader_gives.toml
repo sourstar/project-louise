@@ -492,6 +492,12 @@ what = "the streets and waters around a position, from the node's own street map
 at = ["app/ask/api.py:streets"]
 
 [[way]]
+name = "the-way-there"
+kind = "none"
+what = "the line a car drives to a place, from the node's own roads: reference data, no collection's (06 §6.5); its terms are asked by app/refs/roads.py `held`. The place's name, position and what it lies in are read as `places` reads them"
+at = ["app/ask/api.py:route"]
+
+[[way]]
 name = "the-question-itself"
 kind = "none"
 what = "what is made of a question's own text and of the answer the caller sends back: the follow-ups and the suggestions, a translation, the claim a page holds while it asks, a relay job's state for the one who started it, and the MCP route's refusal of a stream"

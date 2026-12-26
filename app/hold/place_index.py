@@ -27,17 +27,19 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 from app.store import derived
 
 KIND = "place-index"
-#: moves when what a place holds changes: every index is built again
-VERSION = 1
+#: moves when what a place holds changes: every index is built again. 2: `called`, the places by name (2026-12-26)
+VERSION = 2
 FILE = "places.sqlite"
 #: parts read at once: wikidata's frames are up to ~173 MB each, and one is held whole
 READERS = 3
@@ -52,7 +54,20 @@ _SCHEMA = """
 CREATE TABLE places (id INTEGER PRIMARY KEY, key TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,
                      links INTEGER NOT NULL, names TEXT NOT NULL, inside TEXT NOT NULL);
 CREATE VIRTUAL TABLE around USING rtree(id, lat0, lat1, lon0, lon1);
+CREATE TABLE called (name INTEGER NOT NULL, id INTEGER NOT NULL);
 """
+
+
+def folded(name: str) -> str:
+    """A name as it is looked up: no case, no accents, one space between words ("Saint-Rémi" is "saint remi")."""
+    flat = "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if not unicodedata.combining(c))
+    return " ".join(re.findall(r"\w+", flat))
+
+
+def name_key(name: str) -> int:
+    """64 bits of a folded name: `called` holds these and not the words, a third
+    of the bytes. The place's own names say whether it is meant."""
+    return int.from_bytes(hashlib.blake2b(name.encode(), digest_size=8).digest(), "big", signed=True)
 
 
 def of(plugin: str) -> bool:
@@ -166,9 +181,13 @@ def build(parts: list[tuple[str, str]], plugin: str, dest: Path, *, stop=None) -
                 for n, r in enumerate(_places(f), n + 1):
                     con.execute("INSERT INTO places VALUES (?,?,?,?,?,?,?)", (n, *r))
                     con.execute("INSERT INTO around VALUES (?,?,?,?,?)", (n, r[1], r[1], r[2], r[2]))
+                    con.executemany("INSERT INTO called VALUES (?,?)", [(name_key(k), n) for k in
+                                    sorted({folded(x) for x in json.loads(r[4]).values()} - {""})])
             con.commit()
             con.execute(f"PRAGMA cache_size=-{SORT_KIB}")
             con.execute("CREATE INDEX places_key ON places(key)")
+            con.commit()
+            con.execute("CREATE INDEX called_name ON called(name, id)")
             con.commit()
         finally:
             con.close()

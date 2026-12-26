@@ -31,6 +31,7 @@ FROM python:3.12-slim AS base
 RUN apt-get update && apt-get install -y --no-install-recommends curl git rsync lbzip2 \
         libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
         fonts-noto-core fonts-noto-cjk fonts-dejavu-core \
+        openjdk-21-jre-headless \
     && rm -rf /var/lib/apt/lists/*
 # The GPU's name on the System page (app/engines/gpu_probe.py): pci.ids, pinned by
 # commit and checksum. A distribution's copy lags the cards — the node's own
@@ -38,6 +39,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl git rsync 
 ADD https://raw.githubusercontent.com/pciutils/pciids/7bdf1c772c2a2253c8eba2fefaa5681e2f145ba1/pci.ids /usr/share/louise/pci.ids
 RUN echo "865e934f10d84ab72951b410b0b21d53a7a4c6f4b051c722bdf62833ef5ffb4b  /usr/share/louise/pci.ids" \
         | sha256sum -c - && chmod 644 /usr/share/louise/pci.ids
+# The way to a place (app/ask/route.py): BRouter 1.6.3 (MIT), one jar and its
+# car profile, pinned by checksum; run one bounded process a question. Its
+# roads are the node's own (`louise node roads get`), never fetched here.
+ADD https://brouter.de/brouter_bin/brouter-1.6.3.zip /tmp/brouter.zip
+RUN echo "5c13020209af936be0321d96ce921317919b52533ecc796f5ca13d41bf814433  /tmp/brouter.zip" | sha256sum -c - \
+    && mkdir -p /usr/share/louise/brouter /tmp/b && python -m zipfile -e /tmp/brouter.zip /tmp/b \
+    && cp /tmp/b/brouter-1.6.3/brouter-1.6.3-all.jar /usr/share/louise/brouter/brouter.jar \
+    && cp /tmp/b/brouter-1.6.3/profiles2/car-fast.brf /usr/share/louise/brouter/ \
+    && echo "e577179f6a9e8272a97c8cf7cac17effb25dbc68a9b5f1908d9ba46512115b76  /usr/share/louise/brouter/brouter.jar" | sha256sum -c - \
+    && echo "445e9ac0e90d48553ff422dbb5b35c2f9836ef22e827851908977aa3a46280cb  /usr/share/louise/brouter/car-fast.brf" | sha256sum -c - \
+    && chmod 644 /usr/share/louise/brouter/* && rm -r /tmp/b /tmp/brouter.zip
 # The tokenizers a layer's chunker cuts by, under TOKENIZERS_DIR as
 # <sha256>.json (app/plugins/wikidata/chunker.py: `wikidata-text` cuts at
 # the encoder's own tokens, D6), pinned by commit and checksum:

@@ -124,16 +124,22 @@ def _collections() -> list:
     return query_service.resolve_collections(None)
 
 
-def around(root: Path, lat: float, lon: float, *, heading: float | None = None, accuracy: float | None = None,
-           lang: str | None = None, limit: int = LIMIT) -> dict[str, Any]:
-    """From the collections held under `root`: `{places, inside, said}`; `why` in words where there is nothing to give."""
+def _indexes(root: Path) -> dict[Path, str]:
+    """Each index of places held, and a collection it is of: sisters hold the same records, one is asked."""
     from app.hold import collection as col, place_index
-    indexes: dict[Path, str] = {}                # sisters hold the same records: one is asked
+    out: dict[Path, str] = {}
     for c in _collections():
         if place_index.of(c.plugin):
             p = place_index.held(col.shard_dir_of(root, c.name))
             if p is not None:
-                indexes.setdefault(p, c.name)
+                out.setdefault(p, c.name)
+    return out
+
+
+def around(root: Path, lat: float, lon: float, *, heading: float | None = None, accuracy: float | None = None,
+           lang: str | None = None, limit: int = LIMIT) -> dict[str, Any]:
+    """From the collections held under `root`: `{places, inside, said}`; `why` in words where there is nothing to give."""
+    indexes = _indexes(root)
     if not indexes:
         return {"places": [], "inside": [], "said": None, "why": NONE}
     found = [(d, r, p) for p in indexes for d, r in _of(p, lat, lon, max(ENOUGH, limit))]
@@ -180,3 +186,82 @@ def said(places: list[dict[str, Any]], inside: list[str], nearest: str, distance
     near = "; ".join(f"{p['name']} ({far(p)})" for p in places)
     here = f"I am {'at' if distance <= AT_M else 'near'} {nearest}" + "".join(f", {i}" for i in inside if i != nearest)
     return f"{here}. Around me, the nearest and best known first: {near}."
+
+
+# ---- a place by its name
+
+#: the other places of the name that are given
+OTHERS = 4
+#: how far off a place is still as likely as one here: past it, a nearer or a better known one is meant
+USUAL_M = 100_000.0
+#: "the church in Hallstatt": how far from the second the first may be, where its record does not say it lies in it
+IN_IT_M = 30_000.0
+#: places of one name looked at
+SAME = 5_000
+
+
+def _by_name(con: sqlite3.Connection, name: str) -> list[tuple]:
+    """The places called just this, as `_AROUND` gives them."""
+    from app.hold import place_index
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'called'").fetchone():
+        return []                                # an index of before the names: the new one is being built
+    rows = con.execute("SELECT p.key, p.lat, p.lon, p.links, p.names, p.inside FROM called c JOIN places p ON p.id = c.id "
+                       "WHERE c.name = ? LIMIT ?", (place_index.name_key(name), SAME)).fetchall()
+    return [r for r in rows if name in {place_index.folded(n) for n in json.loads(r[4]).values()}]
+
+
+def _meant(con: sqlite3.Connection, name: str) -> list[tuple]:
+    """The places a person means by `name`: called so; or one in
+    another ("Frauenkirche in Munich", "Colmar, France"), with a word between
+    them or none, in any language; or without its first word ("the Louvre")."""
+    from app.hold import place_index
+    words = place_index.folded(name).split()[:12]
+    if not words:
+        return []
+    if found := _by_name(con, " ".join(words)):
+        return found
+    for i in range(len(words) - 1, 0, -1):
+        for skip in (1, 0):
+            first, second = words[:i], words[i + skip:]
+            if not second or not (wide := _by_name(con, " ".join(second))):
+                continue
+            held = {r[0] for r in wide}
+            for w in (first, first[1:]):
+                found = [r for r in _by_name(con, " ".join(w)) if _lies_in(con, r, held)
+                         or any(distance_m(r[1], r[2], x[1], x[2]) <= IN_IT_M for x in wide[:50])] if w else []
+                if found:
+                    return found
+    return _by_name(con, " ".join(words[1:])) if len(words) > 1 else []
+
+
+def _lies_in(con: sqlite3.Connection, row: tuple, held: set[str], depth: int = 6) -> bool:
+    keys = json.loads(row[5])
+    for _ in range(depth):
+        if not keys:
+            return False
+        if held & set(keys):
+            return True
+        up = con.execute("SELECT inside FROM places WHERE key = ?", (keys[0],)).fetchone()
+        keys = json.loads(up[0]) if up else []
+    return False
+
+
+def called(root: Path, name: str, lat: float, lon: float, *, lang: str | None = None) -> dict[str, Any]:
+    """The places a person at a position may mean by `name`, the likeliest first: near, and well known."""
+    indexes = _indexes(root)
+    if not indexes:
+        return {"places": [], "why": NONE}
+    out: list[tuple[float, dict[str, Any]]] = []
+    for p in indexes:
+        with closing(sqlite3.connect(f"file:{p}?mode=ro&immutable=1", uri=True)) as con:
+            rows = [(math.log2(2 + r[3]) - math.log2(1 + d / USUAL_M), d, r) for r in _meant(con, name)
+                    if (d := distance_m(lat, lon, r[1], r[2])) is not None]
+            rows.sort(key=lambda x: (-x[0], x[2][0]))
+            for score, d, r in rows[:OTHERS + 1]:
+                names = json.loads(r[4])
+                out.append((score, {"key": r[0], "name": name_in(names, lang), "names": _names(names), "latitude": r[1], "longitude": r[2],
+                                    "distance_m": _rounded(d), "inside": _inside(con, json.loads(r[5]), lang)}))
+    if not out:
+        return {"places": [], "why": f"No place called \u201c{name}\u201d is known to this node."}
+    out.sort(key=lambda x: (-x[0], x[1]["key"]))
+    return {"places": [p for _, p in out[:OTHERS + 1]]}

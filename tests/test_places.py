@@ -61,10 +61,10 @@ def held(monkeypatch, tmp_path, *names: str, entities=MUNICH, root: str = "r1"):
     return louise / "collections", snaps, cs
 
 
-def munich(monkeypatch, tmp_path) -> None:
+def munich(monkeypatch, tmp_path, entities=MUNICH) -> None:
     """A node that knows Munich (tests/test_phone.py asks it)."""
     with monkeypatch.context() as m:
-        root, snaps, cs = held(m, tmp_path, "wikidata")
+        root, snaps, cs = held(m, tmp_path, "wikidata", entities=entities)
         place_index.maintain(root, snaps.get, log=lambda _: None)
         index = place_index.held(next(iter(snaps)))
     monkeypatch.setattr(places, "_collections", lambda: cs)
@@ -225,6 +225,33 @@ def test_the_route(client, monkeypatch, tmp_path):  # noqa: F811
     assert client.post("/api/ask/places", json=at, headers=h).json()["inside"] == ["Altstadt", "München"]
     assert client.post("/api/ask/places", json={**at, "lang": "en-DE-u-fw-mon-mu-celsius"}, headers=h).status_code == 200, "a phone's own"
     assert client.post("/api/ask/places", json={**at, "latitude": 91}, headers=h).status_code == 422
+
+
+@pytest.mark.parametrize("name, keys", [
+    ("Frauenkirche", ["Q4"]), ("frauenkirche", ["Q4"]), ("the Marienplatz", ["Q3"]), ("Munich", ["Q1"]), ("MÜNCHEN", ["Q1"]), ("Munchen", ["Q1"]),
+    ("Marienplatz in München", ["Q3"]), ("Marienplatz, Munich", ["Q3"]), ("die Frauenkirche von München", ["Q4"]),
+    ("Marienplatz in Altstadt", ["Q3"]), ("Marienplatz in Atlantis", []), ("Atlantis", []), ("  ", []), ("Marien", [])])
+def test_a_place_is_found_by_the_name_a_person_says(monkeypatch, tmp_path, name, keys):
+    munich(monkeypatch, tmp_path)
+    got = places.called(tmp_path, name, 48.2, 11.6, lang="de")
+    assert [p["key"].removeprefix("wikidata:") for p in got["places"]] == keys
+    assert keys or "known to this node" in got["why"]
+
+
+def test_of_one_name_the_likely_one_comes_first_and_the_others_are_given(monkeypatch, tmp_path):
+    many = [entity(f"Q{i + 1}", 48.0 + i, 11.0, links, None, en="Neustadt") for i, links in enumerate((3, 3, 200, 3, 3, 3, 3))]
+    munich(monkeypatch, tmp_path, many)
+    got = [p["key"] for p in places.called(tmp_path, "Neustadt", 48.0, 11.0)["places"]]
+    assert got[:2] == ["wikidata:Q3", "wikidata:Q1"] and len(got) == 1 + places.OTHERS
+
+
+def test_an_index_from_before_the_names_finds_none_and_does_not_fail(monkeypatch, tmp_path):
+    munich(monkeypatch, tmp_path)
+    p = place_index.held(None)
+    with sqlite3.connect(p) as con:
+        con.execute("DROP TABLE called")
+    con.close()
+    assert places.called(tmp_path, "Marienplatz", 48.2, 11.6)["places"] == []
 
 
 def test_the_worker_builds_one_only_where_the_file_says_so(monkeypatch, tmp_path):
