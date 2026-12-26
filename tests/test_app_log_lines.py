@@ -19,6 +19,8 @@ from app.format import log_lines
 def app_logger():
     app = logging.getLogger("app")
     handlers, level = list(app.handlers), app.level
+    app.handlers[:] = []                         # a test before this one in the process may have started the app
+    app.setLevel(logging.NOTSET)
     yield app
     app.handlers[:] = handlers
     app.setLevel(level)
