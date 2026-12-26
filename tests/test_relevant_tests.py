@@ -278,3 +278,87 @@ def test_the_real_deploy_script_s_checks_are_read_as_paths():
     script = (rt.ROOT / rt.DEPLOY_SCRIPT).read_text(encoding="utf-8")
     paths = set(rt._STAGED_PATH.findall(script))
     assert "app/store/vector_index.py" in paths and len(paths) > 50
+
+
+# ---- the Dockerfile, stage by stage (operator, 2026-12-26) ----------------------
+
+_DOCKERFILE = """ARG PY=3.12
+FROM python:${PY}-slim AS base
+RUN pip install -r requirements.txt
+# the native modules
+FROM base AS native
+RUN python -m tools.build_native --out /native
+FROM node:22-slim AS gui
+COPY gui/ ./
+RUN npm ci \\
+    && npm run build
+FROM base AS dev
+COPY --from=native /native/ ./
+COPY --from=gui /build/app/static/gui ./app/static/gui
+FROM base AS runtime
+COPY --from=native /native/ ./
+COPY --from=gui /build/app/static/gui ./app/static/gui
+"""
+
+
+def _docker_tree(tmp_path):
+    _write(tmp_path, {
+        "Dockerfile": _DOCKERFILE,
+        "tests/test_gui.py": "SERVED = 'app/static/gui'\n",
+        "tests/test_image.py": "IMAGE = 'Dockerfile'\n",
+        "tests/test_other.py": "X = 1\n",
+    })
+    return tmp_path
+
+
+def test_a_stage_built_apart_and_copied_picks_the_tests_of_what_it_copies(tmp_path):
+    """The web interface's stage (2026-12-26) made the whole suite the gate of a
+    deploy: a stage no stage is built FROM, reaching the images by COPY --from."""
+    root = _docker_tree(tmp_path)
+    after = _DOCKERFILE.replace("npm run build", "npm run build -- --mode production")
+    sel = rt.select(["Dockerfile"], root, dockerfile=(_DOCKERFILE, after))
+    assert sel.full is None
+    assert sel.tests["tests/test_gui.py"] == ["names app/static/gui, which the Dockerfile's changed stage builds"]
+    assert "tests/test_image.py" in sel.tests and "tests/test_other.py" not in sel.tests
+    assert not sel.uncovered
+    # a new stage of that kind, and the COPY lines that bring it in
+    before = _DOCKERFILE.replace("FROM node:22-slim AS gui\nCOPY gui/ ./\nRUN npm ci \\\n    && npm run build\n", "")
+    before = before.replace("COPY --from=gui /build/app/static/gui ./app/static/gui\n", "")
+    assert rt.dockerfile_reach(before, _DOCKERFILE) == ({"app/static/gui"}, None)
+
+
+@pytest.mark.parametrize("edit, why", [
+    (("RUN pip install -r requirements.txt", "RUN pip install -U -r requirements.txt"), "stage base, which other stages"),
+    (("ARG PY=3.12", "ARG PY=3.13"), "global ARGs"),
+    (("FROM base AS dev\n", "FROM base AS dev\nRUN apt-get install -y git\n"), "stage dev changed: RUN apt-get"),
+    (("FROM base AS runtime", "FROM python:3.13-slim AS runtime"), "stage runtime changed what it is built FROM"),
+    (("COPY --from=native /native/ ./\nCOPY --from=gui", "COPY --from=native /native2/ ./\nCOPY --from=gui"),
+     "copied into the root of the tree"),
+    (("RUN python -m tools.build_native --out /native", "RUN python -m tools.build_native --out /native -j8"),
+     "copied into the root of the tree"),
+])
+def test_a_change_to_what_the_images_stand_on_is_still_the_full_suite(tmp_path, edit, why):
+    root = _docker_tree(tmp_path)
+    after = _DOCKERFILE.replace(*edit, 1)
+    assert after != _DOCKERFILE
+    sel = rt.select(["Dockerfile"], root, dockerfile=(_DOCKERFILE, after))
+    assert sel.full and why in sel.full, sel.full
+    assert rt.listing(sel).startswith("tests/   # the full suite")
+
+
+def test_comments_move_nothing_and_an_unknown_diff_is_the_full_suite(tmp_path):
+    root = _docker_tree(tmp_path)
+    after = _DOCKERFILE.replace("# the native modules", "# the native modules, compiled\n\n# twice said")
+    assert rt.dockerfile_reach(_DOCKERFILE, after) == (set(), None)
+    sel = rt.select(["Dockerfile"], root, dockerfile=(_DOCKERFILE, after))
+    assert sel.full is None and "tests/test_gui.py" not in sel.tests
+    assert rt.select(["Dockerfile"], root).full, "--files: the diff is not known"
+
+
+def test_the_real_dockerfile_is_read_stage_by_stage():
+    got = rt._stages((rt.ROOT / "Dockerfile").read_text(encoding="utf-8"))
+    assert got is not None
+    _head, stages = got
+    assert {"base", "dev", "runtime"} <= set(stages)
+    text = (rt.ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert rt.dockerfile_reach(text, text) == (set(), None)
