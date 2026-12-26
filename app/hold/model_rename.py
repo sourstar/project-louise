@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import admission
+
 #: the state records keyed by `server|model`, under <LOUISE_ROOT>/state
 KEYED = ("gate-twin/loads.json", "model-pins.json", "model-unloads.json")
 #: a record under state/ larger than this is not read for mentions
@@ -118,7 +120,7 @@ def plan(pairs: list[tuple[str, str]], *, config_dir: Path, louise_root: Path) -
         text, what = _quoted(before.decode("utf-8"), pairs)
         if what:
             edits.append(Edit(p, before, text.encode("utf-8"), what))
-    state = Path(louise_root) / "state"
+    state = admission.state_dir(Path(louise_root) / "collections")   # the node's own, beside collections/
     mapping = dict(pairs)
     keyed = {state / k for k in KEYED}
     for p in sorted(keyed):

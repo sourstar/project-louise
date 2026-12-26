@@ -558,7 +558,7 @@ label = "Nemotron 3.5.1 Embed 1B (the tensors of nvidia/Nemotron-3-Embed-1B-BF16
 def test_the_recipe_carries_the_shared_space_block_byte_for_byte():
     text = (ROOT / "docs" / "notes" / "neuris-recipe.toml").read_text(encoding="utf-8")
     assert SHARED_SPACE in text
-    assert "--space-from legi --cpu-model vega-nemotron-3-embed-1b-cpu" in text and "case e" in text.lower()
+    assert "--space-from legi --cpu-model vega-nemotron-3.5.1-embed-1b-cpu" in text and "case e" in text.lower()
 
 
 def test_the_recipe_loads_through_the_real_loader_as_a_version_16_codex():
