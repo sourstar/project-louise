@@ -163,8 +163,7 @@ differs only by date. **Every issue is held; one text per title is embedded**
   issue whose own description differs is found by its title's text alone.
   How many differ is counted too.
 
-The encoder is the default, Nemotron
-(invariant 7). Token counts are measured on the harvest, not guessed here.
+The encoder is the default, Nemotron (invariant 7). Token counts are measured on the harvest, not guessed here.
 
 ## 7. Decisions
 
@@ -172,19 +171,41 @@ The encoder is the default, Nemotron
 |---|---|
 | formats | `mag` and `pico`, both |
 | licence | CC BY-NC-SA 3.0 IT, non-commercial; no AI-training condition |
-| newspaper issues | every issue held, one text embedded per title |
+| newspaper issues | every issue held, one text embedded per title: the catalogue description only |
+| newspaper contents | a second stage: OCR, as a step-sister (§8) |
+| scanned text pages | never embedded as images (§8) |
 
 None is open.
 
-## 8. Not in this design: scans and OCR
+## 8. The second stage: the scans' text, as a step-sister
 
-`mag`'s relative links open under
-`https://tdi.iccu.sbn.it/TecaDigitaleSystem/`: 4 images of 4 matched their md5;
-of 3 OCR files (one-page PDFs) 2 matched and one, Braidense's, did not. It is
-the only full text here, and it is under BY-NC-SA. Before any of it: ICCU's
-permission for a bulk fetch (that host's robots.txt answered 503), the coverage
-counted on the harvest, and the OCR's quality measured. The links are kept in
-`extra`, so adding it later needs no second harvest.
+Not built here. Decided by the operator, 2026-12-26, choosing the catalogue
+first and OCR second: "A. Scanned texts are not embedded as images, tell
+architecture to write a rule. A future OCR processing is a step sister; it will
+separate text and images."
+
+- **A scanned page of text is never embedded as an image.** This collection
+  therefore embeds no page scan; it holds only the links to them.
+- **The OCR is a step-sister** (02 §2.7): a collection of its own, made from
+  these objects' pages, naming its method. This collection never receives its
+  text.
+- **It separates each page's text from its pictures**: the text is embedded as
+  text, and the illustrations cut from the page are pictures in their own right.
+- **Each newspaper issue is embedded on its own there**, from its own text. The
+  one-text-per-title rule of §6 is for catalogue descriptions, which cannot tell
+  one issue from the next; the articles can.
+
+What was measured: `mag`'s relative links open under
+`https://tdi.iccu.sbn.it/TecaDigitaleSystem/`. 4 images of 4 matched their md5;
+of 3 OCR files (one-page PDFs) 2 matched and one, Braidense's, did not. 182 of
+the 1,200 records link the library's own OCR. Whether the step-sister starts
+from that OCR or reads the pages again is open until its quality is measured.
+
+Before any of it: the general rules, asked of Architecture; ICCU's permission
+for a bulk fetch (that host's robots.txt answered 503); the coverage, counted on
+the harvest; and her licence, since the scans are BY-NC-SA and share-alike
+binds what is made from them. The links are kept in `extra`, so no second
+harvest is needed.
 
 ## 9. Build order
 
