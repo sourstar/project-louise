@@ -115,6 +115,7 @@ export function AskScreen({ node, title, me, leave }: { node: Node; title: strin
   };
   const drawing = useMemo(() => new CarMap({
     around: (p, stop) => node.places({ ...p, lang: locale(), limit: GUIDE_PLACES }, stop),
+    streets: (p, stop) => node.streets(p, stop),
     show: car.map, car: car.connected, guide: () => guiding.shown.get(), known: k => company.of(k) !== null,
   }), [node, guiding, company]);
   map.current = drawing;

@@ -4,6 +4,7 @@
  *  the web interface's. Nothing here knows the phone: the tests run it as it is. */
 import type { Me, Options } from '../../gui/src/types';
 import type { Around } from './guide.ts';
+import type { Streets } from './map.ts';
 
 export class Refused extends Error {
   readonly status: number;
@@ -64,6 +65,10 @@ export class Node {
     const r = await this.request('GET', job(id) + '/events' + (after ? '?after=' + after : ''), undefined, signal, { Accept: 'text/event-stream' });
     if (!r.body) throw new Error('the node gave no stream');
     return r.body;
+  }
+  /** The streets around a position, from the node's own map. */
+  streets(p: { latitude: number; longitude: number; radius_m: number }, signal: AbortSignal) {
+    return this.request('POST', '/api/ask/streets', { type: 'application/json', data: JSON.stringify(p) }, signal).then(r => r.json() as Promise<Streets>);
   }
   /** What is around a position, by the node's own collections: `said` is one sentence of it. */
   places(p: { latitude: number; longitude: number; accuracy: number | null; heading: number | null; lang?: string; limit?: number }, signal: AbortSignal) {

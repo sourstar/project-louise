@@ -875,6 +875,15 @@ version is `ref_version` and a digest of the synced table. A form that is
 itself a 1900s word gives no row. Applied at ask time only, to the copies
 the reranker (05 §5.6) and the chat model read, by the record's own year.
 
+*Amended 2026-12-26* (operator: "add the streets from OpenStreetMap";
+docs/notes/client-interfaces.md §9): **the street map** (app/refs/streets.py) is
+reference data held as the origin's own file and not as a table: Protomaps'
+daily basemap, the first ~70 GB of its archive (levels 0 to 14 of the whole
+world; the module says why), under `<LOUISE_ROOT>/streets/`. Its key is a tile's
+number, which a position gives. Yellow, under the ODbL 1.0: nothing is fetched
+or shown before its acknowledgement, and `© OpenStreetMap` is written wherever
+it is drawn. It never enters a ranking or a prompt, and no peer is given it.
+
 ## 6.6 From a plugin to a collection
 
 1. The plugin is added to the platform and released; the release image

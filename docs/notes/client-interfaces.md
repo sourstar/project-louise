@@ -382,10 +382,21 @@ and the compass value".
       `/api/ask/places` already gives; redrawn every 5 s and at another place,
       and only while a car is connected. A tale takes minutes: past half a map
       the places are asked for again.
-    - **No streets.** The node holds none, and a map service would be told where
-      the reader is. OpenStreetMap's, held by the node as a collection of its
-      own (06), is the standard to take, drawn under the same places. A real map
-      app (Car App Library) needs Google's store besides, as above.
+    - **The streets** (operator, 2026-12-26: "add the streets from
+      OpenStreetMap"; `app/refs/streets.py`, `app/ask/streets.py`). A map
+      service would be told where the reader is, so the node holds the whole
+      world's: Protomaps' daily archive, levels 0 to 14. Counted on
+      2026-12-25's build: 69.6 GB and 110 MB of directories, of 140.6 GB; level
+      13 (36.4 GB) has the main roads alone. An answer takes 15 to 100 ms up to
+      4 km around (Munich, Paris, Tromsø, a village; cloud container, 4 cores)
+      and is 5 to 210 KB, asked again when the reader leaves it.
+      Held as reference data (06 §6.5) and not as a collection: a tile has no
+      text to search, and nothing of it is embedded or shared. Pros: no other
+      service, no region to choose, one resumable download. Cons: 70 GB (twice
+      that while a newer one comes); renewed by hand (`node streets get`); the
+      cutting is Protomaps', so a street is as they draw it; no street's name is
+      written, nor is a route shown.
+    - **A real map app** (Car App Library) needs Google's store besides, as above.
     - Pros: it works in the media app that is there, and nobody is told anything
       new. Cons: it is a picture, not to be moved or touched; its size and
       corners are the car's to choose; whether a car blinks when it changes is
@@ -396,7 +407,7 @@ and the compass value".
   - **NOT TRIED in a car.** Its rules are tested beside it (`CarTest.kt`,
     `gradlew :car:testDebugUnitTest`), not Android Auto's own screen.
 - **Not there yet:** the microphone with the screen locked, the car's
-  own microphone but through the assistant, streets on the car's map, models on the phone, the other pages.
+  own microphone but through the assistant, models on the phone, the other pages.
 - **Packages:** Expo's own modules (audio, file system, location, secure store,
   task manager, build properties), safe-area-context, and the web interface's react-markdown
   with its two plugins. Exact versions, checksums in the lockfile.

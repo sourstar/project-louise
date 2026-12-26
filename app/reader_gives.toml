@@ -482,7 +482,14 @@ at = ["app/surfaces/web.py:ask_voice", "app/surfaces/web.py:ask_voices", "app/su
       "app/surfaces/web.py:ask_voice_fillers_used", "app/surfaces/web.py:ask_voice_timeline", "app/surfaces/web.py:ask_voice_name_now",
       "app/surfaces/web.py:ask_voice_name", "app/surfaces/web.py:ask_voice_phrases", "app/surfaces/web.py:ask_voice_choose",
       "app/surfaces/web.py:ask_voiceprint", "app/surfaces/web.py:ask_voiceprint_enrol", "app/surfaces/web.py:ask_voiceprint_forget",
+      "app/surfaces/web.py:ask_companion_enrol", "app/surfaces/web.py:ask_companion_forget",
       "app/surfaces/web.py:ask_voice_heard", "app/surfaces/api.py:audio_speech", "app/surfaces/api.py:audio_transcriptions"]
+
+[[way]]
+name = "the-streets"
+kind = "none"
+what = "the streets and waters around a position, from the node's own street map: reference data, no collection's (06 §6.5); its terms are asked by app/refs/streets.py `held`"
+at = ["app/ask/api.py:streets"]
 
 [[way]]
 name = "the-question-itself"

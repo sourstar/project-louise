@@ -177,8 +177,10 @@ RANGE_ATTEMPTS = _backoff_defaults.DEFAULT_ATTEMPTS
 
 def _stream_range(url: str, headers: dict, f, start: int, end: int,
                   attempts: int | None = RANGE_ATTEMPTS, *, whole: bool = False) -> int:
-    """`bytes=start-end` streamed into `f` (open for appending), fsynced and
-    charged chunk by chunk; returns the bytes written, which may be fewer
+    """`bytes=start-end` streamed into `f` (open for appending), flushed and
+    charged chunk by chunk, fsynced every FSYNC_EVERY_BYTES and before it
+    returns or raises (a chunk each until 2026-12-26: a million fsyncs for the
+    street map's 70 GB); returns the bytes written, which may be fewer
     than asked when the origin closed early — the caller asks for the rest.
     Zero progress after `attempts` transient faults is the transport's
     error; a 200 is RangeUnsupported, as everywhere — except to a range that
@@ -207,14 +209,22 @@ def _stream_range(url: str, headers: dict, f, start: int, end: int,
                     if r.status_code == 206 and not cr.startswith(f"bytes {start}-"):
                         raise TransportError(f"{url}: Content-Range {cr!r} is not the range asked "
                                              f"({start}-{end})")
-                    for chunk in r.iter_bytes(_CHUNK_SIZE):
-                        if written + len(chunk) > end - start + 1:
-                            raise TransportError(f"{url}: more bytes than the range {start}-{end}")
-                        f.write(chunk)
-                        f.flush()
-                        os.fsync(f.fileno())
-                        budget.acquire_bytes(len(chunk))
-                        written += len(chunk)
+                    unsynced = 0
+                    try:
+                        for chunk in r.iter_bytes(_CHUNK_SIZE):
+                            if written + len(chunk) > end - start + 1:
+                                raise TransportError(f"{url}: more bytes than the range {start}-{end}")
+                            f.write(chunk)
+                            f.flush()
+                            unsynced += len(chunk)
+                            if unsynced >= FSYNC_EVERY_BYTES:
+                                os.fsync(f.fileno())
+                                unsynced = 0
+                            budget.acquire_bytes(len(chunk))
+                            written += len(chunk)
+                    finally:
+                        if unsynced:
+                            os.fsync(f.fileno())
             return written
         except httpx.TransportError as e:         # a timeout, a drop, a reset: transient
             if written:
@@ -309,6 +319,27 @@ class HttpsTransport:
             raise TransportError(f"{url}: {have} bytes where the origin's Range says {total}")
         land(part, dest, None, remote)                # the listing's date: no header read here
         return have
+
+    def fetch_span(self, endpoint: Endpoint, remote: RemoteFile, dest: Path, start: int, end: int,
+                   *, step: int | None = None, said=None) -> int:
+        """The bytes `start`..`end` (both in) of one file, alone, as `dest`:
+        `fetch_ranged`'s closed ranges and its resuming `.part`, for a file of
+        which a part is wanted (the street map's levels, app/refs/streets.py).
+        `said(have, total)` after each range."""
+        step = RANGE_STEP if step is None else int(step)
+        part = dest.with_name(dest.name + ".part")
+        part.parent.mkdir(parents=True, exist_ok=True)
+        url, headers, total = _url(endpoint, remote), headers_for(endpoint), end - start + 1
+        have = part.stat().st_size if part.is_file() else 0
+        if have > total:
+            have = 0                                  # not this span's
+        with open(part, "ab" if have else "wb") as f:
+            while have < total:
+                have += _stream_range(url, headers, f, start + have, start + min(total, have + step) - 1)
+                if said is not None:
+                    said(have, total)
+        os.replace(part, dest)
+        return total
 
     def fetch_one(self, endpoint: Endpoint, remote: RemoteFile, dest: Path,
                   resume_from: int) -> int:

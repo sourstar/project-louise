@@ -5,7 +5,7 @@ import { Node, type Answer, type Asked } from '../src/node.ts';
 import { nodeOf } from '../src/pair.ts';
 import { Guide, next, reach, tale, type Around, type Did, type Memory, type Near, type Tale } from '../src/guide.ts';
 import { Company } from '../src/company.ts';
-import { CarMap, draw, offset, radius, type Drawing } from '../src/map.ts';
+import { CarMap, draw, ground, offset, radius, type Drawing, type Streets } from '../src/map.ts';
 import { listeners, presence } from '../src/present.ts';
 import { Session, speaks } from '../src/session.ts';
 import { about, direction, heading, point, told, where } from '../src/place.ts';
@@ -253,10 +253,21 @@ test('the map: places lie where they are from the way ahead, the one told of fir
   assert.ok(Math.abs(offset({ latitude: 0, longitude: 179.999 }, { latitude: 0, longitude: -179.999 })[0] - 222.39) < 0.1, 'over the 180th meridian');
 });
 
+test('the streets lie under the marks: turned, scaled and moved with the reader', () => {
+  const streets: Streets = { radius_m: 1000, main: [[0, 0, 0, 500]], streets: [[900, 900, 990, 990]], rivers: [], water: [[[0, 0, 100, 0, 100, 100, 0, 0]]], credit: '© O' };
+  const from = { latitude: 48, longitude: 11 }, held = { from, streets };
+  const zero = (v: unknown) => JSON.parse(JSON.stringify(v));
+  assert.deepEqual(zero(ground(held, from, 0, 500)), { main: [[0, 0, 0, -1000]], streets: [], rivers: [], water: [[[0, 0, 200, 0, 200, -200, 0, 0]]], credit: '© O' });
+  assert.deepEqual(zero(ground(held, from, 90, 500).main), [[0, 0, -1000, 0]], 'going east, the north is to the left');
+  assert.deepEqual(zero(ground(held, { latitude: 48 + 250 / 111_195, longitude: 11 }, 0, 500).main), [[0, 500, 0, -500]], 'going on, they stay where they are');
+});
+
 test('the map follows the positions, for a car alone, and asks for places only where the guide did not', async () => {
   let now = 1_000_000, car = false, asked = 0; const drawn: (Drawing | null)[] = [], g = { on: true, held: false, place: null as Near | null };
   const a = { ...near('a'), latitude: 48.001, longitude: 11 };
-  const m = new CarMap({ around: async () => { asked++; return { places: [a], inside: [] }; }, show: d => { drawn.push(d); }, car: () => car, guide: () => g, known: () => false, now: () => now });
+  const laid: number[] = []; let why: string | undefined = 'none';
+  const streets = async (p: { radius_m: number }): Promise<Streets> => { laid.push(p.radius_m); return { radius_m: p.radius_m, main: [[0, 0, 0, 100]], streets: [], rivers: [], water: [], credit: '© O', ...(why && { why }) }; };
+  const m = new CarMap({ around: async () => { asked++; return { places: [a], inside: [] }; }, streets, show: d => { drawn.push(d); }, car: () => car, guide: () => g, known: () => false, now: () => now });
   const at = async (lat: number, after = 1000) => { now += after; m.at({ latitude: lat, longitude: 11, accuracy: 5, altitude: null, speed: 0, at: now }, null); for (let i = 0; i < 9; i++) await null; };
   await at(48); assert.deepEqual([asked, drawn.length], [0, 0], 'no car, no map');
   car = true; await at(48); assert.equal(asked, 1); await at(48); assert.equal(drawn.at(-1)?.marks.length, 1);
@@ -264,5 +275,9 @@ test('the map follows the positions, for a car alone, and asks for places only w
   await at(48.0005, 20_000); assert.equal(asked, 1, 'still on the map'); await at(48.002, 20_000); assert.equal(asked, 2);
   m.took({ latitude: 48.01, longitude: 11 }, []); await at(48.01, 20_000); assert.equal(asked, 2, 'the guide had asked'); assert.deepEqual([drawn.at(-1)?.radius_m, drawn.at(-1)!.marks[0]!.y > 0], [2000, true], 'a, told of, is a kilometre behind and still on it');
   g.held = true; const n = drawn.length; await at(48.02, 20_000); assert.equal(asked, 2, 'held, nothing is asked'); assert.equal(drawn.length, n + 1);
+  g.held = false; g.place = null; m.took({ latitude: 48.02, longitude: 11 }, []);
+  const before = laid.length; why = undefined; await at(48.02, 61_000); assert.equal(laid.length, before + 1, 'a node without streets is asked again a minute later'); assert.equal(drawn.at(-1)?.ground, undefined);
+  await at(48.02); assert.deepEqual(drawn.at(-1)?.ground?.main.length, 1, 'there at the next position'); await at(48.0205, 6_000); assert.equal(laid.length, before + 1, 'still on them');
+  const r = drawn.at(-1)!.radius_m; await at(48.02 + 1.2 * r / 111_195, 6_000); assert.deepEqual([laid.length, laid.at(-1)], [before + 2, 2 * r], 'past their edge');
   m.gone(); assert.equal(drawn.at(-1), null); g.on = false; await at(48, 20_000); assert.equal(drawn.at(-1), null);
 });

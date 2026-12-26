@@ -1,5 +1,6 @@
 package org.louise.car
 
+import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Looper
 import androidx.media3.common.MediaItem
@@ -106,12 +107,21 @@ class CarTest {
   @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun `the map is the picture of what is told, and goes with the guide`() {
     fun mark(x: Double, y: Double, name: String, kind: String) = """{"x":$x,"y":$y,"name":"$name","kind":"$kind"}"""
     val said = """{"radius_m":1000,"ahead":true,"north":310,"marks":[${listOf(mark(0.32, -0.6, "Frauenkirche", "now"), mark(-0.45, -0.3, "Theatinerkirche St. Kajetan und Adelheid", "new"),
-      mark(0.5, 0.25, "Viktualienmarkt", "new"), mark(-0.95, 0.1, "Karolinenplatz", "new"), mark(0.36, -0.55, "Marienplatz", "new"), mark(-0.3, 0.62, "Asamkirche", "known"), mark(0.1, 0.05, "Altes Rathaus", "new")).joinToString(",")}]}"""
+      mark(0.5, 0.25, "Viktualienmarkt", "new"), mark(-0.95, 0.1, "Karolinenplatz", "new"), mark(0.36, -0.55, "Marienplatz", "new"), mark(-0.3, 0.62, "Asamkirche", "known"), mark(0.1, 0.05, "Altes Rathaus", "new")).joinToString(",")}],
+      "ground":{"credit":"© OpenStreetMap","main":[[-900,900,900,900]],"streets":[[0,-2000,0,2000]],"rivers":[],"water":[[[-600,400,-200,400,-200,800,-600,800,-600,400],[-500,500,-300,500,-300,700,-500,700,-500,500]]]}}"""
     val picture = MapPicture.png(said)
     System.getenv("LOUISE_MAP_OUT")?.let { java.io.File(it).writeBytes(picture) }
     assertEquals("Frauenkirche", MapPicture.names.first())
     assertTrue(MapPicture.names.size in 3..MapPicture.NAMES)
     assertTrue(picture.size < 100_000)
+    val seen = BitmapFactory.decodeByteArray(picture, 0, picture.size)
+    fun at(x: Int, y: Int) = seen.getPixel((360 + x * 0.3168f).toInt(), (360 + y * 0.3168f).toInt()) and 0xFFFFFF
+    assertEquals("water", 0x16344A, at(-550, 450))
+    assertEquals("an island", 0x0E141B, at(-400, 600))
+    assertEquals("a street", 0x25313C, at(0, 800))
+    assertEquals("a main street, in the circle alone", listOf(0x465867, 0x0E141B), listOf(at(-300, 900), at(-880, 900)))
+    // the maps LOUISE_MAP_IN names, to look at
+    System.getenv("LOUISE_MAP_IN")?.split(",")?.forEach { java.io.File("$it.png").writeBytes(MapPicture.png(java.io.File(it).readText())) }
     Car.draw(picture); settle()
     assertNull("no guide, no map", player.mediaMetadata.artworkData)
     Car.show(Car.Shown("telling", "Frauenkirche", "")); Car.draw(picture); settle()

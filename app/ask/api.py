@@ -255,6 +255,21 @@ def places(body: PlacesBody) -> JSONResponse:
                    accuracy=body.accuracy, lang=body.lang, limit=body.limit)
 
 
+class StreetsBody(BaseModel):
+    """A position, in the body as `PlacesBody`'s, and how far around it."""
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    radius_m: float = Field(1000, ge=100, le=20_000)
+
+
+@router.post("/streets", dependencies=[Depends(auth.require_named_client)])
+def streets(body: StreetsBody) -> JSONResponse:
+    """The streets and waters to draw around the reader (app/ask/streets.py). Not traced, as `places`."""
+    from app.ask import streets as streets_mod
+    from app.store import config
+    return _answer(streets_mod.around, config.louise_root(), body.latitude, body.longitude, body.radius_m)
+
+
 class TraverseBody(BaseModel):
     id: str
     relation: str | None = None

@@ -4850,6 +4850,29 @@ def cmd_node_title(a) -> int:
         return 2
 
 
+def cmd_node_streets(a) -> int:
+    """`node streets show|ack|get` (07 §7.3): the street map a car's map is
+    drawn on, OpenStreetMap's, held by this node (app/refs/streets.py)."""
+    from app.acquire.spec import TransportError
+    from app.refs import streets
+    from app.store import config
+    base = streets.base_of(config.louise_root())
+    try:
+        if a.streets_verb == "ack":
+            _print({"terms": str(streets.lay_terms(base)), **streets.acknowledge(base)})
+        elif a.streets_verb == "get":
+            _print(streets.get(base))
+        else:
+            _print({**streets.held(base).about, "at": str(base)})
+        return 0
+    except streets.NotHeld as e:
+        print(f"louise node streets {a.streets_verb}: {e}", file=sys.stderr)
+        return 2
+    except TransportError as e:
+        print(f"louise node streets get: {e}; run it again, it goes on where it stopped", file=sys.stderr)
+        return 1
+
+
 def cmd_node_identity(a) -> int:
     """`node identity show|set|reset` (07 §7.3): the name this node declares
     to an origin that asks a client who it is — the User-Agent, NCBI's
@@ -9728,6 +9751,16 @@ def build_parser() -> argparse.ArgumentParser:
     q.set_defaults(fn=cmd_node_title)
     q = tverbs.add_parser("reset", help='remove [node] title: "Project Louise" again')
     q.set_defaults(fn=cmd_node_title)
+
+    p = nverbs.add_parser("streets", help="the street map a car's map is drawn on: OpenStreetMap's, held by this node")
+    sverbs = p.add_subparsers(dest="streets_verb", required=True)
+    q = sverbs.add_parser("show", help="the map held: its day, its bytes, where it is")
+    q.set_defaults(fn=cmd_node_streets)
+    q = sverbs.add_parser("ack", help="acknowledge its licence, the ODbL 1.0, before anything is fetched")
+    q.set_defaults(fn=cmd_node_streets)
+    q = sverbs.add_parser("get", help="fetch the newest, ~70 GB, under the node's budget, and remove the one before; "
+                                      "stopped, it goes on where it was")
+    q.set_defaults(fn=cmd_node_streets)
 
     p = nverbs.add_parser("identity", help="the name this node declares to an origin that asks who is fetching "
                                            "(User-Agent, NCBI's tool), in platform.toml [node] fetch_identity")

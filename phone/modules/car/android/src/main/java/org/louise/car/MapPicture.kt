@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
 import java.io.ByteArrayOutputStream
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.cos
 import kotlin.math.sin
@@ -23,6 +24,9 @@ object MapPicture {
   /** Names shown at most: what is read while driving. */
   const val NAMES = 5
   private const val INK = 0xFF0E141B.toInt()
+  private const val WATER = 0xFF16344A.toInt()
+  private const val STREET = 0xFF25313C.toInt()
+  private const val MAIN = 0xFF465867.toInt()
   private const val LINE = 0xFF2A3947.toInt()
   private const val IVORY = 0xFFDBE4EA.toInt()
   private const val MUTED = 0xFF7F909D.toInt()
@@ -42,12 +46,38 @@ object MapPicture {
 
   fun distance(m: Int) = if (m < 1000) "$m m" else if (m % 1000 == 0) "${m / 1000} km" else "${m / 1000.0} km"
 
+  /** The streets and waters, inside the circle: under everything, and quieter than any mark. */
+  private fun lay(c: Canvas, ground: JSONObject) {
+    fun Path.add(line: JSONArray) {
+      for (i in 0 until line.length() - 1 step 2) {
+        val x = MIDDLE + line.getInt(i) / 1000f * EDGE
+        val y = MIDDLE + line.getInt(i + 1) / 1000f * EDGE
+        if (i == 0) moveTo(x, y) else lineTo(x, y)
+      }
+    }
+    fun each(all: JSONArray, does: (JSONArray) -> Unit) = (0 until all.length()).forEach { does(all.getJSONArray(it)) }
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    c.save()
+    c.clipPath(Path().apply { addCircle(MIDDLE, MIDDLE, EDGE, Path.Direction.CW) })
+    paint.color = WATER
+    // an area at a time: its inner rings are land, and two areas may lie over each other
+    each(ground.getJSONArray("water")) { area -> c.drawPath(Path().apply { fillType = Path.FillType.EVEN_ODD; each(area) { add(it) } }, paint) }
+    paint.style = Paint.Style.STROKE
+    for ((name, wide, ink) in listOf(Triple("rivers", 5f, WATER), Triple("streets", 3f, STREET), Triple("main", 6f, MAIN))) {
+      paint.strokeWidth = wide; paint.color = ink
+      each(ground.getJSONArray(name)) { line -> c.drawPath(Path().apply { add(line) }, paint) }
+    }
+    c.restore()
+  }
+
   private fun draw(d: JSONObject): Bitmap {
     val picture = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
     val c = Canvas(picture)
     c.drawColor(INK)
     val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f; color = LINE }
     val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    val ground = d.optJSONObject("ground")
+    if (ground != null) lay(c, ground)
     c.drawCircle(MIDDLE, MIDDLE, EDGE, line)
     c.drawCircle(MIDDLE, MIDDLE, EDGE / 2, line)
     val taken = mutableListOf<RectF>()
@@ -59,7 +89,9 @@ object MapPicture {
       c.drawText(text, x, y, small)
       taken += box
     }
-    note(distance(d.getInt("radius_m")), MIDDLE, MIDDLE + EDGE + 10)
+    // whose the streets are is said wherever they are shown: their licence asks for it
+    val credit = ground?.getString("credit")?.let { "  ·  $it" }.orEmpty()
+    note(distance(d.getInt("radius_m")) + credit, MIDDLE, MIDDLE + EDGE + 10)
     val north = Math.toRadians(d.getInt("north").toDouble())
     note("N", MIDDLE + EDGE * sin(north).toFloat(), MIDDLE - EDGE * cos(north).toFloat() + 10)
 

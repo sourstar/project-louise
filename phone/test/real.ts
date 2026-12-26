@@ -64,6 +64,9 @@ assert.equal(played.length, 2);
 assert.equal(session.follows, true);
 await session.ask('and who tells it');
 assert.equal(session.shown.get().phase, 'done', session.shown.get().notice);
+// the streets under a car's map: this node holds none, and says so
+const ground = await node.streets({ latitude: 48.1373, longitude: 11.5755, radius_m: 1000 }, new AbortController().signal);
+assert.deepEqual([ground.main, ground.credit, /holds no street map/.test(ground.why ?? '')], [[], '© OpenStreetMap', true]);
 // the guide: the place beside, told of in the reader's language; nothing where no source speaks of it
 const told = new Map<string, { level: 1 | 2; at: number }>();
 const guide = new Guide({ around: (p, stop) => node.places({ ...p, lang: 'de-DE', limit: 40 }, stop), tell: t => session.tell(t, 'de'), stop: () => session.stop(),

@@ -315,6 +315,8 @@ def web_source_refusal(url: str) -> str | None:
 #: acknowledgement is of a text: an ack recorded for these terms anywhere on
 #: this peer (`_peer_acknowledged`) counts, as it does for a collection.
 REF_TERMS, REF_ACK = "TERMS.txt", "ack.json"
+#: a source with an acknowledging command of its own
+REF_ACK_BY = {"streets": "louise node streets ack"}
 
 
 def ref_held_back(base: Path, source_id: str) -> str | None:
@@ -337,7 +339,7 @@ def ref_held_back(base: Path, source_id: str) -> str | None:
     except Exception:   # noqa: BLE001 — no peer record readable: this directory's own record decides
         pass
     return (f"{base}: {source_id}'s terms in {REF_TERMS} are not acknowledged "
-            f"(louise dev refs-sync --ack {source_id}), so it is not synced (invariant 9)")
+            f"({REF_ACK_BY.get(source_id, 'louise dev refs-sync --ack ' + source_id)}), so it is not synced (invariant 9)")
 
 
 def make_ref_ack(base: Path, now: str | None = None) -> dict:
