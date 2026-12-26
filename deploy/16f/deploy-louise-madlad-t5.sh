@@ -2,8 +2,8 @@
 # Deploy a gated commit to the node (the pattern of deploy-louise-bundles-root.sh@c572c3b,
 # without its one-off steps: the bundles are on tank already, contribute.sh is
 # retired). /tmp/louise-src.tgz = git archive <sha> app tests tools docs
-# calibration describe native gui deploy requirements.txt requirements-dev.txt requirements-build.txt
-# constraints.txt Dockerfile .dockerignore .gitignore platform.toml.example (native/ and
+# calibration describe native gui phone deploy requirements.txt requirements-dev.txt requirements-build.txt
+# constraints.txt Dockerfile .dockerignore .gitignore .gitattributes platform.toml.example (native/ and
 # requirements-build.txt since D + E: the image compiles louise_cdc and the textifier);
 # /tmp/louise-commit = <sha>.
 #   ssh root@<node> bash -s < deploy-louise-tip.sh
@@ -41,8 +41,8 @@ set -euo pipefail
 # (München, 2026-11-07; tests/test_deploy_stage1_checks.py runs every check)
 trap 'rc=$?; echo "deploy: stopped at line $LINENO (exit $rc): $BASH_COMMAND" >&2' ERR
 ROOT=/mnt/ssd4/apps/louise-rag
-TREE="app tests tools docs calibration describe native gui"
-FILES="requirements.txt requirements-dev.txt requirements-build.txt constraints.txt Dockerfile .dockerignore .gitignore platform.toml.example"
+TREE="app tests tools docs calibration describe native gui phone"
+FILES="requirements.txt requirements-dev.txt requirements-build.txt constraints.txt Dockerfile .dockerignore .gitignore .gitattributes platform.toml.example"
 TGZ=/tmp/louise-src.tgz
 COMMIT=$(cat /tmp/louise-commit)
 HOLD=/root/supervise/louise.hold
